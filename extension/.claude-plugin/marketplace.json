@@ -1,0 +1,14 @@
+{
+  "name": "x-kb",
+  "owner": { "name": "x-kb" },
+  "metadata": {
+    "description": "x-kb 自带的项目级插件市场（自包含在 extension/ 内）。"
+  },
+  "plugins": [
+    {
+      "name": "kb",
+      "source": "./",
+      "description": "KB skill 族 CC 插件：/kb:* 斜杠命令 + KB 路由债再同步注入 Stop 钩子。"
+    }
+  ]
+}

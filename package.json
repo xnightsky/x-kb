@@ -1,0 +1,21 @@
+{
+  "name": "@skill/kb",
+  "version": "0.1.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:policy": "node tests/policy.test.mjs",
+    "test:flow": "node tests/flow.test.mjs",
+    "test:debt": "node tests/debt.test.mjs",
+    "test:debt-hook": "node tests/debt-hook.test.mjs",
+    "test:debt-pi": "node tests/debt-pi.test.mjs",
+    "flow": "node helper/kb-flow.mjs",
+    "check:routing": "node helper/kb-check-routing.mjs",
+    "check:consistency": "node helper/kb-check-consistency.mjs",
+    "scan:drift": "node helper/kb-scan-drift.mjs",
+    "check": "pnpm run check:consistency && pnpm run check:routing && pnpm run test:policy && pnpm run test:flow && pnpm run test:debt && pnpm run test:debt-hook && pnpm run test:debt-pi"
+  },
+  "dependencies": {
+    "yaml": "^2.8.3"
+  }
+}

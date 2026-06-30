@@ -1,0 +1,197 @@
+/*
+ * index.mjs — KB 路由债再同步注入 · Pi adapter（进程内 extension：agent_end 检查点 + context 注入 + appendEntry 持久化）
+ * @module skills-def/kb/extension/pi/index
+ * 设计依据 skills-def/kb/docs/design/2026-06-16-kb-routing-hook-resync-injection.md
+ *
+ * 与 Claude adapter 同一份纯核心（../core/kb-debt-core.mjs）；差别只在「接 I/O」：
+ *   Claude = 进程外子进程 + 解析 transcript jsonl；Pi = 进程内 extension + 直接拿 in-memory 事件/messages
+ *
+ * ── 它在 Pi 里怎么接进交互流程（S0 spike 实证：pi -p headless 下事件真 fire）──
+ *
+ *   粒度铁律：检查点用 agent_end（一次用户回应=一次 agent loop=fire 一次），**不是** turn_end
+ *     实证：一条用户提示词跑 3 个工具 → turn_end fire 4 次（每 LLM 往返）、agent_end 只 fire 1 次
+ *     turn_end 太细 = 每个工具轮后都触发 = 噪、会中途打断；agent_end 才是 CC「Stop」的等价物
+ *
+ *   agent_end（每次用户回应末，给全量 messages）
+ *        └─► 检查点：扫自上次以来的新 messages → 量体量 volume + 认 kbSync → 调 core → 命中记 pending
+ *   context（每次 LLM 调用前，给可改 messages 数组）
+ *        └─► 注入点：有 pending 就塞一条 <system-reminder>（注一次即清）
+ *   session_start / appendEntry：state 经 pi.appendEntry 持久化、session_start 时从 getEntries 重建
+ *        └─► 跨 --continue / resume 线程化（pi -p 每次是新进程，闭包不跨进程，故须持久化）
+ *
+ *   pi 消息形态（实证，与 CC transcript 不同，故 Pi 侧自有解析）：
+ *     assistant.content = [{type:'text',text}, {type:'toolCall', name:'read', arguments:{…}}]
+ *     toolResult 是独立 message：{role:'toolResult', toolName, content:[{type:'text',text}], isError}
+ *   kbSync 只扫 assistant message（text 里的 **[kb-*]** / toolCall 跑 kb-doctor·读 kb skill·调 kb-* skill），
+ *   绝不扫 toolResult / user（文件内容里的 marker 不算新鲜同步）——与 CC 侧 role/type-aware 同理
+ *
+ *   arm 语义（core）：计数器休眠到首个 kbSync 才开启——没 engage 过 KB 就没有可漂移的基准、不提醒
+ *   观测 seam：每次注入追加一行到 KB_DEBT_LOG（缺省 <tmpdir>/kb-debt/pi-inject.log）
+ *   调试 seam：KB_DEBT_DEBUG 置任意值 → 把每个检查点决策写进 KB_DEBT_LOG
+ *   demo/标定 seam：KB_DEBT_THRESHOLDS="L1,L2"（字节，调低即易触发）
+ *
+ * @behavior 粗粒度检查点
+ *   Given 一次用户回应（含多工具轮）When agent_end fire（仅一次）Then 扫全量新 messages 做一次判定
+ * @behavior 同步归零（arm/re-arm）
+ *   Given 新 messages 的 assistant 含 **[kb-*]** / 跑 kb-doctor / 读 kb skill When 检查点 Then arm/归零、不注入
+ * @behavior 跨进程持久
+ *   Given pi -p --continue / resume When session_start Then 从 getEntries 重建 state（闭包不跨进程靠它兜）
+ * @behavior 注入
+ *   Given 债越阈触发 When 下一次 context fire Then 往 messages 塞一条 <system-reminder>（注一次即清）
+ * @behavior 永不破环
+ *   Given 任意异常 When 任一事件 Then 吞错，不打断 agent loop
+ */
+
+import { tmpdir } from 'node:os';
+import { resolve, dirname } from 'node:path';
+import { appendFileSync, mkdirSync } from 'node:fs';
+import { evaluateKbDebt, KB_MARKER_RE, isKbDoctorCommand, isKbSkillPath } from '../core/kb-debt-core.mjs';
+
+const MAX_INJECT_CHARS = 9000;       // 与 CC 侧对齐的注入体量上限
+const STATE_ENTRY_TYPE = 'kb-debt';  // appendEntry 的 customType（持久化键）
+
+/**
+ * Pi 扩展工厂：pi -e / pi install -l 加载，或 chat-server extensionPaths 装载时调用一次（每会话一次）。
+ * @param {import('@earendil-works/pi-coding-agent').ExtensionAPI} pi
+ * @returns {void}
+ */
+export default function kbRoutingHook(pi) {
+  /** 本会话债状态（含 state.pending=待注入提醒；经 appendEntry 持久化，跨 --continue/resume 线程化）。 @type {object|null} */
+  let state = null;
+
+  dbg('extension loaded');
+
+  // —— 跨进程/resume 持久：session_start 时从持久化条目重建 state（pi -p 每次新进程，闭包不跨进程）——
+  pi.on('session_start', (event, ctx) => {
+    try {
+      state = loadState(ctx);
+      dbg(`session_start reason=${event && event.reason} restored=${state ? JSON.stringify(state) : 'none'}`);
+    } catch (e) { dbg('session_start ERR ' + (e && e.message)); }
+  });
+
+  // —— 检查点（粗粒度）：每次用户回应末，扫新 messages 做一次判定 ——
+  pi.on('agent_end', (event, ctx) => {
+    try {
+      // 实证：agent_end.messages 是**本次回应**的 messages（per-loop，非累积全史）→ 直接扫全部，不做 delta
+      const msgs = Array.isArray(event && event.messages) ? event.messages : [];
+      const { volume, kbSync } = scanResponse(msgs);
+      const r = evaluateKbDebt(state, { volume, kbSync }, readConfig());
+      state = r.nextState;
+      if (r.injection) { state.pending = { level: r.injection.level }; logInjection(r.injection); } // pending 进 state 一起持久化
+      persist(pi, state);                     // appendEntry 持久化（armed/debt/level/pending），供下次 --continue/resume 重建
+      dbg(`agent_end msgs=${msgs.length} roles=${msgs.map((m) => m && m.role).join('/')} volume=${volume} kbSync=${kbSync} armed=${state.armed} debt=${state.kbDebt} level=${state.reminderLevel} inject=${r.injection ? 'L' + r.injection.level : 'no'}`);
+    } catch (e) { dbg('agent_end ERR ' + (e && e.message)); }
+  });
+
+  // —— 注入点：下一次 LLM 调用前，把 state.pending 提醒塞进可改的 messages 数组（注一次即清并持久化清除）——
+  pi.on('context', (event) => {
+    if (!state || !state.pending || !event || !Array.isArray(event.messages)) return;
+    try {
+      const lvl = state.pending.level;
+      const text = renderInjection(state.pending);
+      // pi 消息形态：{role, content:[{type:'text',text}]}。用 <system-reminder> 包裹（模型识别约定、不当成用户原话）
+      event.messages.push({
+        role: 'user',
+        content: [{ type: 'text', text: `<system-reminder>${text}</system-reminder>` }],
+      });
+      state.pending = null;     // 注一次即清
+      persist(pi, state);       // 持久化清除，避免下次 --continue 重复注入
+      dbg(`context: injected L${lvl}`);
+    } catch (e) { dbg('context ERR ' + (e && e.message)); }
+  });
+}
+
+/**
+ * 扫本次回应的全部 messages：量体量 + 认 KB 同步。
+ * **只扫 assistant message 的 text/toolCall；toolResult/user 只计体量、不认 marker**（文件内容里的 marker 不是新鲜同步）。
+ * @param {any[]} messages - agent_end 给的本次回应 messages（per-loop）。
+ * @returns {{volume: number, kbSync: boolean}}
+ */
+function scanResponse(messages) {
+  let volume = 0;
+  let kbSync = false;
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i];
+    if (!m) continue;
+    volume += byteLen(m);
+    if (m.role === 'assistant' && Array.isArray(m.content)) {
+      for (const b of m.content) {
+        if (!b || typeof b !== 'object') continue;
+        if (b.type === 'text' && KB_MARKER_RE.test(b.text || '')) kbSync = true;
+        if (b.type === 'toolCall') {
+          const args = safeStringify(b.arguments);
+          if (isKbDoctorCommand(args) || isKbSkillPath(args)) kbSync = true;
+          if (/^kb-[a-z-]+$/.test(String(b.name || ''))) kbSync = true;
+        }
+      }
+    }
+    // role==='toolResult' / 'user' → 只累加 volume，绝不扫 marker
+  }
+  return { volume, kbSync };
+}
+
+/** 渲染注入文案（与 CC adapter 同口径；L2 在 Pi 侧的 kb-doctor digest 贴真状态留待 chat-server 接线后补）。 */
+function renderInjection(injection) {
+  const base =
+    '事实：自上次显式同步 KB 路由状态以来，已流过较多与 KB 无关的上下文，路由状态可能已过期。' +
+    '若接下来要依赖仓库的规则/计划/决策/路由，建议先再入 kb-routing 同步当前状态';
+  const tail = injection.level >= 2 ? '（已多次提示仍未同步，强烈建议先同步再继续）。' : '。';
+  return clip(base + tail, MAX_INJECT_CHARS);
+}
+
+// —— 持久化（appendEntry / getEntries）——
+
+/** appendEntry 持久化 state（best-effort，绝不抛）。 @param {any} pi @param {object} state @returns {void} */
+function persist(pi, state) {
+  try { if (typeof pi.appendEntry === 'function') pi.appendEntry(STATE_ENTRY_TYPE, state); }
+  catch (e) { dbg('persist ERR ' + (e && e.message)); }
+}
+
+/** 从 session entries 重建 state：取最后一条本扩展的持久条目。 @param {any} ctx @returns {object|null} */
+function loadState(ctx) {
+  try {
+    const sm = ctx && ctx.sessionManager;
+    const entries = sm && typeof sm.getEntries === 'function' ? sm.getEntries() : null;
+    if (!Array.isArray(entries)) return null;
+    // 兼容两种条目形态：{customType,data} 或 {type:'custom',customType,data}
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const e = entries[i];
+      if (e && e.customType === STATE_ENTRY_TYPE && e.data) return e.data;
+    }
+    return null;
+  } catch (e) { dbg('loadState ERR ' + (e && e.message)); return null; }
+}
+
+// —— 观测 / 配置 / 工具 ——
+
+/** 读 env 阈值覆盖（demo/标定）；缺省走 core 默认。 @returns {{thresholds?: number[]}} */
+function readConfig() {
+  const cfg = {};
+  const t = process.env.KB_DEBT_THRESHOLDS;
+  if (t) {
+    const arr = String(t).split(',').map((x) => Number(x.trim())).filter((n) => Number.isFinite(n) && n > 0);
+    if (arr.length) cfg.thresholds = arr;
+  }
+  return cfg;
+}
+
+/** 日志文件路径（KB_DEBT_LOG 覆盖，缺省 <tmpdir>/kb-debt/pi-inject.log）。 @returns {string} */
+function logFile() { return process.env.KB_DEBT_LOG || resolve(tmpdir(), 'kb-debt', 'pi-inject.log'); }
+/** 注入记录追加到日志（观测 seam，best-effort）。 @param {object} injection @returns {void} */
+function logInjection(injection) {
+  writeLog(`${new Date().toISOString()} [pi] L${injection.level} tick=${injection.tick} debt=${injection.kbDebt} sinceSync=${injection.ticksSinceSync}`);
+}
+/** DEBUG 决策日志（仅 KB_DEBT_DEBUG 置位时）。 @param {string} m @returns {void} */
+function dbg(m) { if (process.env.KB_DEBT_DEBUG) writeLog(`${new Date().toISOString()} [pi:dbg] ${m}`); }
+/** 写一行到日志文件（best-effort，绝不抛）。 @param {string} line @returns {void} */
+function writeLog(line) {
+  try { const f = logFile(); mkdirSync(dirname(f), { recursive: true }); appendFileSync(f, line + '\n'); }
+  catch { /* ignore */ }
+}
+
+/** 安全 JSON 序列化（防环）。 @param {unknown} v @returns {string} */
+function safeStringify(v) { try { return JSON.stringify(v); } catch { return String(v); } }
+/** 任意值的 UTF-8 字节长度（量上下文体量）。 @param {unknown} v @returns {number} */
+function byteLen(v) { try { return Buffer.byteLength(safeStringify(v), 'utf-8'); } catch { return 0; } }
+/** 截断到 n 字符。 @param {string} s @param {number} n @returns {string} */
+function clip(s, n) { return s.length <= n ? s : s.slice(0, n); }

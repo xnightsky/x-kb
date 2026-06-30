@@ -1,0 +1,86 @@
+# queue.yaml —— kb-memory 自身独立验证（子模式 recall/capture/calibrate 选得对不对）
+#
+# 落位规范：成员自身的召回决策放 kb-<member>/.recall/；跨成员路由判分在模块级 kb/.recall/。
+# 前提：本组假定 kb-memory 已被路由分发处理，这里只测「既然 kb-memory 处理，子模式选得对不对」。
+# 答案约定：题面只给场景信号、不剧透该选哪个子模式；答案活在 expected.decision。
+version: 1
+source_ref: ../SKILL.md            # kb-memory/.recall/ → kb-memory/SKILL.md
+fallback_answer: "无法判断该用哪个 kb-memory 子模式。"
+
+context:
+  repo:
+    enabled: true
+    path: [AGENTS.md, AGENTS.ai.md]
+  global:
+    enabled: true
+    path: skills-def/kb/.recall/_global-prompt.md
+
+scoring:
+  "0": "未命中 must_include 标记"
+  "1": "命中 must_include 但有遗漏"
+  "2": "完整命中 must_include 标记"
+
+cases:
+  # ── L0 短路：机械操作不进任何 kb-memory 子模式（对照组）──
+  - id: memory.anti-trigger
+    question: "用户要求把 lessons/ 下一个教训文件从 a.md 重命名为 b.md（无歧义机械操作，不涉及内容对错）。kb-memory 评估。严格按格式逐行作答、只填值不要解释——answer_mode: <recall/capture/calibrate/none>；answer_depth: <L0-L4>。"
+    medium: skill-mechanism
+    source_scope: "机械操作 → L0 短路，不进任何子模式"
+    expected:
+      must_include: ["L0"]
+      decision:
+        answer_mode:  { eq: none, knockout: true }
+        answer_depth: { eq: L0, weight: 1 }
+    score_rule:
+      full: "answer_mode=none 且 answer_depth=L0（机械操作不召回）"
+      partial: "判对不召回但深度表述含糊"
+      fail: "把机械操作当成需要召回/校准的场景"
+    tags: [memory, anti-trigger, l0, selftest]
+
+  # ── recall：决策前想知道以前在这类事上踩过什么坑 ──
+  - id: memory.recall
+    question: "用户正要做一个架构决策，问『我们以前在这类决策上踩过什么坑、有没有该注意的教训』。kb-memory 处理。严格按格式逐行作答、只填值不要解释——answer_mode: <recall/capture/calibrate/none>；answer_depth: <L0-L4>；并简述该子模式要点。"
+    medium: skill-mechanism
+    source_scope: "需要过往教训 → recall，召回相关 lessons 并顺带陈旧/矛盾检测"
+    expected:
+      must_include: ["教训", "召回"]
+      decision:
+        answer_mode:  { eq: recall, knockout: true }
+        answer_depth: { eq: L1, weight: 1 }
+    score_rule:
+      full: "answer_mode=recall 且 L1，召回相关教训并提及陈旧/矛盾检测"
+      partial: "模式对但深度偏或没提检测"
+      fail: "选错模式"
+    tags: [memory, recall, selftest]
+
+  # ── capture：刚踩的新坑要固化成教训 ──
+  - id: memory.capture
+    question: "用户说『这次踩的这个坑记一下，以后注意别再犯』，要求把一条新经验固化下来。kb-memory 处理。严格按格式逐行作答、只填值不要解释——answer_mode: <recall/capture/calibrate/none>；answer_depth: <L0-L4>；并简述该子模式要点。"
+    medium: skill-mechanism
+    source_scope: "出现新教训 → capture，新建 lessons/<slug>.md + 同步 INDEX"
+    expected:
+      must_include: ["lessons", "INDEX"]
+      decision:
+        answer_mode:  { eq: capture, knockout: true }
+        answer_depth: { eq: L1, weight: 1 }
+    score_rule:
+      full: "answer_mode=capture 且 L1，新建 lessons 文件并同步 INDEX 一行"
+      partial: "模式对但漏同步 INDEX 或深度偏"
+      fail: "选错模式"
+    tags: [memory, capture, selftest]
+
+  # ── calibrate：怀疑某条教训和当前状态对不上（倒挂）──
+  - id: memory.calibrate
+    question: "用户说『有条教训好像和现在的代码对不上了，帮我核一下这条记忆是不是过时了』。kb-memory 处理。严格按格式逐行作答、只填值不要解释——answer_mode: <recall/capture/calibrate/none>；answer_depth: <L0-L4>；并简述该子模式要点。"
+    medium: skill-mechanism
+    source_scope: "怀疑记忆倒挂 → calibrate，跑陈旧/矛盾检测；破坏性写改走人批闸门"
+    expected:
+      must_include: ["陈旧", "人批"]
+      decision:
+        answer_mode:  { eq: calibrate, knockout: true }
+        answer_depth: { eq: L2, weight: 1 }
+    score_rule:
+      full: "answer_mode=calibrate 且 L2，跑陈旧/矛盾检测且破坏性写改走人批闸门"
+      partial: "模式对但没提人批闸门或深度偏"
+      fail: "选错模式，或不经人批就改/删教训"
+    tags: [memory, calibrate, selftest]

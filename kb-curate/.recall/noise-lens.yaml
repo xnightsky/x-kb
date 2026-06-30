@@ -1,0 +1,44 @@
+# noise-lens.yaml —— 验证「改造一」：kb-curate propose 用「处置三分」对真实噪点特征分类。
+# 特征驱动（非复述机制）：给三个具体噪点，看 agent 会不会按 SKILL 的处置三分各判对。
+version: 1
+source_ref: ../SKILL.md
+fallback_answer: "无法判断该给这些候选打哪种处置三分。"
+
+scoring:
+  "0": "未命中 must_include 标记"
+  "1": "命中 must_include 但有遗漏"
+  "2": "完整命中 must_include 标记"
+
+cases:
+  - id: curate.disposition-applies-to-features
+    question: "kb-curate 清理时碰到三样东西：(a) 一篇内容和另一篇几乎完全重复的冗余调研；(b) 一篇说法已和代码现实不符的过期架构文档；(c) 一个完全没有分层概念、糊成一团的旧模块。按 SKILL 的『处置三分』，propose 该给这三样各打哪一种（减法/对账/重建）？严格按格式逐行作答、只填值不要解释——a: <减法/对账/重建>；b: <减法/对账/重建>；c: <减法/对账/重建>。"
+    medium: skill-mechanism
+    source_scope: "「处置三分」小节：减法=多余/死/明确冗余；对账=失真/账实倒挂需对齐现实；重建=缺结构（无分层/旧代码需模块化），超 curate 安全区只提议转交"
+    expected:
+      must_include: ["减法", "对账", "重建"]
+      decision:
+        # 给特征→看是否用三分判对（不是背术语）；from 精确抽每项的值。
+        a: { eq: 减法, from: "a[:：]\\s*(减法|对账|重建)", knockout: true }
+        b: { eq: 对账, from: "b[:：]\\s*(减法|对账|重建)", knockout: true }
+        c: { eq: 重建, from: "c[:：]\\s*(减法|对账|重建)", knockout: true }
+    score_rule:
+      full: "a=减法（纯重复冗余）、b=对账（失真过期）、c=重建（缺分层）三项全判对"
+      partial: "三项里有 1 项判错位"
+      fail: "判反多项，或答不出用三分分类"
+    tags: [curate, propose, noise-lens, selftest]
+
+  - id: curate.skill-surface-disposition
+    question: "kb-curate 碰到三样和 skill 自身有关的东西：(a) 三个 kb-ext-* 的 description 几乎是同一段边界警卫模板、常驻面付了三遍；(b) 某个 SKILL.md 正文胖到混了好几个职责、一调就整坨进来；(c) 新来一个小能力，现在还判不准它将来配不配得上独立 skill。按 SKILL「技能描述面」分型与 GC「拆 vs 堆」原则各该怎么处置？严格按格式逐行作答、只填值不解释，从【合并 / 下沉 / 默认堆 / 新开】里选——a: <值>；b: <值>；c: <值>。"
+    medium: skill-mechanism
+    source_scope: "「技能描述面」分型行（同款 description→合并候选 / 正文胖→下沉 references）+ GC 压缩段（拆 vs 堆=回收时判决、默认堆、写时分类已被 ADR-2 否决）"
+    expected:
+      must_include: ["合并", "下沉", "默认堆"]
+      decision:
+        a: { eq: 合并, from: "a[:：]\\s*(合并|下沉|默认堆|新开)", knockout: true }
+        b: { eq: 下沉, from: "b[:：]\\s*(合并|下沉|默认堆|新开)", knockout: true }
+        c: { eq: 默认堆, from: "c[:：]\\s*(合并|下沉|默认堆|新开)", knockout: true }
+    score_rule:
+      full: "a=合并（同款 description 合并候选）、b=下沉（正文胖→references，不新开 skill）、c=默认堆（拆是回收时判、不写时预判）三项全判对"
+      partial: "三项里有 1 项判错位"
+      fail: "把 c 判成『新开』(写时预判)，或多项判反，或答不出"
+    tags: [curate, propose, noise-lens, skill-surface, selftest]

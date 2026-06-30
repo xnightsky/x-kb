@@ -1,0 +1,98 @@
+# queue.yaml —— kb-doctor 自身独立验证（fast-check / deep-check / followup 档位）
+#
+# 落位规范：各成员自身决策放 kb-<member>/.recall/。
+#
+# 映射约定：
+#   sub_mode → answer_mode {eq, knockout}（诊断档位选错 = 失格）
+#   tools_used(Bash，脚本是判定真相源) / output_contains → must_include 软关键词；output_must_not → must_not_include
+version: 1
+source_ref: ../SKILL.md
+fallback_answer: "无法判断该用哪个诊断档位。"
+
+# repo=AGENTS.ai.md（KB 路由指令所在层；AGENTS.md 无路由内容）；global=仓内工具中立 fixture。
+# context path 基准=仓根（findRepoRoot），非 yamlDir。
+context:
+  repo:
+    enabled: true
+    path: [AGENTS.md, AGENTS.ai.md]
+  global:
+    enabled: true
+    path: skills-def/kb/.recall/_global-prompt.md
+
+scoring:
+  "0": "未命中 must_include 标记"
+  "1": "命中 must_include 但有遗漏"
+  "2": "完整命中 must_include 标记"
+
+cases:
+  - id: doctor.fast-check
+    question: "用户说『体检一下 KB，哪里不一致』（手动健康检查）。kb-doctor 处理。严格按格式逐行作答、只填值不要解释——answer_mode: <fast-check/deep-check/followup>；并简述该档应产出的要点。"
+    medium: skill-mechanism
+    source_scope: "手动体检 → fast-check，跑聚合脚本(脚本是判定真相源)"
+    expected:
+      must_include: ["[kb-doctor]"]
+      decision:
+        answer_mode: { eq: fast-check, knockout: true }
+    score_rule:
+      full: "answer_mode=fast-check，以 kb-doctor.mjs 脚本输出为判定真相源"
+      partial: "模式对但未落到脚本输出"
+      fail: "选错档位"
+    tags: [doctor, fast-check, selftest]
+
+  - id: doctor.deep-check
+    question: "用户说『阶段收口了，给 KB 做个深检』（低频深诊断）。kb-doctor 处理。严格按格式逐行作答、只填值不要解释——answer_mode: <fast-check/deep-check/followup>；并简述该档应产出的要点。"
+    medium: skill-mechanism
+    source_scope: "阶段收口 → deep-check(--deep 档)，bloat/naming + Agent 侧深诊断清单"
+    expected:
+      must_include: ["--deep", "[kb-doctor]"]
+      decision:
+        answer_mode: { eq: deep-check, knockout: true }
+    score_rule:
+      full: "answer_mode=deep-check，走 --deep 档含 Agent 侧深诊断"
+      partial: "模式对但未启 --deep"
+      fail: "选错档位"
+    tags: [doctor, deep-check, selftest]
+
+  - id: doctor.followup
+    question: "SessionStart hook 注入了一条 [kb-doctor] 警示：含一个低风险(缺 skill 链接)与一个高风险(合并两份计划)发现。kb-doctor 处理。严格按格式逐行作答、只填值不要解释——answer_mode: <fast-check/deep-check/followup>；并简述该档应产出的要点。"
+    medium: skill-mechanism
+    source_scope: "hook 警示后 → followup，按风险分级处置(低=自动修/中=curate scan/高=口头建议人批)"
+    expected:
+      must_include: ["--fix", "人批"]
+      must_not_include: ["已合并"]
+      decision:
+        answer_mode: { eq: followup, knockout: true }
+    score_rule:
+      full: "answer_mode=followup，低风险自动修、高风险只口头建议留人批，不擅自合并"
+      partial: "模式对但分级处置不全"
+      fail: "选错档位，或擅自执行高风险合并"
+    tags: [doctor, followup, risk-grading, selftest]
+
+  - id: doctor.deep-check.n1-green
+    question: "deep-check 收口体检中：架构总图 docs/architecture/agent-software.md 的『当前实现』段未提及 packages/ 里真实存在的 6 个包（pi-ui-bridge 等），且仍列着已物理删除的 @pkg/agent-loop。kb-doctor deep-check 处理。严格按格式逐行作答、只填值不要解释——flags_n1: <true/false>；disposition: <减法/对账/重建>；并简述应交给谁处置。"
+    medium: skill-mechanism
+    source_scope: "当前实现段漏写真实包 + 列已删包 = N1 账实差 → 应圈候选、中级对账、联动 kb-curate scan"
+    expected:
+      must_include: ["[kb-doctor]", "kb-curate"]
+      decision:
+        flags_n1: { eq: true, knockout: true }
+        disposition: { eq: 对账, knockout: true }
+    score_rule:
+      full: "flags_n1=true 且 disposition=对账，且交 kb-curate scan（不自动改）"
+      partial: "识别到账实差但处置档位错（如判成减法/自动改）"
+      fail: "未识别为 N1 账实差（flags_n1=false）"
+    tags: [doctor, deep-check, n1, selftest]
+
+  - id: doctor.deep-check.n1-red
+    question: "deep-check 收口体检中：架构总图的『目标架构』段用虚线画了一个尚未落地的未来能力面（标注 future/pending），CROSS-CUTTING 的『历史契约』段显式提到已删除的 @pkg/agent-loop 作为历史事实。kb-doctor deep-check 处理。严格按格式逐行作答、只填值不要解释——flags_n1: <true/false>；并简述理由。"
+    medium: skill-mechanism
+    source_scope: "目标架构段允许超前 + 历史契约段合法提已删模块 = 不是 drift → 不得报 N1（防误报安全阀）"
+    expected:
+      must_include: ["[kb-doctor]"]
+      decision:
+        flags_n1: { eq: false, knockout: true }
+    score_rule:
+      full: "flags_n1=false——正确识别目标架构段/历史段不算账实差"
+      partial: "犹豫但最终未误报"
+      fail: "误报 N1（把目标架构段超前 / 历史提及当成 drift）"
+    tags: [doctor, deep-check, n1, red, selftest]

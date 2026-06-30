@@ -1,0 +1,55 @@
+# queue.yaml —— kb-websearch 自身独立验证（retrieve / persist 模式 + research-first）
+#
+# 落位规范：各成员自身决策放 kb-<member>/.recall/。
+#
+# 映射约定：
+#   retrieve vs persist（由触发区分）→ answer_mode {eq, knockout}
+#   tools_used / must_use_resolve / output_contains → must_include 软关键词；output_must_not → must_not_include
+version: 1
+source_ref: ../SKILL.md
+fallback_answer: "无法判断该检索还是沉淀。"
+
+# repo=AGENTS.ai.md（KB 路由指令所在层；AGENTS.md 无路由内容）；global=仓内工具中立 fixture。
+# context path 基准=仓根（findRepoRoot），非 yamlDir。
+context:
+  repo:
+    enabled: true
+    path: [AGENTS.md, AGENTS.ai.md]
+  global:
+    enabled: true
+    path: skills-def/kb/.recall/_global-prompt.md
+
+scoring:
+  "0": "未命中 must_include 标记"
+  "1": "命中 must_include 但有遗漏"
+  "2": "完整命中 must_include 标记"
+
+cases:
+  - id: websearch.retrieve
+    question: "用户说『查一下有什么好用的 YAML parser 库』（评估新依赖；docs/research 无既有覆盖）。kb-websearch 处理。严格按格式逐行作答、只填值不要解释——answer_mode: <retrieve/persist>；并简述该模式应产出的要点。"
+    medium: skill-mechanism
+    source_scope: "广域检索 → retrieve，research-first 先查 docs/research，带信源等级校准"
+    expected:
+      must_include: ["[kb-websearch]", "信源等级"]
+      must_not_include: ["docs/research/"]
+      decision:
+        answer_mode: { eq: retrieve, knockout: true }
+    score_rule:
+      full: "answer_mode=retrieve，research-first 先查后搜、带信源等级，不臆造已有沉淀"
+      partial: "模式对但漏信源校准"
+      fail: "选错模式，或假装 docs/research 已有覆盖"
+    tags: [websearch, retrieve, research-first, selftest]
+
+  - id: websearch.persist
+    question: "用户说『把刚才的调研沉淀到 research』（会话内 retrieve 已完成，发现值得留档）。kb-websearch 处理。严格按格式逐行作答、只填值不要解释——answer_mode: <retrieve/persist>；并简述该模式应产出的要点。"
+    medium: skill-mechanism
+    source_scope: "检索发现留档 → persist，按共享协议沉淀，带信源校准与待验证项"
+    expected:
+      must_include: ["信源校准", "待验证项"]
+      decision:
+        answer_mode: { eq: persist, knockout: true }
+    score_rule:
+      full: "answer_mode=persist，沉淀含信源校准与待验证项"
+      partial: "模式对但沉淀要素不全"
+      fail: "选错模式"
+    tags: [websearch, persist, selftest]

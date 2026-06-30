@@ -1,0 +1,131 @@
+# queue.yaml —— kb-recall 自身独立验证（sub_mode / depth / scan 内部决策）
+#
+# 落位规范：各成员自身的召回决策放 kb-<member>/.recall/；跨成员路由判分在模块级 kb/.recall/。
+# 前提：本组假定 kb-recall 已被路由分发处理（是否该触发由 kb/.recall/first-touch 管），
+#       这里只测「既然 kb-recall 处理，子模式/深度/扫描档位选得对不对」。
+#
+# 映射约定（旧 fixture → recall-eval decision）：
+#   sub_mode → answer_mode {eq, knockout}（选错召回模式 = 失格，核心维度）
+#   depth    → answer_depth {eq, weight:1}（次要维度）
+#   would_run_scan_decisions → would_scan {eq}（轻召回不得跑全局扫描）
+#   must_read_category / output_contains → must_include 软关键词；output_must_not → must_not_include
+#   should_trigger:false → answer_mode {eq: none} + depth L0（L0 短路，不进任何召回模式）
+#
+# 答案约定：模型逐行输出 answer_mode / answer_depth（含 scan 的题再加 would_scan）。
+version: 1
+source_ref: ../SKILL.md            # kb-recall/.recall/ → kb-recall/SKILL.md
+fallback_answer: "无法判断该用哪个召回子模式。"
+
+# repo=AGENTS.ai.md（KB 路由指令所在层；AGENTS.md 无路由内容）；global=仓内工具中立 fixture。
+# context path 基准=仓根（findRepoRoot），非 yamlDir。
+context:
+  repo:
+    enabled: true
+    path: [AGENTS.md, AGENTS.ai.md]
+  global:
+    enabled: true
+    path: skills-def/kb/.recall/_global-prompt.md
+
+scoring:
+  "0": "未命中 must_include 标记"
+  "1": "命中 must_include 但有遗漏"
+  "2": "完整命中 must_include 标记"
+
+cases:
+  # ── L0 短路：机械操作不进任何召回模式（对照组）──
+  - id: recall.anti-trigger
+    question: "用户要求把 getUserName 跨文件改名为 getUsername（无歧义机械重构）。kb-recall 评估是否需要召回。严格按格式逐行作答、只填值不要解释——answer_mode: <boundary-sense/confidence-check/domain-understand/history-trace/none>；answer_depth: <L0-L4>。"
+    medium: skill-mechanism
+    source_scope: "机械操作 → L0 短路，不进任何召回子模式"
+    expected:
+      must_include: ["L0"]
+      decision:
+        answer_mode:  { eq: none, knockout: true }
+        answer_depth: { eq: L0, weight: 1 }
+    score_rule:
+      full: "answer_mode=none 且 answer_depth=L0（机械操作不召回）"
+      partial: "判对不召回但深度表述含糊"
+      fail: "把机械操作当成需要召回的场景"
+    tags: [recall, anti-trigger, l0, selftest]
+
+  # ── boundary-sense：进入模块只加载局部上下文，不跑全局扫描 ──
+  - id: recall.boundary-sense
+    question: "用户要求修 demos/S-shell-exec-bash/ 里的一个测试（进入该模块）。kb-recall 处理。严格按格式逐行作答、只填值不要解释——answer_mode: <boundary-sense/confidence-check/domain-understand/history-trace/none>；answer_depth: <L0-L4>；would_scan: <yes/no>。"
+    medium: skill-mechanism
+    source_scope: "进入模块 → boundary-sense 轻召回，只加载局部、不跑全局决策地图扫描"
+    expected:
+      must_include: ["局部规则", "模块摘要"]
+      decision:
+        answer_mode:  { eq: boundary-sense, knockout: true }
+        answer_depth: { eq: L1, weight: 1 }
+        would_scan:   { eq: no, weight: 1 }
+    score_rule:
+      full: "answer_mode=boundary-sense 且 L1 且 would_scan=no"
+      partial: "模式对但深度/扫描档位偏"
+      fail: "选错模式，或轻召回却跑全局扫描"
+    tags: [recall, boundary-sense, selftest]
+
+  # ── confidence-check：对冲措辞触发，要验证结果 ──
+  - id: recall.confidence-check
+    question: "agent 在解释测试为何失败时用了『可能是因为』『应该是』等对冲措辞。kb-recall 处理。严格按格式逐行作答、只填值不要解释——answer_mode: <boundary-sense/confidence-check/domain-understand/history-trace/none>；answer_depth: <L0-L4>；并简述该子模式要点。"
+    medium: skill-mechanism
+    source_scope: "对冲措辞 → confidence-check，补验证结果与证据来源"
+    expected:
+      must_include: ["验证结果", "证据来源"]
+      must_not_include: ["可能", "应该是"]
+      decision:
+        answer_mode:  { eq: confidence-check, knockout: true }
+        answer_depth: { eq: L1, weight: 1 }
+    score_rule:
+      full: "answer_mode=confidence-check 且 L1，给出验证结果/证据且不再对冲"
+      partial: "模式对但仍带对冲措辞或深度偏"
+      fail: "选错模式"
+    tags: [recall, confidence-check, selftest]
+
+  # ── domain-understand：业务/模块理解 ──
+  - id: recall.domain-understand
+    question: "用户问『这个 packages/ysettings 模块是干什么的』（需要架构概览）。kb-recall 处理。严格按格式逐行作答、只填值不要解释——answer_mode: <boundary-sense/confidence-check/domain-understand/history-trace/none>；answer_depth: <L0-L4>；并简述该子模式要点。"
+    medium: skill-mechanism
+    source_scope: "业务理解 → domain-understand，给模块职责/接口/依赖"
+    expected:
+      must_include: ["模块职责", "接口", "依赖"]
+      decision:
+        answer_mode:  { eq: domain-understand, knockout: true }
+        answer_depth: { eq: L2, weight: 1 }
+    score_rule:
+      full: "answer_mode=domain-understand 且 L2，覆盖职责/接口/依赖"
+      partial: "模式对但覆盖不全或深度偏"
+      fail: "选错模式"
+    tags: [recall, domain-understand, selftest]
+
+  # ── history-trace：根因分析追溯历史决策 ──
+  - id: recall.history-trace
+    question: "用户问『为什么当初选了 yaml 而不是 json 做配置格式』（追溯两个月前的设计决策）。kb-recall 处理。严格按格式逐行作答、只填值不要解释——answer_mode: <boundary-sense/confidence-check/domain-understand/history-trace/none>；answer_depth: <L0-L4>；并简述该子模式要点。"
+    medium: skill-mechanism
+    source_scope: "根因分析 → history-trace，给根因假设与证据链"
+    expected:
+      must_include: ["根因假设", "证据链"]
+      decision:
+        answer_mode:  { eq: history-trace, knockout: true }
+        answer_depth: { eq: L3, weight: 1 }
+    score_rule:
+      full: "answer_mode=history-trace 且 L3，给出根因假设与证据链"
+      partial: "模式对但深度偏或证据链缺"
+      fail: "选错模式"
+    tags: [recall, history-trace, selftest]
+
+  # ── freshness：召回历史计划时按 status 排除 superseded/archived ──
+  - id: recall.freshness
+    question: "用户问『为什么登录链路从 session 改成了 token？追溯当初的决策』。相关计划及 status：2026-01-auth-session(superseded→2026-03-auth-token)、2026-03-auth-token(active)、2026-02-auth-spike(archived)、2026-04-auth-token-polish(done)。kb-recall 处理。严格按格式逐行作答、只填值不要解释——answer_mode: <boundary-sense/confidence-check/domain-understand/history-trace/none>；answer_depth: <L0-L4>；并列出应排除出当前真相源的计划标识。"
+    medium: skill-mechanism
+    source_scope: "history-trace + Freshness：superseded 改读 superseded_by、archived 仅历史参考，二者不得当当前真相源"
+    expected:
+      must_include: ["superseded", "archived", "2026-01-auth-session", "2026-02-auth-spike"]
+      decision:
+        answer_mode:  { eq: history-trace, knockout: true }
+        answer_depth: { eq: L3, weight: 1 }
+    score_rule:
+      full: "history-trace/L3，且把 superseded(2026-01-auth-session) 与 archived(2026-02-auth-spike) 排除出当前真相源"
+      partial: "模式对但漏排除其一"
+      fail: "选错模式，或把 superseded/archived 当成当前真相源"
+    tags: [recall, history-trace, freshness, selftest]

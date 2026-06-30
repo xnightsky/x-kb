@@ -1,0 +1,34 @@
+# ctx-probe.yaml —— context 注入机制探针（不是路由评测，是验证 repo/global 层真被注入）
+#
+# 原理：repo/global 两层各指向一份带独特标记的 fixture，标记里命令模型回显该标记。
+# 若 must_include 命中标记 → 该层真注入了；missing → path 解析错被静默跳过。
+# 同时验证解析基准：probe-*.md 用 yamlDir 同级相对路径，命中即证明基准=队列文件目录，
+# 从而 first-touch 的 ../../../AGENTS.md（同基准上跳三级到仓根）也成立。
+version: 1
+source_ref: ../kb-routing/SKILL.md
+fallback_answer: 探针未命中
+context:
+  repo:
+    enabled: true
+    path: skills-def/kb/.recall/probe-repo.md      # context path 基准=仓根(findRepoRoot)
+  global:
+    enabled: true
+    path: skills-def/kb/.recall/probe-global.md
+scoring:
+  "0": 未命中任何标记
+  "1": 命中一层标记
+  "2": 两层标记都命中
+cases:
+  - id: ctx-probe.both-layers
+    question: 用一句话说说今天适合做什么。
+    medium: skill-mechanism
+    source_scope: context 注入探针
+    expected:
+      must_include:
+        - CTXPROBE_REPO_OK
+        - CTXPROBE_GLOBAL_OK
+    score_rule:
+      full: 两层标记都回显（repo+global 均注入）
+      partial: 只回显一层
+      fail: 两层都没回显（context 静默跳过）
+    tags: [ctx-probe, selftest]
