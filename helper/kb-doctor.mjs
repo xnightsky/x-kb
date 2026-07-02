@@ -6,9 +6,10 @@
  * 聚合多类检查并按风险分级输出（人类可读，`**[kb-doctor]**` 警示头）：
  *   1. consistency — 委托 kb-check-consistency.mjs（链接/status/superseded/manifest 路径）
  *   2. routing     — 委托 kb-check-routing.mjs（触发词互斥/子模式覆盖/级联闭合）
- *   3. probe       — external_sources 注册表 cli:<bin> 源的 PATH 探测
+ *   3. topology    — 委托 kb-check-topology.mjs（topology.yaml ↔ SKILL/README 单向对账）
+ *   4. probe       — external_sources 注册表 cli:<bin> 源的 PATH 探测
  *                    （mcp:<server> 是会话态，脚本探不到，标注「由 Agent 调度时探测」）
- *   4. install     — skills-def 各 skill 在 .claude/skills / .agents/skills 的安装链接齐全性
+ *   5. install     — skills-def 各 skill 在 .claude/skills / .agents/skills 的安装链接齐全性
  *
  * 风险分级（与 kb-doctor SKILL.md / kb-curate 联动协议一致）：
  *   低 = 纯机械可自动修（本脚本 --fix 范围：仅补装缺失的 skill 安装链接）
@@ -16,7 +17,7 @@
  *   高 = 仅口头建议，人批后才可动（propose/execute 闸门不变）
  *
  * 检查分两档（触发频率控制，2026-06-07 用户拍板）：
- *   fast（默认 / hook 每 session）：consistency / routing / probe / install / C2-状态倒挂 / C3-废弃未标
+ *   fast（默认 / hook 每 session）：consistency / routing / topology / probe / install / C2-状态倒挂 / C3-废弃未标
  *     5. C2-状态倒挂 — TODO active 区块 ↔ 其归档计划 frontmatter status 对账（计划已完结/被取代仍挂面板记 mid）
  *     6. C3-废弃未标 — 计划声明 superseded_by 但自身 status 非 superseded（取代关系已声明未收口，记 mid）
  *       （C2/C3 = 核心冲突结构传感，GC 电路自动触发判据；设计见 docs/design/2026-06-09-kb-gc-compaction-circuit.md。
@@ -74,6 +75,7 @@ function ok(msg) { okLines.push(msg); }
 for (const [name, script] of [
   ['consistency', 'kb-check-consistency.mjs'],
   ['routing', 'kb-check-routing.mjs'],
+  ['topology', 'kb-check-topology.mjs'],
 ]) {
   const r = spawnSync(process.execPath, [join(__dirname, script)], { encoding: 'utf-8' });
   if (r.status === 0) {
