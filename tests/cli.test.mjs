@@ -1,0 +1,149 @@
+#!/usr/bin/env node
+/**
+ * @file cli.test.mjs — kb-cli validate/render 确定性测试
+ * @module skills-def/kb/tests/cli
+ *
+ * 用法: node tests/cli.test.mjs  （或 pnpm run test:cli）
+ */
+
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseTopology } from '../helper/kb-topology.mjs';
+import {
+  validateTopologyExtended,
+  MAX_CHAIN_HOPS,
+  getSpectrumChainIds,
+} from '../helper/kb-topology-validate.mjs';
+import {
+  renderTopologyArtifacts,
+  GENERATED_ARTIFACT_PATHS,
+} from '../helper/kb-topology-render.mjs';
+import {
+  checkGeneratedArtifactsSync,
+  reconcileTopology,
+  loadSkillSubModes,
+} from '../helper/kb-check-topology.mjs';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const kbRoot = resolve(__dirname, '..');
+const cli = join(kbRoot, 'helper', 'kb-cli.mjs');
+const checkTopologyCli = join(kbRoot, 'helper', 'kb-check-topology.mjs');
+
+let pass = 0;
+let fail = 0;
+/** @param {string} n @returns {void} */
+const ok = (n) => { pass++; console.log(`OK   ${n}`); };
+/** @param {string} n @param {Error} e @returns {void} */
+const bad = (n, e) => { fail++; console.log(`FAIL ${n}: ${e.message}`); };
+
+const runCli = (args) => spawnSync(process.execPath, [cli, ...args], { encoding: 'utf-8' });
+
+// 1. validate CLI 全绿
+try {
+  const r = runCli(['validate']);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  ok('kb-cli validate exit 0');
+} catch (e) { bad('validate cli', e); }
+
+// 2. validate --json
+try {
+  const r = runCli(['validate', '--json']);
+  assert.equal(r.status, 0);
+  const j = JSON.parse(r.stdout);
+  assert.equal(j.ok, true);
+  ok('kb-cli validate --json ok:true');
+} catch (e) { bad('validate json', e); }
+
+// 3. 跳数硬上限
+try {
+  const topo = parseTopology();
+  const broken = structuredClone(topo);
+  broken.chains.push({
+    id: 'too-long',
+    name: 'test',
+    source: 'test',
+    hops: new Array(MAX_CHAIN_HOPS + 1).fill('kb-recall'),
+  });
+  const errors = validateTopologyExtended(broken);
+  assert.ok(errors.some((e) => e.includes('硬上限')));
+  ok('validateTopologyExtended 跳数硬上限');
+} catch (e) { bad('max hops', e); }
+
+// 4. 未知 hop 节点
+try {
+  const topo = parseTopology();
+  const broken = structuredClone(topo);
+  broken.chains[0].hops = ['kb-recall', 'kb-nonexistent-skill', 'kb-plan'];
+  const errors = validateTopologyExtended(broken);
+  assert.ok(errors.some((e) => e.includes('未知节点')));
+  ok('validateTopologyExtended 未知 hop');
+} catch (e) { bad('unknown hop', e); }
+
+// 5. getSpectrumChainIds 从 topology 读链谱（非硬编码）
+try {
+  const topo = parseTopology();
+  const spectrum = getSpectrumChainIds(topo);
+  assert.equal(spectrum.length, 5);
+  assert.equal(spectrum[0].id, 'third-party-integration');
+  ok('getSpectrumChainIds 5 条附录链谱');
+} catch (e) { bad('spectrum ids', e); }
+
+// 6. render 生成物与 sync 校验
+try {
+  const topo = parseTopology();
+  const issues = checkGeneratedArtifactsSync(topo, kbRoot);
+  assert.deepEqual(issues, [], issues.join('\n'));
+  ok('checkGeneratedArtifactsSync 当前仓库零漂移');
+} catch (e) { bad('sync check', e); }
+
+// 7. 手改生成物 → check 报错（随后还原）
+try {
+  const rel = 'kb-routing/references/generated-topology-macro.mmd.md';
+  const abs = join(kbRoot, rel);
+  const original = readFileSync(abs, 'utf-8');
+  writeFileSync(abs, original + '\n<!-- tampered -->\n', 'utf-8');
+  const topo = parseTopology();
+  const issues = checkGeneratedArtifactsSync(topo, kbRoot);
+  assert.ok(issues.some((i) => i.includes('生成物漂移')));
+  writeFileSync(abs, original, 'utf-8');
+  ok('手改生成物后 sync 校验报错（已还原）');
+} catch (e) { bad('tamper sync', e); }
+
+// 8. render CLI 写盘
+try {
+  const r = runCli(['render']);
+  assert.equal(r.status, 0, r.stderr);
+  for (const rel of Object.keys(GENERATED_ARTIFACT_PATHS)) {
+    const content = readFileSync(join(kbRoot, rel), 'utf-8');
+    assert.match(content, /GENERATED — 勿手改/);
+  }
+  ok('kb-cli render 写入全部生成物');
+} catch (e) { bad('render cli', e); }
+
+// 9. reconcile 仍全绿（链谱从 topology 读）
+try {
+  const topo = parseTopology();
+  const issues = reconcileTopology(topo, {
+    routingSkill: readFileSync(join(kbRoot, 'kb-routing', 'SKILL.md'), 'utf-8'),
+    readme: readFileSync(join(kbRoot, 'README.md'), 'utf-8'),
+    chainsDoc: readFileSync(join(kbRoot, 'kb-routing', 'references', 'routing-topology-and-chains.md'), 'utf-8'),
+    skillSubModes: loadSkillSubModes(),
+  });
+  assert.deepEqual(issues, [], issues.join('\n'));
+  ok('reconcileTopology 链谱改从 topology 读后仍一致');
+} catch (e) { bad('reconcile after refactor', e); }
+
+// 10. kb-check-topology 聚合含 sync
+try {
+  const r = spawnSync(process.execPath, [checkTopologyCli], { encoding: 'utf-8' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /Mermaid 生成物与 topology.yaml 同步/);
+  ok('kb-check-topology 含生成物 sync 校验');
+} catch (e) { bad('check topology full', e); }
+
+console.log(`\ncli test: ${pass} ok, ${fail} failed`);
+process.exit(fail > 0 ? 1 : 0);

@@ -13,6 +13,8 @@ import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadTopology, MEMBER_IDS } from './kb-topology.mjs';
+import { validateTopologyExtended, getSpectrumChainIds } from './kb-topology-validate.mjs';
+import { renderTopologyArtifacts } from './kb-topology-render.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const kbRoot = resolve(__dirname, '..');
@@ -174,37 +176,37 @@ export function reconcileTopology(topology, sources) {
   }
 
   const chainNums = extractChainSpectrumNumbers(sources.chainsDoc);
-  const topoChainIds = new Set((topology.chains ?? []).map((c) => c.id));
-  const expectedSpectrumIds = [
-    'third-party-integration',
-    'defect-remediation',
-    'tech-selection-spike',
-    'kb-maintenance-loop',
-    'large-refactor',
-  ];
-  for (let i = 0; i < chainNums.length; i++) {
-    const expectedId = expectedSpectrumIds[i];
-    if (expectedId && !topoChainIds.has(expectedId)) {
-      issues.push(`topology.chains 缺少链谱 ${chainNums[i]} 对应条目: ${expectedId}`);
+  const spectrumByNum = new Map(getSpectrumChainIds(topology).map((s) => [s.num, s.id]));
+  for (const num of chainNums) {
+    if (!spectrumByNum.has(num)) {
+      issues.push(`topology.chains 缺少链谱 ${num} 对应条目（source 须含「链谱 ${num}」）`);
     }
   }
 
-  const l0Ids = new Set((topology.l0_short_circuit ?? []).map((x) => x.id));
-  for (const id of ['mechanical', 'confidence_sufficient', 'duplicate_recall', 'user_declined', 'pure_output', 'small_known_change']) {
-    if (!l0Ids.has(id)) issues.push(`topology.l0_short_circuit 缺少判据: ${id}`);
-  }
+  return issues;
+}
 
-  const gates = topology.human_gates ?? [];
-  for (const req of [
-    { skill: 'kb-curate', stage: 'propose' },
-    { skill: 'kb-curate', stage: 'execute' },
-    { skill: 'kb-memory', stage: 'calibrate' },
-  ]) {
-    const g = gates.find((x) => x.skill === req.skill && x.stage === req.stage);
-    if (!g) issues.push(`human_gates 缺少 ${req.skill}.${req.stage}`);
-    else if (g.overridable !== false) issues.push(`human_gates ${req.skill}.${req.stage} 须 overridable: false`);
+/**
+ * 校验 Mermaid 生成物与 topology.yaml 同步（重新 render 后 diff 须为空）。
+ *
+ * @param {object} topology
+ * @param {string} kbRootPath
+ * @returns {string[]}
+ */
+export function checkGeneratedArtifactsSync(topology, kbRootPath) {
+  const issues = [];
+  const expected = renderTopologyArtifacts(topology);
+  for (const [relPath, content] of Object.entries(expected)) {
+    const abs = join(kbRootPath, relPath);
+    if (!existsSync(abs)) {
+      issues.push(`生成物缺失: ${relPath}（运行 kb-cli render）`);
+      continue;
+    }
+    const actual = readFileSync(abs, 'utf-8');
+    if (actual !== content) {
+      issues.push(`生成物漂移: ${relPath}（运行 kb-cli render 重生成）`);
+    }
   }
-
   return issues;
 }
 
@@ -217,7 +219,12 @@ if (!loaded.ok) {
   console.log(`\nChecks: ${checks}, Errors: ${errors}`);
   process.exit(1);
 }
-ok('topology.yaml schema 校验通过');
+const extErrors = validateTopologyExtended(loaded.data);
+if (extErrors.length === 0) {
+  ok('topology.yaml schema + 结构校验通过');
+} else {
+  for (const e of extErrors) fail(e);
+}
 
 const routingSkill = readFileSync(join(kbRoot, 'kb-routing', 'SKILL.md'), 'utf-8');
 const readme = readFileSync(join(kbRoot, 'README.md'), 'utf-8');
@@ -235,9 +242,17 @@ const reconcileIssues = reconcileTopology(loaded.data, {
   skillSubModes,
 });
 if (reconcileIssues.length === 0) {
-  ok('成员 / 子模式 / 场景 / 链谱 / L0 / 人批闸门 与文档镜像一致');
+  ok('成员 / 子模式 / 场景 / 链谱 与文档镜像一致');
 } else {
   for (const issue of reconcileIssues) fail(issue);
+}
+
+console.log('\n[G] 生成物 ↔ topology 同步');
+const syncIssues = checkGeneratedArtifactsSync(loaded.data, kbRoot);
+if (syncIssues.length === 0) {
+  ok('Mermaid 生成物与 topology.yaml 同步');
+} else {
+  for (const issue of syncIssues) fail(issue);
 }
 
 console.log('');

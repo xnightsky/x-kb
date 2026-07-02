@@ -1,0 +1,160 @@
+#!/usr/bin/env node
+/**
+ * @file kb-topology-render.mjs — topology.yaml → Mermaid 生成物（单向导出）
+ * @module skills-def/kb/helper/kb-topology-render
+ */
+
+import { MEMBER_IDS } from './kb-topology.mjs';
+import { getSpectrumChainIds } from './kb-topology-validate.mjs';
+
+const GENERATED_HEADER = [
+  '<!-- GENERATED — 勿手改 -->',
+  '<!-- 真相源: topology.yaml · 再生: node helper/kb-cli.mjs render -->',
+  '',
+].join('\n');
+
+/** @param {string} id @returns {string} */
+function mermaidId(id) {
+  return id.replace(/[^a-zA-Z0-9_]/g, '_');
+}
+
+/**
+ * 渲染宏观生命周期图（成员再入嵌入）。
+ *
+ * @param {object} topology
+ * @returns {string}
+ */
+export function renderMacroMermaid(topology) {
+  const stages = ['理解需求', '设计选型', '实现', '验证', '收口复盘'];
+  const lines = ['```mermaid', 'flowchart LR'];
+  for (let i = 0; i < stages.length - 1; i++) {
+    lines.push(`  s${i}["${stages[i]}"] --> s${i + 1}["${stages[i + 1]}"]`);
+  }
+  lines.push('  subgraph routing["kb-routing 再入调度面"]');
+  lines.push('    direction TB');
+  lines.push('    r1["① recall 读规则/现状"]');
+  lines.push('    r2["② 源 skill 调研→plan"]');
+  lines.push('    r3["③ 实现中信息不足→recall/源 skill"]');
+  lines.push('    r4["④ 验证缺口→websearch"]');
+  lines.push('    r5["⑤ plan 收口 / doctor→curate"]');
+  lines.push('    r1 --> r2 --> r3 --> r4 --> r5');
+  lines.push('  end');
+  const l0Count = (topology.l0_short_circuit ?? []).length;
+  lines.push(`  note["L0 短路判据 ×${l0Count}"] -.-> routing`);
+  lines.push('```');
+  return lines.join('\n');
+}
+
+/**
+ * 渲染中观入口决策树。
+ *
+ * @param {object} topology
+ * @returns {string}
+ */
+export function renderMesoMermaid(topology) {
+  const categories = [...new Set((topology.scenarios ?? []).map((s) => s.category))];
+  const lines = ['```mermaid', 'flowchart TD'];
+  lines.push('  signal["收到信号"]');
+  lines.push('  l0{"L0 短路?"}');
+  lines.push('  signal --> l0');
+  lines.push('  l0 -->|是| skip["宣告一行 · 不走 KB"]');
+  lines.push('  l0 -->|否| intent["意图分类"]');
+  for (const cat of categories) {
+    const cid = mermaidId(cat);
+    lines.push(`  intent --> ${cid}["${cat}"]`);
+    const scenarios = (topology.scenarios ?? []).filter((s) => s.category === cat);
+    for (const s of scenarios) {
+      const sid = mermaidId(s.id);
+      const depth = s.default_depth ?? '—';
+      const sub = s.sub_mode ?? '—';
+      lines.push(`  ${cid} --> ${sid}["${s.label}<br/>→ ${s.route_to}<br/>子模式 ${sub} · 深度 ${depth}"]`);
+    }
+  }
+  lines.push('```');
+  return lines.join('\n');
+}
+
+/**
+ * 渲染微观成员协作网（edges 驱动）。
+ *
+ * @param {object} topology
+ * @returns {string}
+ */
+export function renderMicroMermaid(topology) {
+  const lines = ['```mermaid', 'flowchart TB'];
+  lines.push('  routing["kb-routing"]');
+  for (const id of MEMBER_IDS) {
+    lines.push(`  ${mermaidId(id)}["${id}"]`);
+    lines.push(`  routing --> ${mermaidId(id)}`);
+  }
+  lines.push('  ext["external-sources<br/>(websearch/deepwiki/context7/notion)"]');
+  for (const e of topology.edges ?? []) {
+    const from = e.from === 'external-sources' ? 'ext'
+      : e.from === 'kb-routing' ? 'routing' : mermaidId(e.from);
+    const to = e.to === 'external-sources' ? 'ext'
+      : e.to === 'members' ? null : mermaidId(e.to);
+    if (!to) continue;
+    const kind = e.kind ?? 'edge';
+    lines.push(`  ${from} -->|${kind}| ${to}`);
+  }
+  for (const g of topology.human_gates ?? []) {
+    lines.push(`  ${mermaidId(g.skill)} -.->|✋ ${g.stage}| gate_${mermaidId(g.skill)}_${g.stage}["人批闸门"]`);
+  }
+  lines.push('```');
+  return lines.join('\n');
+}
+
+/**
+ * 渲染链谱图（topology.chains）。
+ *
+ * @param {object} topology
+ * @returns {string}
+ */
+export function renderChainsMermaid(topology) {
+  const spectrum = getSpectrumChainIds(topology);
+  const spectrumNums = new Set(spectrum.map((s) => s.num));
+  const lines = ['```mermaid', 'flowchart TB'];
+  for (const c of topology.chains ?? []) {
+    const cid = mermaidId(c.id);
+    const m = String(c.source ?? '').match(/链谱\s+(\d+)/);
+    const label = m ? `链谱 ${m[1]} · ${c.name}` : c.name;
+    lines.push(`  subgraph ${cid}["${label}"]`);
+    lines.push('    direction LR');
+    const hops = c.hops ?? [];
+    for (let i = 0; i < hops.length; i++) {
+      const nid = `${cid}_h${i}`;
+      const hopLabel = hops[i].replace(/^kb-/, '');
+      lines.push(`    ${nid}["${hopLabel}"]`);
+      if (i > 0) lines.push(`    ${cid}_h${i - 1} --> ${nid}`);
+    }
+    lines.push('  end');
+  }
+  if (spectrumNums.size > 0) {
+    lines.push(`  note["附录链谱 ${[...spectrumNums].sort((a, b) => a - b).join(', ')}"]`);
+  }
+  lines.push('```');
+  return lines.join('\n');
+}
+
+/** 生成物相对 kb 包根的路径 → 完整 markdown 内容 */
+export const GENERATED_ARTIFACT_PATHS = {
+  'kb-routing/references/generated-topology-macro.mmd.md': renderMacroMermaid,
+  'kb-routing/references/generated-topology-meso.mmd.md': renderMesoMermaid,
+  'kb-routing/references/generated-topology-micro.mmd.md': renderMicroMermaid,
+  'kb-routing/references/generated-chains.mmd.md': renderChainsMermaid,
+};
+
+/**
+ * 渲染全部生成物（不写盘，供 render CLI 与 sync 校验）。
+ *
+ * @param {object} topology
+ * @returns {Record<string, string>} 相对路径 → 文件内容
+ */
+export function renderTopologyArtifacts(topology) {
+  /** @type {Record<string, string>} */
+  const out = {};
+  for (const [relPath, fn] of Object.entries(GENERATED_ARTIFACT_PATHS)) {
+    out[relPath] = `${GENERATED_HEADER}\n# ${relPath.split('/').pop()?.replace('.mmd.md', '') ?? relPath}\n\n${fn(topology)}\n`;
+  }
+  return out;
+}

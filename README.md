@@ -36,7 +36,7 @@
             (source tracking)     (互相交接,见下)
 ```
 
-> **拓扑真相源**：完整调度拓扑（含薄皮源直达、external 公共层三种进入条件、doctor↔curate 联动）见 [`kb-routing/SKILL.md`](kb-routing/SKILL.md) 的拓扑图；本图只画主干。
+> **拓扑真相源**：完整调度拓扑（含薄皮源直达、external 公共层三种进入条件、doctor↔curate 联动）见 [`kb-routing/references/`](kb-routing/references/) 下 **Mermaid 生成物**（`generated-topology-*.mmd.md`，由 `topology.yaml` 经 `kb-cli render` 导出）；本图只画主干。
 
 **约束维度各不相同**(别套错):
 `kb-recall` 用**深度协议**(读几个文件,L0–L4);外部源 skills 用**信源等级**(S0–S4)+ **E0–E3 档位**(动几个源);`kb-plan` 用**存储策略**(临时 or 规范归档);`kb-curate` 用**审批闸门**(scan 只读 / propose 只写提案 / execute 必须人批)。深度分层是 recall 专属。
