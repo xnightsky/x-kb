@@ -164,18 +164,47 @@ try {
   ok('resolve 13 场景 fixture 与 topology.scenarios 一致');
 } catch (e) { bad('resolve fixtures', e); }
 
-// 12. resolve 无命中 → 留白
+// 12. resolve 负例：无信号词 → 留白，不得命中任意场景
 try {
   const topo = parseTopology();
-  const r = resolveRouting(topo, { text: '量子纠缠优化编译器内核' });
-  assert.equal(r.match, false);
-  assert.equal(r.blank, true);
-  assert.match(r.message, /留白/);
-  const rCli = runCli(['resolve', '--text', '量子纠缠优化编译器内核']);
+  const negatives = [
+    '量子纠缠优化编译器内核',
+    '今天天气不错适合散步',
+    '把咖啡杯放到书架上',
+  ];
+  for (const text of negatives) {
+    const r = resolveRouting(topo, { text });
+    assert.equal(r.match, false, `负例「${text}」不应命中`);
+    assert.equal(r.blank, true, `负例「${text}」应留白`);
+    assert.equal(r.scenario_id, undefined, `负例「${text}」不得绑定场景`);
+    assert.match(r.message, /留白/);
+  }
+  const rCli = runCli(['resolve', '--text', negatives[0]]);
   assert.equal(rCli.status, 0);
   assert.match(rCli.stdout, /留白/);
-  ok('resolve 无命中输出留白');
+  ok('resolve 负例无信号词输出留白');
 } catch (e) { bad('resolve blank', e); }
+
+// 12b. resolve 多意图：同句多场景信号词 → 先声明者优先
+try {
+  const topo = parseTopology();
+  const multiIntent = [
+    {
+      text: 'implement new api 用什么框架',
+      expected_id: 'implement-feature', // 锁定顺序语义：implement-feature 在 tech-selection 之前
+    },
+    {
+      text: 'fix crash 根因是什么',
+      expected_id: 'fix-bug', // 锁定顺序语义：fix-bug 在 root-cause 之前
+    },
+  ];
+  for (const { text, expected_id } of multiIntent) {
+    const r = resolveRouting(topo, { text });
+    assert.equal(r.match, true, `多意图「${text}」应命中`);
+    assert.equal(r.scenario_id, expected_id, `多意图「${text}」应优先 ${expected_id}`);
+  }
+  ok('resolve 多意图先声明者优先');
+} catch (e) { bad('resolve multi-intent', e); }
 
 // 13. resolve --json
 try {
