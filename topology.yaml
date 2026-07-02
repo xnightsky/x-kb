@@ -13,6 +13,8 @@
 #   human_gates      — 人批闸门标记（overridable: false = 下游 extends 不可覆盖，Phase 3 预留）
 #
 # 数据为源、文档为镜、单向对账：增删成员/链谱须先改本文件，doctor 对账 SKILL.md/README 漂移即报错。
+#
+# scenarios 顺序即匹配优先级，调整顺序=改变路由行为，须过 check 回归。
 
 version: 1
 

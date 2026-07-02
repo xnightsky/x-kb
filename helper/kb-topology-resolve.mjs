@@ -81,6 +81,9 @@ export function buildScenarioAnnouncement(scenario, matchedSignal, depth) {
 /**
  * 确定性 resolve（规则级联：L0 → 会话标记 → 场景信号词）。
  *
+ * 单子模式路由时 `chain_template` 仅含 `route_to`；多跳链由 kb-routing 排链或
+ * `flow --chain` 另行实例化（不在此函数内展开 sub_mode）。
+ *
  * @param {object} topology
  * @param {{ text?: string, depth?: string, sessionRecallDone?: boolean }} input
  * @returns {object}
@@ -133,9 +136,6 @@ export function resolveRouting(topology, input = {}) {
   const { scenario, matched_signal } = hit;
   const depth = policyDepth ?? scenario.default_depth ?? null;
   const chainTemplate = [scenario.route_to];
-  if (scenario.sub_mode && scenario.route_to !== 'kb-routing') {
-    // 单子模式路由；多跳链由 kb-routing 排链或 flow --chain 另行实例化
-  }
 
   return {
     match: true,
