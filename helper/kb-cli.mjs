@@ -30,11 +30,12 @@ const wantJson = rest.includes('--json');
 const filteredRest = rest.filter((a) => a !== '--json');
 
 if (!cmd || cmd === '--help' || cmd === '-h') {
-  console.log(`用法: node helper/kb-cli.mjs <validate|render|flow> [options]
+  console.log(`用法: node helper/kb-cli.mjs <validate|render|resolve|flow> [options]
 
   validate   拓扑 schema + 结构约束（无环/跳数/成员/闸门）
   render     topology.yaml → Mermaid 生成物（默认写 kb-routing/references/）
-  flow       委托 kb-flow.mjs`);
+  resolve    场景特征确定性匹配（无命中输出留白）
+  flow       委托 kb-flow.mjs（支持 start --chain <id>）`);
   process.exit(0);
 }
 
@@ -79,6 +80,11 @@ if (cmd === 'render') {
   process.exit(0);
 }
 
+if (cmd === 'resolve') {
+  const { runResolveCli } = await import('./kb-topology-resolve.mjs');
+  process.exit(runResolveCli(filteredRest, { wantJson, topologyPath }));
+}
+
 if (cmd === 'flow') {
   const r = spawnSync(process.execPath, [flowCli, ...filteredRest], {
     encoding: 'utf-8',
@@ -87,5 +93,5 @@ if (cmd === 'flow') {
   process.exit(r.status ?? 1);
 }
 
-console.error(`[kb-cli] 未知子命令: ${cmd}；可用: validate / render / flow`);
+console.error(`[kb-cli] 未知子命令: ${cmd}；可用: validate / render / resolve / flow`);
 process.exit(1);

@@ -27,6 +27,11 @@ import {
   reconcileTopology,
   loadSkillSubModes,
 } from '../helper/kb-check-topology.mjs';
+import {
+  resolveRouting,
+  SCENARIO_RESOLVE_FIXTURES,
+} from '../helper/kb-topology-resolve.mjs';
+import { instantiateChainFromTopology } from '../helper/kb-topology-flow.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const kbRoot = resolve(__dirname, '..');
@@ -144,6 +149,63 @@ try {
   assert.match(r.stdout, /Mermaid 生成物与 topology.yaml 同步/);
   ok('kb-check-topology 含生成物 sync 校验');
 } catch (e) { bad('check topology full', e); }
+
+// 11. resolve 13 场景 fixture
+try {
+  const topo = parseTopology();
+  for (const fx of SCENARIO_RESOLVE_FIXTURES) {
+    const r = resolveRouting(topo, { text: fx.text });
+    assert.equal(r.match, true, `fixture ${fx.scenario_id} 应命中`);
+    assert.equal(r.scenario_id, fx.scenario_id, `fixture ${fx.scenario_id} id 漂移`);
+    const expected = topo.scenarios.find((s) => s.id === fx.scenario_id);
+    assert.equal(r.route_to, expected?.route_to);
+    assert.equal(r.sub_mode, expected?.sub_mode ?? null);
+  }
+  ok('resolve 13 场景 fixture 与 topology.scenarios 一致');
+} catch (e) { bad('resolve fixtures', e); }
+
+// 12. resolve 无命中 → 留白
+try {
+  const topo = parseTopology();
+  const r = resolveRouting(topo, { text: '量子纠缠优化编译器内核' });
+  assert.equal(r.match, false);
+  assert.equal(r.blank, true);
+  assert.match(r.message, /留白/);
+  const rCli = runCli(['resolve', '--text', '量子纠缠优化编译器内核']);
+  assert.equal(rCli.status, 0);
+  assert.match(rCli.stdout, /留白/);
+  ok('resolve 无命中输出留白');
+} catch (e) { bad('resolve blank', e); }
+
+// 13. resolve --json
+try {
+  const r = runCli(['resolve', '--json', '--text', 'fix crash']);
+  assert.equal(r.status, 0);
+  const j = JSON.parse(r.stdout);
+  assert.equal(j.scenario_id, 'fix-bug');
+  assert.equal(j.route_to, 'kb-recall');
+  ok('resolve --json 机器可解析');
+} catch (e) { bad('resolve json', e); }
+
+// 14. flow --chain 实例化
+try {
+  const topo = parseTopology();
+  const chainStr = instantiateChainFromTopology(topo, 'third-party-integration');
+  assert.match(chainStr, /^recall,/);
+  assert.match(chainStr, /plan$/);
+  const stateFile = join(mkdtempSync(join(tmpdir(), 'kbflow-chain-')), 'state.json');
+  const stdout = execFileSync(process.execPath, [
+    join(kbRoot, 'helper', 'kb-flow.mjs'),
+    'start', '--chain', 'spike',
+  ], {
+    encoding: 'utf-8',
+    env: { ...process.env, KB_FLOW_STATE: stateFile },
+  });
+  assert.match(stdout, /websearch/);
+  assert.match(stdout, /2 跳/);
+  rmSync(dirname(stateFile), { recursive: true, force: true });
+  ok('flow start --chain 从 topology 实例化');
+} catch (e) { bad('flow chain', e); }
 
 console.log(`\ncli test: ${pass} ok, ${fail} failed`);
 process.exit(fail > 0 ? 1 : 0);

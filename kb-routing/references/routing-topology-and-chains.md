@@ -29,6 +29,7 @@
 | 命令 | 作用 |
 | --- | --- |
 | `kb-flow start "<node:arg,…>" --print` | 排链播种（≥2 跳；单跳/L0 不起 flow），打印首跳 dispatch |
+| `kb-flow start --chain <id> --print` | 从 `topology.yaml` 链谱实例化 |
 | `kb-flow next [--result "<一句话>"]` | 记上一跳结果→标 done→推进；末跳完成清状态 |
 | `kb-flow amend "<new-remaining>"` | 动态改余链（再入环的脚本表述：下一个是谁随结果变） |
 | `kb-flow status` / `abort` | 重打印当前态（断链可见）/ 中止清状态 |

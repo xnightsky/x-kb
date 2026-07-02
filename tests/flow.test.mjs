@@ -226,6 +226,18 @@ try {
   ok('list 跨会话报数 + 当前节点 + ▸ 标本会话');
 } catch (e) { bad('list multi', e); }
 
+// 13. flow --chain 实例化 spike（websearch→plan）
+try {
+  reset();
+  const { stdout } = run(['start', '--chain', 'spike']);
+  const s = readState();
+  assert.equal(s.chain.length, 2);
+  assert.equal(s.chain[0].node, 'websearch');
+  assert.equal(s.chain[1].node, 'plan');
+  assert.match(stdout, /2 跳/);
+  ok('start --chain spike 实例化 2 跳');
+} catch (e) { bad('start --chain', e); }
+
 console.log(`\nflow test: ${pass} ok, ${fail} failed`);
 rmSync(dirname(stateFile), { recursive: true, force: true });
 process.exit(fail > 0 ? 1 : 0);

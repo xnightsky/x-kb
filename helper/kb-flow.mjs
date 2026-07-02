@@ -10,6 +10,7 @@
  *
  * 用法: node skills-def/kb/helper/kb-flow.mjs <cmd>
  *   start "<chain>"          排链播种（链 ≥2 跳，逗号分隔 node 或 node:arg）
+ *   start --chain <id>       从 topology.yaml 链谱实例化（替代手写链）
  *   next [--result "<一句话>"] 记当前跳结果→标 done→推进；末跳则完成并清状态
  *   amend "<new-remaining>"   动态替换 cursor 起的余链（保留已 done）
  *   status                    只读重打印当前链路态
@@ -81,6 +82,8 @@
 import { readFileSync, writeFileSync, existsSync, rmSync, mkdirSync, readdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve, dirname } from 'node:path';
+import { parseTopology } from './kb-topology.mjs';
+import { instantiateChainFromTopology } from './kb-topology-flow.mjs';
 
 // 状态落 OS 临时目录、按会话隔离（multi-state）、TTL 自然淘汰——不进 repo（运行态不是源，且并发会话不能撞同一文件）。
 // 会话键优先 CLAUDE_CODE_SESSION_ID（harness 提供、跨 Bash 子进程继承）；非 CC 宿主回退 default（仍落 temp、仍被 TTL 淘汰）。
@@ -190,7 +193,21 @@ const wantPrint = rest.includes('--print'); // 反向提示（instructions-as-da
 pruneStale(); // 每次调用顺手淘汰旧会话残留
 
 if (cmd === 'start') {
-  const chain = parseChain(rest[0]);
+  const chainIdx = rest.indexOf('--chain');
+  /** @type {string|undefined} */
+  let chainArg;
+  if (chainIdx >= 0) {
+    const chainId = rest[chainIdx + 1];
+    if (!chainId || chainId.startsWith('--')) die('--chain 需要 topology.chains 中的链谱 id');
+    try {
+      chainArg = instantiateChainFromTopology(parseTopology(), chainId);
+    } catch (e) {
+      die(/** @type {Error} */ (e).message);
+    }
+  } else {
+    chainArg = rest.find((a) => !a.startsWith('--'));
+  }
+  const chain = parseChain(chainArg);
   if (chain.length < 2) die('单跳无需 flow：链至少 2 跳，单源直达请由 kb-routing 处理。');
   chain[0].status = 'current';
   const state = { chain, cursor: 0 };
