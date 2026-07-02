@@ -25,3 +25,15 @@ skill 正文用 `${key}` 变量表示可配路径，执行前经 `kb-resolve` �
 ## 测试
 
 `pnpm run check`——无 token 静态自洽（consistency / routing / policy / flow / debt）。行为判分走各 `.recall/` recall-eval 队列（`--live` 真调模型）。所有 helper 机制必配确定性测试并纳入聚合 `check`，不留孤儿测试。
+
+
+## Commit 规范
+
+- 提交信息标题默认遵循 `Conventional Commits`，使用 `type(scope): summary` 格式。
+- `type` 必须使用英文，优先使用：`feat`、`fix`、`docs`、`chore`、`refactor`、`test`、`build`、`ci`。
+- `scope` 必须使用英文，优先映射实际变更边界，例如：`demo-l1-basic`、`demo-l2-loop`、`model-kit`、`agent-browser`、`evidence-kit`、`repo`、`docs`、`test`。
+- `summary` 默认使用简短中文短句，直接描述本次变更，不写空泛标题。
+- 提交示例：
+  `feat(module-a): add initialization step`
+  `docs(quality): document commit message rules`
+  `chore(repo): align root scripts`
