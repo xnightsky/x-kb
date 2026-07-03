@@ -11,6 +11,7 @@
  *   node helper/kb-cli.mjs render [--stdout]
  *   node helper/kb-cli.mjs resolve [--json] [--text "..."] [--depth L1] [--session-recall-done]
  *   node helper/kb-cli.mjs flow <start|next|...> [...]  （直接驱动 kb-flow 多实例状态机）
+ *   node helper/kb-cli.mjs chains [--text "..."] [--status] [--json]  （路由目录与活跃实例态）
  */
 
 import { writeFileSync, mkdirSync } from 'node:fs';
@@ -29,12 +30,13 @@ const wantJson = rest.includes('--json');
 const filteredRest = rest.filter((a) => a !== '--json');
 
 if (!cmd || cmd === '--help' || cmd === '-h') {
-  console.log(`用法: node helper/kb-cli.mjs <validate|render|resolve|flow> [options]
+  console.log(`用法: node helper/kb-cli.mjs <validate|render|resolve|flow|chains> [options]
 
   validate   拓扑 schema + 结构约束（无环/跳数/成员/闸门）
   render     topology.yaml → Mermaid 生成物（默认写 kb-routing/references/）
   resolve    场景特征确定性匹配（无命中输出留白）
-  flow       链路状态机（多实例：--as/--on）`);
+  flow       链路状态机（多实例：--as/--on）
+  chains     路由目录（链谱/成员/L0/活跃实例；--text 附命中建议；--status 只吐实例态）`);
   process.exit(0);
 }
 
@@ -92,5 +94,13 @@ if (cmd === 'flow') {
   process.exit(runFlowCli(filteredRest));
 }
 
-console.error(`[kb-cli] 未知子命令: ${cmd}；可用: validate / render / resolve / flow`);
+if (cmd === 'chains') {
+  const isStatusProbe = filteredRest.includes('--status');
+  // --status 是 hook 的机器探针，绝不能写 sync 标记；否则 hook 注入会自己归零债形成假同步回路。
+  if (!isStatusProbe) writeSyncMarker();
+  const { runChainsCli } = await import('./kb-topology-chains.mjs');
+  process.exit(runChainsCli(filteredRest, { wantJson, topologyPath }));
+}
+
+console.error(`[kb-cli] 未知子命令: ${cmd}；可用: validate / render / resolve / flow / chains`);
 process.exit(1);

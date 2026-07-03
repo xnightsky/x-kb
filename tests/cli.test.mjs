@@ -8,7 +8,7 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdtempSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -32,6 +32,7 @@ import {
   SCENARIO_RESOLVE_FIXTURES,
 } from '../helper/kb-topology-resolve.mjs';
 import { instantiateChainFromTopology } from '../helper/kb-topology-flow.mjs';
+import { buildChainsCatalog } from '../helper/kb-topology-chains.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const kbRoot = resolve(__dirname, '..');
@@ -219,7 +220,7 @@ try {
 // 14. flow --chain 实例化
 // 经 kb-cli 入口驱动，状态落到临时目录，断言 stdout 含 websearch 与 2 跳。
 try {
-  const dir = mkdtempSync(join(tmpdir(), 'kbflow-chain-'));
+  const dir = mkdtempSync(join(tmpdir(), 'kbflow-chain-' + Date.now() + '-'));
   const session = 'chaintest';
   const env = { ...process.env, KB_FLOW_DIR: dir, KB_FLOW_SESSION: session };
   const stdout = execFileSync(process.execPath, [cli, 'flow', 'start', '--chain', 'spike'], {
@@ -230,6 +231,90 @@ try {
   rmSync(dir, { recursive: true, force: true });
   ok('flow start --chain 从 topology 实例化');
 } catch (e) { bad('flow chain', e); }
+
+// 15. chains 默认输出含 12 链谱、9 成员、L0 节
+// 用临时目录隔离状态，确保无活跃实例影响输出。
+try {
+  const dir = mkdtempSync(join(tmpdir(), 'kbflow-chains-' + Date.now() + '-'));
+  const session = 'chainstest';
+  const env = { ...process.env, KB_FLOW_DIR: dir, KB_FLOW_SESSION: session };
+  const r = spawnSync(process.execPath, [cli, 'chains'], { encoding: 'utf-8', env });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /链谱模板（12）/);
+  assert.match(r.stdout, /成员（9）/);
+  assert.match(r.stdout, /L0 短路/);
+  const catalog = buildChainsCatalog(parseTopology());
+  for (const c of catalog.chains) assert.match(r.stdout, new RegExp(c.id));
+  for (const m of catalog.members) assert.match(r.stdout, new RegExp(m.id));
+  rmSync(dir, { recursive: true, force: true });
+  ok('chains 默认输出含 12 链谱、9 成员、L0 节');
+} catch (e) { bad('chains default', e); }
+
+// 16. chains --text 命中建议包含 kb-recall
+// 命中建议节先出现，且由 fix-bug 场景路由到 kb-recall。
+try {
+  const dir = mkdtempSync(join(tmpdir(), 'kbflow-chains-' + Date.now() + '-'));
+  const session = 'chainstest';
+  const env = { ...process.env, KB_FLOW_DIR: dir, KB_FLOW_SESSION: session };
+  const r = spawnSync(process.execPath, [cli, 'chains', '--text', 'fix crash'], { encoding: 'utf-8', env });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /命中建议/);
+  assert.match(r.stdout, /kb-recall/);
+  rmSync(dir, { recursive: true, force: true });
+  ok('chains --text 输出命中建议与 kb-recall');
+} catch (e) { bad('chains text', e); }
+
+// 17. chains --json 可解析且结构正确
+// suggestion 仅在带 --text 时非空；目录结构取自 topology.yaml。
+try {
+  const dir = mkdtempSync(join(tmpdir(), 'kbflow-chains-' + Date.now() + '-'));
+  const session = 'chainstest';
+  const env = { ...process.env, KB_FLOW_DIR: dir, KB_FLOW_SESSION: session };
+  const r = spawnSync(process.execPath, [cli, 'chains', '--json', '--text', 'fix crash'], { encoding: 'utf-8', env });
+  assert.equal(r.status, 0, r.stderr);
+  const j = JSON.parse(r.stdout);
+  assert.equal(j.ok, true);
+  assert.equal(j.chains.length, 12);
+  assert.equal(j.members.length, 9);
+  assert.equal(j.suggestion.scenario_id, 'fix-bug');
+  rmSync(dir, { recursive: true, force: true });
+  ok('chains --json 可解析且结构正确');
+} catch (e) { bad('chains json', e); }
+
+// 18. chains --status 反映活跃实例态；无实例时输出为空
+// 先启动一条链，--status 输出含实例名与当前节点；abort 后输出为空。
+try {
+  const dir = mkdtempSync(join(tmpdir(), 'kbflow-chains-' + Date.now() + '-'));
+  const session = 'chainstest';
+  const env = { ...process.env, KB_FLOW_DIR: dir, KB_FLOW_SESSION: session };
+  execFileSync(process.execPath, [cli, 'flow', 'start', '--chain', 'spike', '--as', 'spiketest'], { encoding: 'utf-8', env });
+  const r = spawnSync(process.execPath, [cli, 'chains', '--status'], { encoding: 'utf-8', env });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /spiketest/);
+  assert.match(r.stdout, /停在/);
+  assert.match(r.stdout, /已完成/);
+
+  execFileSync(process.execPath, [cli, 'flow', 'abort', '--on', 'spiketest'], { encoding: 'utf-8', env });
+  const r2 = spawnSync(process.execPath, [cli, 'chains', '--status'], { encoding: 'utf-8', env });
+  assert.equal(r2.status, 0, r2.stderr);
+  assert.equal(r2.stdout, '');
+  rmSync(dir, { recursive: true, force: true });
+  ok('chains --status 输出实例态；无实例时为空');
+} catch (e) { bad('chains status', e); }
+
+// 19. chains --status 不写 sync 标记；常规 chains 写 sync 标记
+// 临时目录环境为同一 KB_FLOW_SESSION，断言不同调用对 sync 标记的影响。
+try {
+  const dir = mkdtempSync(join(tmpdir(), 'kbflow-chains-' + Date.now() + '-'));
+  const session = 'chainstest';
+  const env = { ...process.env, KB_FLOW_DIR: dir, KB_FLOW_SESSION: session };
+  spawnSync(process.execPath, [cli, 'chains', '--status'], { encoding: 'utf-8', env });
+  assert.ok(!existsSync(join(dir, `${session}.sync`)), '--status 不应产生 sync 标记');
+  spawnSync(process.execPath, [cli, 'chains'], { encoding: 'utf-8', env });
+  assert.ok(existsSync(join(dir, `${session}.sync`)), '常规 chains 应产生 sync 标记');
+  rmSync(dir, { recursive: true, force: true });
+  ok('chains --status 不写 sync 标记；常规 chains 写 sync 标记');
+} catch (e) { bad('chains sync marker', e); }
 
 console.log(`\ncli test: ${pass} ok, ${fail} failed`);
 process.exit(fail > 0 ? 1 : 0);
