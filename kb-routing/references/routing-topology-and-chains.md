@@ -1,7 +1,7 @@
 # kb-routing 拓扑 · kb-flow 操作 · 参考链谱（按需加载附录）
 
 > 本文是 `kb-routing/SKILL.md` 的**按需加载附录**：三层任务拓扑 + kb-flow 多跳操作 + 5 条通用链谱。
-> 2026-06-25（issue #7 ④「KB 减脂」）从 routing 常驻正文移出——routing 正文保留**决策表 + L0 短路 + 成员清单 + 一行宣告规则**即可完成路由；排链 / 再入 / 多跳 / 维护环需要细节时来读这里。
+> 2026-06-25（issue #7 ④「KB 减脂」）从 routing 常驻正文移出——routing 正文保留**决策表 + L0 短路 + 一行宣告规则**即可完成路由；排链 / 再入 / 多跳 / 维护环需要细节时来读这里。
 > 这些多为「KB 如何编排自己」的元文档，对单次路由判断边际帮助小，故不常驻、按需加载。
 
 ## 拓扑 · 宏观：任务生命周期嵌入（KB 是可再入调度面，不是前置关卡）
@@ -24,15 +24,15 @@
 
 ## 多跳链流转：kb-flow（确定性载体，治"只点第一跳"）
 
-多跳链的流转**不靠 AI 记**：kb-routing 排出链后交 **kb-flow** 脚本驱动——脚本持有链路状态（落 OS 临时目录、按会话隔离、TTL 自然淘汰，`status` 可看断链）。kb-routing 以 `--print`（**steer 模式**）驱动，每跳返回一段**反向提示（instructions-as-data）**：`[kb-flow▸AI] 请把下面这段原样打印 + 执行下一步`；打印内容、下一跳 dispatch、续 pump 指令**全由脚本 author**，AI 只 relay + pump → 零漂移、每跳 self-perpetuating。不带 `--print` 时只吐干净状态块（查看/调试用）。
+多跳链的流转**不靠 AI 记**：kb-routing 排出链后交 **kb-cli flow** 脚本驱动——脚本持有链路状态（落 OS 临时目录、按会话隔离、TTL 自然淘汰，`kb-cli flow list` 可看断链）。kb-routing 以 `--print`（**steer 模式**）驱动，每跳返回一段**反向提示（instructions-as-data）**：`[kb-flow▸AI] 请把下面这段原样打印 + 执行下一步`；打印内容、下一跳 dispatch、续 pump 指令**全由脚本 author**，AI 只 relay + pump → 零漂移、每跳 self-perpetuating。不带 `--print` 时只吐干净状态块（查看/调试用）。
 
 | 命令 | 作用 |
 | --- | --- |
-| `kb-flow start "<node:arg,…>" --print` | 排链播种（≥2 跳；单跳/L0 不起 flow），打印首跳 dispatch |
-| `kb-flow start --chain <id> --print` | 从 `topology.yaml` 链谱实例化 |
-| `kb-flow next [--result "<一句话>"]` | 记上一跳结果→标 done→推进；末跳完成清状态 |
-| `kb-flow amend "<new-remaining>"` | 动态改余链（再入环的脚本表述：下一个是谁随结果变） |
-| `kb-flow status` / `abort` | 重打印当前态（断链可见）/ 中止清状态 |
+| `kb-cli flow start --chain <id> --as <名> --print` | 排链播种（≥2 跳；单跳/L0 不起 flow），打印首跳 dispatch |
+| `kb-cli flow start --chain <id> --as <名>` | 从 `topology.yaml` 链谱实例化（干净状态块） |
+| `kb-cli flow next --on <名> [--result "<一句话>"]` | 记上一跳结果→标 done→推进；末跳完成清状态 |
+| `kb-cli flow amend --on <名> "<new-remaining>"` | 动态改余链（再入环的脚本表述：下一个是谁随结果变） |
+| `kb-cli flow list` / `status --on <名>` / `abort --on <名>` | 列全部活跃实例（`▸` 标本会话）/ 重打印当前态 / 中止清状态 |
 
 **诚实的地板**：markdown-skill 世界无外部 runtime，pump 仍需 AI 自己发起——kb-flow 把 goodwill 压到「pump 一下脚本」的理论最小，并非消除。设计依据/杀死条件见 `skills-def/kb/docs/plans/2026-06-13-kb-flow-dynamic-workflow.md`（仓库内文档，非本 skill 包内）。
 

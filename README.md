@@ -1,7 +1,7 @@
 # @skill/kb — 知识管理 Skill 族
 
 项目内部知识体系:**默认入口 kb-routing**(可再入调度器) + 成员 **召回(recall)**、**计划落地(plan)**、**外部源(websearch / ext-deepwiki / ext-context7 / ext-notion)**、**文档园丁(curate)**、**诊断(doctor)**。
-全部是纯 Markdown 指令 skill,不含运行时代码;路由决策收口在 kb-routing(零读取、先宣告后分发、强提示词随任何调用走、AI 可自主直调=留白),成员靠 handoff 互相交接,外部源公共协议在 `docs/external-sources-protocol.md`,靠 `.kb-manifest.yaml` 统一路径与外部源硬开关。
+全部是纯 Markdown 指令 skill,不含运行时代码;路由决策收口在 kb-routing(判断零读取、先宣告后带目录分发、强提示词随任何调用走、AI 可自主直调=留白),成员靠 handoff 互相交接,外部源公共协议在 `docs/external-sources-protocol.md`,靠 `.kb-manifest.yaml` 统一路径与外部源硬开关。
 
 ---
 
@@ -36,7 +36,7 @@
             (source tracking)     (互相交接,见下)
 ```
 
-> **拓扑真相源**：完整调度拓扑（含薄皮源直达、external 公共层三种进入条件、doctor↔curate 联动）见 [`kb-routing/references/`](kb-routing/references/) 下 **Mermaid 生成物**（`generated-topology-*.mmd.md`，由 `topology.yaml` 经 `kb-cli render` 导出）；本图只画主干。
+> **拓扑真相源**：完整调度拓扑（含薄皮源直达、external 公共层三种进入条件、doctor↔curate 联动）见 [`kb-routing/references/`](kb-routing/references/) 下 **Mermaid 生成物**（`generated-topology-*.mmd.md`，由 `topology.yaml` 经 `kb-cli render` 导出）与运行时目录动词 `kb-cli chains`；本图只画主干。
 
 **约束维度各不相同**(别套错):
 `kb-recall` 用**深度协议**(读几个文件,L0–L4);外部源 skills 用**信源等级**(S0–S4)+ **E0–E3 档位**(动几个源);`kb-plan` 用**存储策略**(临时 or 规范归档);`kb-curate` 用**审批闸门**(scan 只读 / propose 只写提案 / execute 必须人批)。深度分层是 recall 专属。
@@ -237,7 +237,9 @@ node skills-def/kb/helper/kb-resolve.mjs plans
 | `kb-check-consistency.mjs` | 一致性检测:TODO.md 归档链接、plans/ status、superseded_by 指向、manifest 路径 |
 | `kb-check-routing.mjs` | 路由结构静态校验:触发词互斥、子模式 fixture 覆盖、级联引用闭合 |
 | `kb-doctor.mjs` | 聚合诊断:consistency+routing 委托、cli 源探测、安装链接齐全性(--fix 可补)、--deep 档 bloat/naming |
-| `kb-flow.mjs` | 多跳链动态流转状态机:kb-routing 排链后驱动逐跳,每跳返回**反向提示**(脚本 author 打印什么+下一跳+续 pump),状态按会话落 OS temp + TTL 自然淘汰;治"只点第一跳" |
+| `kb-cli.mjs` | KB 路由 CLI 总入口:`validate/render/resolve/chains/flow/chain add|edit|rm`;`kb-flow` 已收编为内部 reducer 库,不再直调 |
+| `kb-topology-chains.mjs` | 构建 `kb-cli chains` 运行时目录（链谱模板、成员、L0、活跃实例、命中建议） |
+| `kb-topology-config.mjs` | `kb-cli chain add/edit/rm` 配置动词:写 topology.yaml→自动 validate→自动 render |
 
 ---
 
@@ -251,7 +253,7 @@ node skills-def/kb/helper/kb-resolve.mjs plans
 pnpm -F @skill/kb run check:consistency  # KB 体系一致性
 pnpm -F @skill/kb run check:routing      # 触发词互斥 / 子模式覆盖(读 .recall/) / 级联闭合
 pnpm -F @skill/kb run test:policy        # manifest policy 解析(确定性)
-pnpm -F @skill/kb run test:flow          # kb-flow 链路状态机(start/next/amend + 多会话隔离 + TTL 淘汰)
+pnpm -F @skill/kb run test:flow          # kb-cli flow 链路状态机(start/next/amend + 多会话隔离 + TTL 淘汰)
 ```
 
 > **红线（必须支持）**：每个 KB helper/机制必配确定性测试，且**所有测试都纳入聚合 `check`**——不留孤儿测试。新增脚本时同步加 `test:*` 脚本并接进 `check`（当前 `check = consistency && routing && policy && flow`），一处对账、`pnpm -F @skill/kb run check` 全绿才算自洽。
@@ -291,7 +293,7 @@ expected:
 
 ```
 skills-def/kb/
-├── kb-routing/SKILL.md     # 默认入口:多级决策树+再入环+强提示词机制+多跳链交 kb-flow 流转(拓扑真相源)
+├── kb-routing/SKILL.md     # 默认入口:多级决策树+再入环+强提示词机制+多跳链交 kb-cli flow 流转(拓扑真相源)
 ├── kb-recall/SKILL.md      # 内部知识召回(只读)        子模式 ×4
 ├── kb-plan/SKILL.md        # 执行计划 / 路线图写入        子模式 ×4
 ├── kb-websearch/SKILL.md   # KB 层 web 检索(标准能力+KB 感知)
@@ -300,13 +302,16 @@ skills-def/kb/
 ├── kb-ext-notion/          #   …提交默认关闭
 ├── kb-curate/SKILL.md      # 文档园丁(清理/合并,人批后写)  子模式 ×3
 ├── kb-doctor/SKILL.md      # 聚合诊断+风险分级警示        子模式 ×3
-├── helper/                 # 共享脚本(manifest 解析 + 一致性/路由静态校验 + doctor + flow 流转)
+├── helper/                 # 共享脚本(manifest 解析 + 一致性/路由静态校验 + doctor + kb-cli 路由 CLI)
 │   ├── kb-manifest.mjs
 │   ├── kb-resolve.mjs
+│   ├── kb-cli.mjs                            # KB 路由 CLI 总入口
 │   ├── kb-check-consistency.mjs
 │   ├── kb-check-routing.mjs
 │   ├── kb-doctor.mjs
-│   └── kb-flow.mjs                           # 多跳链流转状态机(反向提示 + 会话隔离 + TTL 淘汰)
+│   ├── kb-topology-chains.mjs                # 构建 kb-cli chains 运行时目录
+│   ├── kb-topology-config.mjs                # kb-cli chain add/edit/rm 配置动词
+│   └── kb-flow.mjs                           # 多跳链 reducer 库（内部依赖，入口为 kb-cli flow）
 ├── .recall/                # recall-eval 联动队列（跨成员路由判分）
 │   ├── first-touch.yaml                      # 出发点/第一跳(8)
 │   ├── routing.yaml                          # 路由编排:复合/比较链/L0/源回退/多跳流转/维护环/方向消歧/再入(8)
@@ -314,7 +319,7 @@ skills-def/kb/
 │   └── _global-prompt.md                     # global 层工具中立 fixture
 ├── kb-<member>/.recall/queue.yaml            # 各成员独立子模式判分(recall/plan/websearch/doctor/curate)
 ├── tests/policy.test.mjs   # manifest policy 解析(确定性)
-├── tests/flow.test.mjs     # kb-flow 链路状态机 + 多会话隔离 + TTL 淘汰(确定性)
+├── tests/flow.test.mjs     # kb-cli flow 链路状态机 + 多会话隔离 + TTL 淘汰(确定性)
 ├── docs/                   # 模块自身文档(见 docs/README.md)
 └── package.json
 ```

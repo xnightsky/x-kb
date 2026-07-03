@@ -1,15 +1,15 @@
 #!/usr/bin/env node
 /**
- * @file kb-check-topology.mjs — topology.yaml ↔ SKILL.md/README 单向对账（无 LLM）
+ * @file kb-check-topology.mjs — topology.yaml ↔ README 单向对账（无 LLM）
  * @module skills-def/kb/helper/kb-check-topology
  *
- * 机器化 kb-routing Boundaries「决策表与成员清单是路由真相源」条款：
+ * 机器化 kb-routing Boundaries「topology.yaml 是路由编排真相源」条款：
  * 数据为源、文档为镜——漂移即报错，不做 MD 反向生成。
  *
  * 用法: node helper/kb-check-topology.mjs
  */
 
-import { readFileSync, existsSync, readdirSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadTopology, MEMBER_IDS } from './kb-topology.mjs';
@@ -25,24 +25,6 @@ let checks = 0;
 const ok = (m) => { checks++; console.log(`✓ ${m}`); };
 /** @param {string} m @returns {void} */
 const fail = (m) => { checks++; errors++; console.log(`✗ ${m}`); };
-
-/**
- * 从 kb-routing/SKILL.md 成员清单表抽取 kb-* 成员 id。
- *
- * @param {string} content
- * @returns {string[]}
- */
-export function extractMembersFromRoutingSkill(content) {
-  const idx = content.indexOf('## 成员清单');
-  if (idx < 0) return [];
-  const nextIdx = content.indexOf('\n## ', idx + 1);
-  const section = nextIdx >= 0 ? content.slice(idx, nextIdx) : content.slice(idx);
-  const ids = [];
-  for (const m of section.matchAll(/\|\s*(kb-[a-z0-9-]+)\s*\|/g)) {
-    if (m[1] !== 'kb-routing') ids.push(m[1]);
-  }
-  return [...new Set(ids)];
-}
 
 /**
  * 从 README 场景速查表抽取 { label, route_to, sub_mode, default_depth }。
@@ -115,24 +97,11 @@ export function loadSkillSubModes() {
  * 对账 topology 与文档镜像（纯函数，供测试调用）。
  *
  * @param {object} topology
- * @param {{ routingSkill: string, readme: string, chainsDoc: string, skillSubModes: Record<string, string[]> }} sources
+ * @param {{ readme: string, chainsDoc: string, skillSubModes: Record<string, string[]> }} sources
  * @returns {string[]} 错误消息列表
  */
 export function reconcileTopology(topology, sources) {
   const issues = [];
-  const docMembers = extractMembersFromRoutingSkill(sources.routingSkill);
-  const topoMembers = Object.keys(topology.members ?? {});
-
-  for (const id of MEMBER_IDS) {
-    if (!topoMembers.includes(id)) issues.push(`topology.members 缺少文档成员: ${id}`);
-    if (!docMembers.includes(id)) issues.push(`kb-routing/SKILL.md 成员清单缺少 topology 成员: ${id}`);
-  }
-  for (const id of docMembers) {
-    if (!MEMBER_IDS.includes(id)) issues.push(`kb-routing/SKILL.md 出现未入 topology 的成员: ${id}`);
-  }
-  for (const id of topoMembers) {
-    if (!docMembers.includes(id)) issues.push(`topology 成员 ${id} 未在 kb-routing/SKILL.md 成员清单出现`);
-  }
 
   const readmeScenarios = extractScenariosFromReadme(sources.readme);
   const topoScenarios = topology.scenarios ?? [];
@@ -233,7 +202,6 @@ if (extErrors.length === 0) {
   for (const e of extErrors) fail(e);
 }
 
-const routingSkill = readFileSync(join(kbRoot, 'kb-routing', 'SKILL.md'), 'utf-8');
 const readme = readFileSync(join(kbRoot, 'README.md'), 'utf-8');
 const chainsDoc = readFileSync(
   join(kbRoot, 'kb-routing', 'references', 'routing-topology-and-chains.md'),
@@ -243,13 +211,12 @@ const skillSubModes = loadSkillSubModes();
 
 console.log('\n[D] topology ↔ 文档对账');
 const reconcileIssues = reconcileTopology(loaded.data, {
-  routingSkill,
   readme,
   chainsDoc,
   skillSubModes,
 });
 if (reconcileIssues.length === 0) {
-  ok('成员 / 子模式 / 场景 / 链谱 与文档镜像一致');
+  ok('子模式 / 场景 / 链谱 与文档镜像一致');
 } else {
   for (const issue of reconcileIssues) fail(issue);
 }

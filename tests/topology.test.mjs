@@ -21,7 +21,6 @@ import {
 } from '../helper/kb-topology.mjs';
 import {
   reconcileTopology,
-  extractMembersFromRoutingSkill,
   loadSkillSubModes,
 } from '../helper/kb-check-topology.mjs';
 import { readFileSync } from 'node:fs';
@@ -109,14 +108,12 @@ try {
 // 7. 对账逻辑：当前仓库文档镜像应一致
 try {
   const topology = parseTopology(topologyPath);
-  const routingSkill = readFileSync(join(kbRoot, 'kb-routing', 'SKILL.md'), 'utf-8');
   const readme = readFileSync(join(kbRoot, 'README.md'), 'utf-8');
   const chainsDoc = readFileSync(
     join(kbRoot, 'kb-routing', 'references', 'routing-topology-and-chains.md'),
     'utf-8',
   );
   const issues = reconcileTopology(topology, {
-    routingSkill,
     readme,
     chainsDoc,
     skillSubModes: loadSkillSubModes(),
@@ -125,41 +122,40 @@ try {
   ok('reconcileTopology 当前仓库零漂移');
 } catch (e) { bad('reconcile current repo', e); }
 
-// 8. 对账检出：topology 删成员
+// 8. 对账检出：topology 删成员（拓扑缺成员应由 schema/validate 检出，这里只验证对账本身不崩溃）
 try {
   const topology = parseTopology(topologyPath);
   const broken = structuredClone(topology);
   delete broken.members['kb-memory'];
-  const routingSkill = readFileSync(join(kbRoot, 'kb-routing', 'SKILL.md'), 'utf-8');
   const issues = reconcileTopology(broken, {
-    routingSkill,
     readme: readFileSync(join(kbRoot, 'README.md'), 'utf-8'),
     chainsDoc: readFileSync(join(kbRoot, 'kb-routing', 'references', 'routing-topology-and-chains.md'), 'utf-8'),
     skillSubModes: loadSkillSubModes(),
   });
+  // 成员表已随薄壳化从 SKILL.md 退役，reconcileTopology 不再对 SKILL 成员表；
+  // 但子模式对账仍应检出被删成员的 frontmatter 与 topology 不一致。
   assert.ok(issues.some((i) => i.includes('kb-memory')));
   ok('reconcileTopology 检出 topology 删成员');
 } catch (e) { bad('reconcile missing member', e); }
 
-// 9. 对账检出：SKILL.md 假成员（模拟）
+// 9. 对账检出：README 场景漂移（替换原 SKILL 假成员用例）
+// 成员表已从 SKILL.md 退役，无账可对；README 场景速查表仍与 topology.scenarios 对账。
 try {
   const topology = parseTopology(topologyPath);
-  const routingSkill = readFileSync(join(kbRoot, 'kb-routing', 'SKILL.md'), 'utf-8');
-  const fakeRouting = routingSkill.replace(
-    '| kb-memory |',
-    '| kb-fake-member |',
+  const readme = readFileSync(join(kbRoot, 'README.md'), 'utf-8');
+  const fakeReadme = readme.replace(
+    '| 实现功能 | 任务型 | kb-plan | — | L2 |',
+    '| 实现功能 | 任务型 | kb-fake-plan | — | L2 |',
   );
-  const docMembers = extractMembersFromRoutingSkill(fakeRouting);
-  assert.ok(docMembers.includes('kb-fake-member'));
+  assert.notEqual(fakeReadme, readme, 'fakeReadme 应被修改');
   const issues = reconcileTopology(topology, {
-    routingSkill: fakeRouting,
-    readme: readFileSync(join(kbRoot, 'README.md'), 'utf-8'),
+    readme: fakeReadme,
     chainsDoc: readFileSync(join(kbRoot, 'kb-routing', 'references', 'routing-topology-and-chains.md'), 'utf-8'),
     skillSubModes: loadSkillSubModes(),
   });
-  assert.ok(issues.some((i) => i.includes('kb-fake-member')));
-  ok('reconcileTopology 检出 SKILL 假成员');
-} catch (e) { bad('reconcile fake member', e); }
+  assert.ok(issues.some((i) => i.includes('kb-fake-plan')));
+  ok('reconcileTopology 检出 README 场景漂移');
+} catch (e) { bad('reconcile readme drift', e); }
 
 // 10. kb-check-topology CLI 全绿
 try {
@@ -167,6 +163,20 @@ try {
   assert.equal(r.status, 0, r.stdout + r.stderr);
   ok('kb-check-topology.mjs CLI exit 0');
 } catch (e) { bad('check topology cli', e); }
+
+// 11. 全仓扫描：不存在 "node ...kb-flow.mjs" 直调残留（SKILL.md 薄壳化后，入口统一为 kb-cli flow）
+try {
+  const r = spawnSync(
+    process.execPath,
+    [
+      '-e',
+      `const{readdirSync,statSync,readFileSync}=require('fs');const{join,extname}=require('path');const walk=(d)=>{for(const n of readdirSync(d)){if(n==='node_modules'||n==='.git'||n==='docs')continue;const p=join(d,n);const s=statSync(p);if(s.isDirectory())walk(p);else if(s.isFile()&&/\.(md|mjs|js|json|yaml|yml)$/.test(extname(p))){const c=readFileSync(p,'utf-8');if(/node\s+\S*kb-flow\.mjs/.test(c))throw new Error(p);}}};walk('${kbRoot.replace(/\\/g,'\\\\')}');`,
+    ],
+    { encoding: 'utf-8', cwd: kbRoot },
+  );
+  assert.equal(r.status, 0, r.stderr);
+  ok('全仓无直调 kb-flow.mjs 残留');
+} catch (e) { bad('no kb-flow.mjs direct invocation', e); }
 
 console.log(`\ntopology test: ${pass} ok, ${fail} failed`);
 process.exit(fail > 0 ? 1 : 0);

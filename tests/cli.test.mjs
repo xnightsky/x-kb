@@ -132,11 +132,10 @@ try {
   ok('kb-cli render 写入全部生成物');
 } catch (e) { bad('render cli', e); }
 
-// 9. reconcile 仍全绿（链谱从 topology 读）
+// 9. reconcile 仍全绿（链谱从 topology 读；SKILL.md 成员表已退役，无需对账）
 try {
   const topo = parseTopology();
   const issues = reconcileTopology(topo, {
-    routingSkill: readFileSync(join(kbRoot, 'kb-routing', 'SKILL.md'), 'utf-8'),
     readme: readFileSync(join(kbRoot, 'README.md'), 'utf-8'),
     chainsDoc: readFileSync(join(kbRoot, 'kb-routing', 'references', 'routing-topology-and-chains.md'), 'utf-8'),
     skillSubModes: loadSkillSubModes(),
