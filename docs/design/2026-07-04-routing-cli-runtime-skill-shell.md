@@ -1,6 +1,6 @@
 ---
 title: 路由 CLI 运行时化 —— skill 薄壳 + chains 目录动词 + flow 多实例 + hook 深绑（设计定稿）
-status: active（设计定稿，待实施）
+status: completed（2026-07-04 实施完成：645e35e → 65404ee 共 5 个实现提交，pnpm run check 全绿）
 date: 2026-07-04
 ---
 

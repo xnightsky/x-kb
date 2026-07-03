@@ -13,7 +13,7 @@
 | [`design/2026-06-09-kb-gc-compaction-circuit.md`](design/2026-06-09-kb-gc-compaction-circuit.md) | 后置可达性 GC 压缩电路:垃圾回收时算可达性、无损降级(status: active) |
 | [`design/2026-06-09-recall-eval-migration.md`](design/2026-06-09-recall-eval-migration.md) | 行为测试迁移到 recall-eval 具名决策裁决:31 fixture→6 `.recall/` 队列、旧 harness 退役、decision 接入(status: active，**取代原 behavior-test.md**) |
 | [`design/2026-06-23-n1-doc-code-reconciliation.md`](design/2026-06-23-n1-doc-code-reconciliation.md) | N1 文档↔代码账实对账:给"主结构/架构文档与代码现实倒挂"接语义传感(拓 deep-check 清单第2项 + kb-curate 对账指针 + 噪点学 N1 毕业);零新脚本、守 06-10 ADR(status: active) |
-| [`design/2026-07-04-routing-cli-runtime-skill-shell.md`](design/2026-07-04-routing-cli-runtime-skill-shell.md) | 路由 CLI 运行时化:skill 薄壳化(第一动作跑 `kb-cli chains`) + flow 具名多实例 + 配置动词族 + hook 经 sync 标记深绑;L2 正文生成砍掉留复活条件(status: active,待实施) |
+| [`design/2026-07-04-routing-cli-runtime-skill-shell.md`](design/2026-07-04-routing-cli-runtime-skill-shell.md) | 路由 CLI 运行时化:skill 薄壳化(第一动作跑 `kb-cli chains`) + flow 具名多实例 + 配置动词族 + hook 经 sync 标记深绑;L2 正文生成砍掉留复活条件(status: completed,2026-07-04 实施完成) |
 | [`subagent-replay-protocol.md`](subagent-replay-protocol.md) | 隔离子代理回放验证协议;被 `kb-recall/SKILL.md` 的 Verification Protocol 引用 |
 | [`effort-and-depth-layers.md`](effort-and-depth-layers.md) | 两层努力档位:Claude Code `/effort`(harness 硬参数) × kb 调用深度(skill 软约束),及对当下能力的影响 |
 
