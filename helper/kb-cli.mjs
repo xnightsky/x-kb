@@ -30,13 +30,14 @@ const wantJson = rest.includes('--json');
 const filteredRest = rest.filter((a) => a !== '--json');
 
 if (!cmd || cmd === '--help' || cmd === '-h') {
-  console.log(`用法: node helper/kb-cli.mjs <validate|render|resolve|flow|chains> [options]
+  console.log(`用法: node helper/kb-cli.mjs <validate|render|resolve|flow|chains|chain> [options]
 
   validate   拓扑 schema + 结构约束（无环/跳数/成员/闸门）
   render     topology.yaml → Mermaid 生成物（默认写 kb-routing/references/）
   resolve    场景特征确定性匹配（无命中输出留白）
   flow       链路状态机（多实例：--as/--on）
-  chains     路由目录（链谱/成员/L0/活跃实例；--text 附命中建议；--status 只吐实例态）`);
+  chains     路由目录（链谱/成员/L0/活跃实例；--text 附命中建议；--status 只吐实例态）
+  chain      配置链谱模板（add/edit/rm；写 topology.yaml → 自动 validate → 自动 render）`);
   process.exit(0);
 }
 
@@ -94,6 +95,12 @@ if (cmd === 'flow') {
   process.exit(runFlowCli(filteredRest));
 }
 
+if (cmd === 'chain') {
+  writeSyncMarker();
+  const { runChainConfigCli } = await import('./kb-topology-config.mjs');
+  process.exit(runChainConfigCli(rest));
+}
+
 if (cmd === 'chains') {
   const isStatusProbe = filteredRest.includes('--status');
   // --status 是 hook 的机器探针，绝不能写 sync 标记；否则 hook 注入会自己归零债形成假同步回路。
@@ -102,5 +109,5 @@ if (cmd === 'chains') {
   process.exit(runChainsCli(filteredRest, { wantJson, topologyPath }));
 }
 
-console.error(`[kb-cli] 未知子命令: ${cmd}；可用: validate / render / resolve / flow / chains`);
+console.error(`[kb-cli] 未知子命令: ${cmd}；可用: validate / render / resolve / flow / chains / chain`);
 process.exit(1);

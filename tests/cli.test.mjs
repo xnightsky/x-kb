@@ -34,6 +34,8 @@ import {
 import { instantiateChainFromTopology } from '../helper/kb-topology-flow.mjs';
 import { buildChainsCatalog } from '../helper/kb-topology-chains.mjs';
 
+import { runChainConfigCli } from '../helper/kb-topology-config.mjs';
+
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const kbRoot = resolve(__dirname, '..');
 const cli = join(kbRoot, 'helper', 'kb-cli.mjs');
@@ -315,6 +317,80 @@ try {
   rmSync(dir, { recursive: true, force: true });
   ok('chains --status 不写 sync 标记；常规 chains 写 sync 标记');
 } catch (e) { bad('chains sync marker', e); }
+
+try {
+  const dir = mkdtempSync(join(tmpdir(), 'kbchain-' + Date.now() + '-'));
+  const topo = join(dir, 'topology.yaml');
+  const tempKbRoot = join(dir, 'kb-root');
+  writeFileSync(topo, readFileSync(join(kbRoot, 'topology.yaml'), 'utf-8'), 'utf-8');
+  const code = runChainConfigCli(['add', 'test-chain', '--name', '测试链', '--hops', 'kb-recall,kb-plan'], { topologyPath: topo, kbRoot: tempKbRoot });
+  assert.equal(code, 0);
+  const updated = parseTopology(topo);
+  assert.ok(updated.chains.some((c) => c.id === 'test-chain'));
+  const chainsArtifact = join(tempKbRoot, 'kb-routing', 'references', 'generated-chains.mmd.md');
+  assert.ok(existsSync(chainsArtifact), '应生成链谱 Mermaid');
+  assert.match(readFileSync(chainsArtifact, 'utf-8'), /GENERATED/);
+  ok('add round-trip');
+} catch (e) { bad('add round-trip', e); }
+
+// 21) 注释保留：add 后临时 topology.yaml 仍含头注释
+// 使用 parseDocument 编辑，文件头语义注释必须完整保留。
+try {
+  const dir = mkdtempSync(join(tmpdir(), 'kbchain-' + Date.now() + '-'));
+  const topo = join(dir, 'topology.yaml');
+  const tempKbRoot = join(dir, 'kb-root');
+  writeFileSync(topo, readFileSync(join(kbRoot, 'topology.yaml'), 'utf-8'), 'utf-8');
+  runChainConfigCli(['add', 'test-chain', '--name', '测试链', '--hops', 'kb-recall,kb-plan'], { topologyPath: topo, kbRoot: tempKbRoot });
+  const text = readFileSync(topo, 'utf-8');
+  assert.match(text, /scenarios 顺序即匹配优先级/);
+  ok('注释保留');
+} catch (e) { bad('comment preserved', e); }
+
+// 22) rm test-chain → 返回 0 且 chains 恢复原数量（12）
+// 先 add 再 rm，用临时文件避免影响仓库真实 topology。
+try {
+  const dir = mkdtempSync(join(tmpdir(), 'kbchain-' + Date.now() + '-'));
+  const topo = join(dir, 'topology.yaml');
+  const tempKbRoot = join(dir, 'kb-root');
+  writeFileSync(topo, readFileSync(join(kbRoot, 'topology.yaml'), 'utf-8'), 'utf-8');
+  runChainConfigCli(['add', 'test-chain', '--name', '测试链', '--hops', 'kb-recall,kb-plan'], { topologyPath: topo, kbRoot: tempKbRoot });
+  const code = runChainConfigCli(['rm', 'test-chain'], { topologyPath: topo, kbRoot: tempKbRoot });
+  assert.equal(code, 0);
+  const updated = parseTopology(topo);
+  assert.equal(updated.chains.length, 12);
+  ok('rm 恢复链谱数量');
+} catch (e) { bad('rm test-chain', e); }
+
+// 23) edit：对已 add 的链改 --hops "kb-recall,kb-websearch,kb-plan" → hops 变 3 跳
+try {
+  const dir = mkdtempSync(join(tmpdir(), 'kbchain-' + Date.now() + '-'));
+  const topo = join(dir, 'topology.yaml');
+  const tempKbRoot = join(dir, 'kb-root');
+  writeFileSync(topo, readFileSync(join(kbRoot, 'topology.yaml'), 'utf-8'), 'utf-8');
+  runChainConfigCli(['add', 'test-chain', '--name', '测试链', '--hops', 'kb-recall,kb-plan'], { topologyPath: topo, kbRoot: tempKbRoot });
+  const code = runChainConfigCli(['edit', 'test-chain', '--hops', 'kb-recall,kb-websearch,kb-plan'], { topologyPath: topo, kbRoot: tempKbRoot });
+  assert.equal(code, 0);
+  const updated = parseTopology(topo);
+  const chain = updated.chains.find((c) => c.id === 'test-chain');
+  assert.deepEqual(chain.hops, ['kb-recall', 'kb-websearch', 'kb-plan']);
+  ok('edit 修改 hops');
+} catch (e) { bad('edit hops', e); }
+
+// 24) 负例：add 单跳 → 返回 1 且临时 topology 字节不变；add 重复 id（spike）→ 返回 1
+try {
+  const dir = mkdtempSync(join(tmpdir(), 'kbchain-' + Date.now() + '-'));
+  const topo = join(dir, 'topology.yaml');
+  const tempKbRoot = join(dir, 'kb-root');
+  const original = readFileSync(join(kbRoot, 'topology.yaml'), 'utf-8');
+  writeFileSync(topo, original, 'utf-8');
+  const code = runChainConfigCli(['add', 'test-chain', '--name', '测试链', '--hops', 'kb-recall'], { topologyPath: topo, kbRoot: tempKbRoot });
+  assert.equal(code, 1);
+  const after = readFileSync(topo, 'utf-8');
+  assert.equal(after, original, '单跳校验失败不应落盘');
+  const code2 = runChainConfigCli(['add', 'spike', '--name', '重复', '--hops', 'kb-recall,kb-plan'], { topologyPath: topo, kbRoot: tempKbRoot });
+  assert.equal(code2, 1);
+  ok('负例：单跳与重复 id');
+} catch (e) { bad('negative add', e); }
 
 console.log(`\ncli test: ${pass} ok, ${fail} failed`);
 process.exit(fail > 0 ? 1 : 0);
