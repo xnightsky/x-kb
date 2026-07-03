@@ -11,7 +11,7 @@
 
 import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { resolve, dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadTopology, MEMBER_IDS } from './kb-topology.mjs';
 import { validateTopologyExtended, getSpectrumChainIds } from './kb-topology-validate.mjs';
 import { renderTopologyArtifacts } from './kb-topology-render.mjs';
@@ -210,6 +210,13 @@ export function checkGeneratedArtifactsSync(topology, kbRootPath) {
   return issues;
 }
 
+// 仅作为主模块执行时才跑 CLI：顶层 process.exit 会把静态 import 本文件的测试进程无声杀死（exit 0 假绿），
+// 2026-07-04 实测 cli.test/topology.test 因此从未真正执行过断言——库用途必须走此闸门。
+const isMain = process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
+if (isMain) runCheckTopologyCli();
+
+/** check-topology CLI 主流程（对账 + 生成物 sync，错误数决定退出码）。 @returns {void} */
+function runCheckTopologyCli() {
 console.log('KB Topology Reconciliation (topology.yaml ↔ 文档镜像)');
 console.log('='.repeat(50));
 
@@ -258,3 +265,4 @@ if (syncIssues.length === 0) {
 console.log('');
 console.log(`Checks: ${checks}, Errors: ${errors}`);
 process.exit(errors > 0 ? 1 : 0);
+}

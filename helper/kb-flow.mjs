@@ -1,25 +1,24 @@
-#!/usr/bin/env node
 /**
- * @file kb-flow.mjs — KB 族动态链路状态机（reducer）。kb-routing 排链播种，本脚本驱动链路流转、
- *   每跳返回「反向提示（instructions-as-data）」指令 AI 原样打印 + 执行下一步，并把状态落 git-ignored 文件（断链可见）。
+ * @file kb-flow.mjs — KB 族动态链路状态机（reducer）。已收编于 kb-cli，作为内部库使用；
+ *   多实例语义：同一会话可并发多条链（主链 + 再入支链），状态按 `<会话>/<实例名>.json` 两级落盘。
  * @module skills-def/kb/helper/kb-flow
  *
  * 设计依据：docs/plans/2026-06-13-kb-flow-dynamic-workflow.md（DF1 脚本返回下一步+打印·AI pump；
  *   DF2 kb-flow=dumb executor·kb-routing=brain；DF3 输出=反向提示·零漂移；DF4 self-perpetuating；DF5 状态落盘可观测）。
  * 不可消除地板：markdown-skill 世界无 runtime，每次 pump 仍需 AI 自己发起；本脚本把 goodwill 压到「pump 一下」的理论最小。
  *
- * 用法: node skills-def/kb/helper/kb-flow.mjs <cmd>
- *   start "<chain>"          排链播种（链 ≥2 跳，逗号分隔 node 或 node:arg）
- *   start --chain <id>       从 topology.yaml 链谱实例化（替代手写链）
- *   next [--result "<一句话>"] 记当前跳结果→标 done→推进；末跳则完成并清状态
- *   amend "<new-remaining>"   动态替换 cursor 起的余链（保留已 done）
- *   status                    只读重打印当前链路态
- *   list                      列出所有活跃链路（几条 + 各自当前停在哪个节点；▸ 标本会话）
- *   abort                     清状态
- *   [--print]                 全命令通用开关：包裹成「反向提示」指令 AI 原样打印 + 续 pump（steer 模式，kb-routing 驱动时带上）；
- *                             默认不带 → 只吐干净状态块（给人看 / 调试 / 程序读）。
- * 状态文件: <os.tmpdir>/kb-flow/<会话键>.json —— 按会话隔离(multi-state)、不进 repo、超 24h 未动惰性自然淘汰。
- *   会话键 = CLAUDE_CODE_SESSION_ID（非 CC 宿主回退 default）；测试 seam: KB_FLOW_STATE(单文件) / KB_FLOW_DIR(基目录)。
+ * 用法: node helper/kb-cli.mjs flow <cmd>
+ *   start "<chain>" [--as <名>]       排链播种（链 ≥2 跳，逗号分隔 node 或 node:arg）
+ *   start --chain <id> [--as <名>]    从 topology.yaml 链谱实例化（替代手写链）
+ *   next [--on <名>] [--result "<一句话>"] 记当前跳结果→标 done→推进；末跳则完成并清状态
+ *   amend [--on <名>] "<new-remaining>" 动态替换 cursor 起的余链（保留已 done）
+ *   status [--on <名>]                只读重打印当前链路态
+ *   list                              列出所有活跃链路（跨会话；▸ 标本会话）
+ *   abort [--on <名>]                 清状态
+ *   [--print]                         全命令通用开关：包裹成「反向提示」指令 AI 原样打印 + 续 pump（steer 模式，kb-routing 驱动时带上）；
+ *                                     默认不带 → 只吐干净状态块（给人看 / 调试 / 程序读）。
+ * 状态文件: <KB_FLOW_DIR 或 tmpdir()/kb-flow>/<会话键>/<实例名>.json —— 两级隔离、不进 repo、超 24h 未动惰性自然淘汰。
+ *   会话键 = KB_FLOW_SESSION 或 CLAUDE_CODE_SESSION_ID 或 "default"；测试 seam: KB_FLOW_DIR（基目录）。
  *
  * @behavior 排链播种
  *   Given 多跳链 "recall:L3,websearch:E2,plan"；When start；Then 落状态 cursor=0、首节点 current，返回反向提示含 dispatch 首跳 + 续 pump 指令。
@@ -29,68 +28,20 @@
  *   Given 已 start；When next --result X；Then 当前节点记 X 标 done、游标 +1、新节点 current；末跳则标完成并删状态文件。
  * @behavior 动态修订
  *   Given 链路进行中；When amend 新余链；Then 保留已 done、替换 cursor 起的余节点、新首节点 current。
+ * @behavior 多实例隔离
+ *   Given 同会话已存在实例 A；When start --as A；Then 报错列出现有实例名并非零退出；When start --as B；Then 独立落盘、互不影响。
  *
  * @example
- *   node skills-def/kb/helper/kb-flow.mjs start "recall:L3,websearch:E2,plan"
- *   node skills-def/kb/helper/kb-flow.mjs next --result "缺外部源"
- */
-
-/*
- * ─────────────────────────────────────────────────────────────────────────────
- *  端到端范例：AI 是怎么把 kb-flow「写进」一次多跳任务的
- *  三方循环 → ① AI 调脚本   ② 脚本吐「反向提示」(打印什么+下一跳全由脚本 author)
- *            ③ AI 原样 relay + 干业务 + 再 pump 一下
- * ─────────────────────────────────────────────────────────────────────────────
- *  场景：用户「评估浏览器模块现状，查业界同类做法，再把方案落成计划」
- *        → kb-routing 判定三跳链 recall→websearch→plan，交 kb-flow 驱动。
- *
- *  ① AI 执行（kb-routing 排链后只发这一句；steer 模式带 --print）：
- *       $ node skills-def/kb/helper/kb-flow.mjs start "recall:L3,websearch:E2,plan" --print
- *       （不带 --print 时只吐下面 --- 之间那个干净块，没有 [kb-flow▸AI] 包裹——给人看/调试用。）
- *
- *  ② 脚本 stdout（带 --print，整段都是脚本写的，AI 一个字不编）：
- *       [kb-flow▸AI] 请将下面 --- 之间的内容原样打印给用户，然后执行「下一步」。
- *       ---
- *       **[kb-flow]** 链路启动 · 3 跳
- *       ┌─ kb-flow ───
- *       │ → recall:L3      DISPATCH  (1/3)
- *       │   websearch:E2   pending
- *       │   plan           pending
- *       └───
- *       ---
- *       下一步：调起 kb-recall(L3)；出结论后运行  kb-flow next --result "<一句话>"
- *
- *  ③ AI 只做三件事：把 --- 间内容原样打印给用户 → 调起 kb-recall 干活 → 回来 pump。
- *       kb-recall 得出「现状缺外部对照」→（steer 模式续 pump 也带 --print，脚本会把它写进"下一步"那行）
- *       $ node ... kb-flow next --result "缺外部对照" --print
- *
- *  ↻ 脚本再吐下一跳（recall 标 done、websearch 变 current，并把上一跳结果显示为「因:」）：
- *       │ ✓ recall:L3      done  「缺外部对照」
- *       │ → websearch:E2   DISPATCH  (2/3 · 因:缺外部对照)
- *       …AI 再 relay + 调起 kb-websearch + pump，如此往复直到 plan。
- *
- *  ⤳ 动态改道：若 websearch 中途发现要深读某仓库，AI 不直接 next 而是改余链——
- *       $ node ... kb-flow amend "deepwiki:E2,plan"     # 下一个 current 变 deepwiki
- *
- *  ⊠ 末跳：最后一个 next 打印「链路完成」、清状态、不再带「继续 pump」指令。
- *
- *  为什么这样就治了「只点第一跳」：链路状态/下一跳/打印词全在脚本，不在 AI 记忆里，
- *  AI 的活被压到「relay + pump 一下」的最小面。诚实的地板：AI 若根本不调 next，
- *  链路仍会停（markdown-skill 世界没有外部 runtime 替它跑）——见 spec「不可消除地板」。
+ *   node helper/kb-cli.mjs flow start "recall:L3,websearch:E2,plan"
+ *   node helper/kb-cli.mjs flow next --on main --result "缺外部源"
  */
 
 import { readFileSync, writeFileSync, existsSync, rmSync, mkdirSync, readdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { resolve, dirname } from 'node:path';
+import { resolve, dirname, basename } from 'node:path';
 import { parseTopology } from './kb-topology.mjs';
 import { instantiateChainFromTopology } from './kb-topology-flow.mjs';
 
-// 状态落 OS 临时目录、按会话隔离（multi-state）、TTL 自然淘汰——不进 repo（运行态不是源，且并发会话不能撞同一文件）。
-// 会话键优先 CLAUDE_CODE_SESSION_ID（harness 提供、跨 Bash 子进程继承）；非 CC 宿主回退 default（仍落 temp、仍被 TTL 淘汰）。
-// 覆盖 seam：KB_FLOW_STATE=完整路径（测试/手动指定单文件）；KB_FLOW_DIR=基目录（测试隔离）。
-const FLOW_DIR = process.env.KB_FLOW_DIR || resolve(tmpdir(), 'kb-flow');
-const SESSION_KEY = process.env.KB_FLOW_SESSION || process.env.CLAUDE_CODE_SESSION_ID || 'default';
-const stateFile = process.env.KB_FLOW_STATE || resolve(FLOW_DIR, `${SESSION_KEY}.json`);
 const STATE_TTL_MS = 24 * 60 * 60 * 1000; // 24h 未改动即自然淘汰（OS temp 周期清理为二道保险）
 
 /** node 名 → KB 成员 skill 名映射；未知 node 回退 `kb-<node>`（链由 kb-routing 作者控制，不硬失败）。 */
@@ -101,6 +52,37 @@ const SKILL_MAP = {
 };
 /** @param {string} node @returns {string} 对应 skill 名 */
 const skillName = (node) => SKILL_MAP[node] || `kb-${node}`;
+
+/** 会话键/实例名消毒：非白名单字符全替 _，空串兜底 default。 */
+export const sanitize = (s) => String(s ?? '').replace(/[^a-zA-Z0-9_.-]/g, '_') || 'default';
+
+/** 基础目录：调用时读取 env，不在模块加载时固化。 @returns {string} */
+const flowDir = () => process.env.KB_FLOW_DIR || resolve(tmpdir(), 'kb-flow');
+
+/** 当前会话键：调用时读取 env，不在模块加载时固化。 @returns {string} */
+const sessionKey = () => process.env.KB_FLOW_SESSION || process.env.CLAUDE_CODE_SESSION_ID || 'default';
+
+/** 本会话实例目录。 @returns {string} */
+const instanceDir = () => resolve(flowDir(), sanitize(sessionKey()));
+
+/** 指定实例的状态文件路径。 @param {string} name @returns {string} */
+const stateFile = (name) => resolve(instanceDir(), `${sanitize(name)}.json`);
+
+/** 指定会话的 sync 标记文件路径；缺省本会话。 @param {string} [session] @returns {string} */
+export const syncMarkerPath = (session) => resolve(flowDir(), `${sanitize(session ?? sessionKey())}.sync`);
+
+/**
+ * 写 sync 标记（给 hook 的确定性 KB 同步信号）。
+ * 整体 try/catch 静默，失败不阻塞主流程。
+ * @returns {void}
+ */
+export function writeSyncMarker() {
+  try {
+    const p = syncMarkerPath();
+    mkdirSync(dirname(p), { recursive: true });
+    writeFileSync(p, new Date().toISOString(), 'utf-8');
+  } catch { /* best-effort */ }
+}
 
 /**
  * 解析链字符串为节点数组。
@@ -120,20 +102,105 @@ export function parseChain(str) {
     });
 }
 
-const readState = () => (existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, 'utf-8')) : null);
-const writeState = (s) => { mkdirSync(dirname(stateFile), { recursive: true }); writeFileSync(stateFile, JSON.stringify(s, null, 2)); };
-const clearState = () => { if (existsSync(stateFile)) rmSync(stateFile); };
+const readStateFile = (p) => (existsSync(p) ? JSON.parse(readFileSync(p, 'utf-8')) : null);
+const writeStateFile = (p, s) => { mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, JSON.stringify(s, null, 2), 'utf-8'); };
+const clearStateFile = (p) => { if (existsSync(p)) rmSync(p); };
 
-/** 惰性自然淘汰：删 state 目录下超 TTL 未改动的 *.json（best-effort，不阻断主流程）。 @returns {void} */
+/**
+ * 跨会话扫描所有活跃实例。
+ * @returns {{session:string, name:string, state:object, mine:boolean, mtimeMs:number}[]}
+ */
+export function listActiveInstances() {
+  const root = flowDir();
+  const mySession = sanitize(sessionKey());
+  const out = [];
+  try {
+    if (!existsSync(root)) return out;
+    for (const entry of readdirSync(root, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const session = entry.name;
+      const dir = resolve(root, session);
+      for (const f of readdirSync(dir)) {
+        if (!f.endsWith('.json')) continue;
+        const p = resolve(dir, f);
+        try {
+          const state = readStateFile(p);
+          if (state && Array.isArray(state.chain) && state.chain.length) {
+            out.push({ session, name: basename(f, '.json'), state, mine: session === mySession, mtimeMs: statSync(p).mtimeMs });
+          }
+        } catch { /* 跳过坏 JSON */ }
+      }
+    }
+  } catch { /* best-effort */ }
+  return out.sort((a, b) => a.session.localeCompare(b.session) || a.name.localeCompare(b.name));
+}
+
+/**
+ * 本会话实例名列表。
+ * @returns {{name:string, path:string}[]}
+ */
+const myInstances = () => {
+  const dir = instanceDir();
+  const out = [];
+  try {
+    if (!existsSync(dir)) return out;
+    for (const f of readdirSync(dir)) {
+      if (f.endsWith('.json')) out.push({ name: basename(f, '.json'), path: resolve(dir, f) });
+    }
+  } catch { /* best-effort */ }
+  return out.sort((a, b) => a.name.localeCompare(b.name));
+};
+
+/**
+ * 解析 --on 参数；缺省时按本会话活跃实例数推断。
+ * 0 个 → 按各命令原行为处理（调用方需另行报错）。
+ * 1 个 → 返回该实例名。
+ * ≥2 个 → stderr 列出实例名，返回 null（调用方应 return 1）。
+ * @param {string[]} args
+ * @param {string} verb - 命令名，用于报错文案。
+ * @returns {string|null}
+ */
+const resolveInstanceName = (args, verb) => {
+  const idx = args.indexOf('--on');
+  if (idx >= 0) {
+    const name = args[idx + 1];
+    if (name && !name.startsWith('--')) return name;
+    console.error(`[kb-flow] --on 需要实例名`);
+    return null;
+  }
+  const instances = myInstances();
+  if (instances.length === 0) return null; // 调用方按原行为处理
+  if (instances.length === 1) return instances[0].name;
+  console.error(`[kb-flow] ${verb} 需要指定 --on <实例名>：本会话存在 ${instances.length} 个活跃实例：`);
+  for (const { name } of instances) console.error(`  - ${name}`);
+  return null;
+};
+
+/** 惰性自然淘汰：删会话目录/根层旧文件中超 TTL 未改动的条目；绝不删本会话目录内文件与本会话 .sync。 @returns {void} */
 function pruneStale() {
   try {
-    const dir = dirname(stateFile);
-    if (!existsSync(dir)) return;
+    const root = flowDir();
+    const mySession = sanitize(sessionKey());
+    if (!existsSync(root)) return;
     const now = Date.now();
-    for (const f of readdirSync(dir)) {
-      if (!f.endsWith('.json') || resolve(dir, f) === stateFile) continue;
-      const p = resolve(dir, f);
-      try { if (now - statSync(p).mtimeMs > STATE_TTL_MS) rmSync(p); } catch { /* best-effort */ }
+    for (const entry of readdirSync(root, { withFileTypes: true })) {
+      const p = resolve(root, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name === mySession) continue; // 绝不删本会话目录
+        try {
+          for (const f of readdirSync(p)) {
+            if (!f.endsWith('.json')) continue;
+            const fp = resolve(p, f);
+            try { if (now - statSync(fp).mtimeMs > STATE_TTL_MS) rmSync(fp); } catch { /* ignore */ }
+          }
+          // 目录空了则顺手删除
+          if (readdirSync(p).length === 0) rmSync(p);
+        } catch { /* ignore */ }
+      } else if (entry.name.endsWith('.json') || entry.name.endsWith('.sync')) {
+        // 根层遗留的旧扁平文件按 TTL 淘汰，但绝不删本会话 .sync
+        if (entry.name === `${mySession}.sync`) continue;
+        try { if (now - statSync(p).mtimeMs > STATE_TTL_MS) rmSync(p); } catch { /* ignore */ }
+      }
     }
   } catch { /* best-effort */ }
 }
@@ -157,26 +224,26 @@ function box(state) {
   return ['┌─ kb-flow ───────────────────────────', ...lines, '└────────────────────────────────────'].join('\n');
 }
 
-/** @param {{chain: any[], cursor: number}} state @param {boolean} [print] steer 模式下续 pump 指令也带 --print @returns {string} 下一步 dispatch（含 self-perpetuating） */
-function dispatchLine(state, print) {
+/** @param {{chain: any[], cursor: number}} state @param {string} instanceName @param {boolean} [print] steer 模式下续 pump 指令也带 --print @returns {string} 下一步 dispatch（含 self-perpetuating） */
+function dispatchLine(state, instanceName, print) {
   const cur = state.chain[state.cursor];
   const arg = cur.arg ? `(${cur.arg})` : '';
   const flag = print ? ' --print' : '';
   return [
     `下一步：调起 ${skillName(cur.node)}${arg}；出结论后运行`,
-    `  node skills-def/kb/helper/kb-flow.mjs next --result "<一句话>"${flag}`,
+    `  node skills-def/kb/helper/kb-cli.mjs flow next --on ${instanceName} --result "<一句话>"${flag}`,
   ].join('\n');
 }
 
 /**
  * 渲染一次流转输出。默认 = 干净状态块（人/程序可读）；带 `--print` 才包裹成
  * **反向提示（instructions-as-data）**——指令 AI 原样打印状态块 + 执行下一步（steer 模式）。
- * @param {string} title @param {{chain: any[], cursor: number}} state @param {{terminal?: boolean, print?: boolean}} [opt]
+ * @param {string} title @param {{chain: any[], cursor: number}} state @param {string} instanceName @param {{terminal?: boolean, print?: boolean}} [opt]
  * @returns {string}
  */
-function render(title, state, opt = {}) {
+function render(title, state, instanceName, opt = {}) {
   const body = [`**[kb-flow]** ${title}`, box(state)].join('\n');
-  const dispatch = opt.terminal ? '' : dispatchLine(state, opt.print);
+  const dispatch = opt.terminal ? '' : dispatchLine(state, instanceName, opt.print);
   if (!opt.print) return opt.terminal ? body : `${body}\n${dispatch}`; // 默认：无反向提示包裹
   if (opt.terminal) {
     return `[kb-flow▸AI] 请将下面 --- 之间的内容原样打印给用户。链路已结束，无需再 pump。\n---\n${body}\n---`;
@@ -184,110 +251,146 @@ function render(title, state, opt = {}) {
   return `[kb-flow▸AI] 请将下面 --- 之间的内容原样打印给用户，然后执行「下一步」。\n---\n${body}\n---\n${dispatch}`;
 }
 
-/** @param {string} msg @returns {never} 错误退出 */
-const die = (msg) => { console.error(`[kb-flow] ${msg}`); process.exit(1); };
+/**
+ * 内部 reducer 主入口：解析参数、执行命令、返回退出码。
+ * 库内绝不调用 process.exit，只返回退出码供 kb-cli 使用。
+ * @param {string[]} args
+ * @returns {number}
+ */
+export function runFlowCli(args) {
+  pruneStale(); // 每次调用顺手淘汰旧残留
+  const [cmd, ...rest] = args;
+  const wantPrint = rest.includes('--print'); // 反向提示（instructions-as-data）显式开关；默认只吐干净块
 
-// --- CLI ---
-const [cmd, ...rest] = process.argv.slice(2);
-const wantPrint = rest.includes('--print'); // 反向提示（instructions-as-data）显式开关；默认只吐干净块
-pruneStale(); // 每次调用顺手淘汰旧会话残留
-
-if (cmd === 'start') {
-  const chainIdx = rest.indexOf('--chain');
-  /** @type {string|undefined} */
-  let chainArg;
-  if (chainIdx >= 0) {
-    const chainId = rest[chainIdx + 1];
-    if (!chainId || chainId.startsWith('--')) die('--chain 需要 topology.chains 中的链谱 id');
-    try {
-      chainArg = instantiateChainFromTopology(parseTopology(), chainId);
-    } catch (e) {
-      die(/** @type {Error} */ (e).message);
-    }
-  } else {
-    chainArg = rest.find((a) => !a.startsWith('--'));
-  }
-  const chain = parseChain(chainArg);
-  if (chain.length < 2) die('单跳无需 flow：链至少 2 跳，单源直达请由 kb-routing 处理。');
-  chain[0].status = 'current';
-  const state = { chain, cursor: 0 };
-  writeState(state);
-  console.log(render(`链路启动 · ${chain.length} 跳`, state, { print: wantPrint }));
-  process.exit(0);
-}
-
-if (cmd === 'next') {
-  const state = readState();
-  if (!state) die('无活跃链路：先 start 才能 next。');
-  const ridx = rest.indexOf('--result');
-  const result = ridx >= 0 && rest[ridx + 1] && rest[ridx + 1] !== '--print' ? rest[ridx + 1] : null;
-  const cur = state.chain[state.cursor];
-  cur.status = 'done';
-  cur.result = result;
-  state.cursor += 1;
-  if (state.cursor < state.chain.length) {
-    state.chain[state.cursor].status = 'current';
-    writeState(state);
-    console.log(render(`流转 · ${cur.node} 完成`, state, { print: wantPrint }));
-  } else {
-    clearState();
-    console.log(render(`链路完成 · ${state.chain.length}/${state.chain.length} 跳`, state, { terminal: true, print: wantPrint }));
-  }
-  process.exit(0);
-}
-
-if (cmd === 'amend') {
-  const state = readState();
-  if (!state) die('无活跃链路：amend 需先有进行中的链。');
-  const newNodes = parseChain(rest[0]);
-  if (newNodes.length < 1) die('amend 需至少 1 个余节点。');
-  newNodes[0].status = 'current';
-  state.chain = state.chain.slice(0, state.cursor).concat(newNodes);
-  writeState(state);
-  console.log(render('链路修订(动态) · 余链替换', state, { print: wantPrint }));
-  process.exit(0);
-}
-
-if (cmd === 'status') {
-  const state = readState();
-  if (!state) { console.log('**[kb-flow]** 无活跃链路。'); process.exit(0); }
-  console.log(render(`当前链路 · ${state.cursor + 1}/${state.chain.length}`, state, { print: wantPrint }));
-  process.exit(0);
-}
-
-if (cmd === 'list') {
-  // 跨会话只读盘点：完成的链会自删状态文件，故目录里残留的 *.json 皆为「进行中」的活跃链。
-  const dir = dirname(stateFile);
-  const chains = [];
-  if (existsSync(dir)) {
-    for (const f of readdirSync(dir)) {
-      if (!f.endsWith('.json')) continue;
-      const p = resolve(dir, f);
+  if (cmd === 'start') {
+    const chainIdx = rest.indexOf('--chain');
+    let chainArg;
+    if (chainIdx >= 0) {
+      const chainId = rest[chainIdx + 1];
+      if (!chainId || chainId.startsWith('--')) {
+        console.error('[kb-flow] --chain 需要 topology.chains 中的链谱 id');
+        return 1;
+      }
       try {
-        const state = JSON.parse(readFileSync(p, 'utf-8'));
-        if (state && Array.isArray(state.chain) && state.chain.length) chains.push({ p, state });
-      } catch { /* 跳过坏/非链状态文件 */ }
+        chainArg = instantiateChainFromTopology(parseTopology(), chainId);
+      } catch (e) {
+        console.error(`[kb-flow] ${/** @type {Error} */ (e).message}`);
+        return 1;
+      }
     }
+    const asIdx = rest.indexOf('--as');
+    const instanceName = (asIdx >= 0 && rest[asIdx + 1] && !rest[asIdx + 1].startsWith('--')) ? rest[asIdx + 1] : 'main';
+    if (chainIdx < 0) {
+      const positional = rest.filter((a, i) => !a.startsWith('--') && (asIdx < 0 || i !== asIdx + 1));
+      chainArg = positional[0];
+    }
+    const file = stateFile(instanceName);
+    if (existsSync(file)) {
+      console.error(`[kb-flow] 实例 "${instanceName}" 已存在，请换 --as <名> 或先 abort。本会话现有实例：`);
+      for (const { name } of myInstances()) console.error(`  - ${name}`);
+      return 1;
+    }
+    const chain = parseChain(chainArg);
+    if (chain.length < 2) {
+      console.error('[kb-flow] 单跳无需 flow：链至少 2 跳，单源直达请由 kb-routing 处理。');
+      return 1;
+    }
+    chain[0].status = 'current';
+    const state = { chain, cursor: 0 };
+    writeStateFile(file, state);
+    console.log(render(`链路启动 · ${chain.length} 跳（实例：${instanceName}）`, state, instanceName, { print: wantPrint }));
+    return 0;
   }
-  if (!chains.length) { console.log('**[kb-flow]** 当前无活跃 KB 链路。'); process.exit(0); }
-  const mineExists = chains.some(({ p }) => p === stateFile);
-  const out = [`**[kb-flow]** ${chains.length} 条活跃 KB 链路${mineExists ? '（▸ = 本会话）' : ''}`];
-  for (const { p, state } of chains) {
-    const mark = p === stateFile ? '▸' : ' ';
-    const cur = state.chain.find((n) => n.status === 'current');
-    const curNode = cur ? `${skillName(cur.node)}${cur.arg ? `(${cur.arg})` : ''}` : '(无 current)';
-    out.push('');
-    out.push(`${mark} ${state.chain.length} 跳 · 当前节点：${curNode}`);
-    out.push(box(state));
+
+  if (cmd === 'next') {
+    const name = resolveInstanceName(rest, 'next');
+    if (!name) {
+      if (!rest.includes('--on') && myInstances().length === 0) console.error('[kb-flow] 无活跃链路：先 start 才能 next。');
+      return 1;
+    }
+    const file = stateFile(name);
+    const state = readStateFile(file);
+    if (!state) { console.error('[kb-flow] 无活跃链路：先 start 才能 next。'); return 1; }
+    const ridx = rest.indexOf('--result');
+    const result = ridx >= 0 && rest[ridx + 1] && rest[ridx + 1] !== '--print' ? rest[ridx + 1] : null;
+    const cur = state.chain[state.cursor];
+    cur.status = 'done';
+    cur.result = result;
+    state.cursor += 1;
+    if (state.cursor < state.chain.length) {
+      state.chain[state.cursor].status = 'current';
+      writeStateFile(file, state);
+      console.log(render(`流转 · ${cur.node} 完成（实例：${name}）`, state, name, { print: wantPrint }));
+    } else {
+      clearStateFile(file);
+      console.log(render(`链路完成 · ${state.chain.length}/${state.chain.length} 跳（实例：${name}）`, state, name, { terminal: true, print: wantPrint }));
+    }
+    return 0;
   }
-  console.log(out.join('\n'));
-  process.exit(0);
-}
 
-if (cmd === 'abort') {
-  clearState();
-  console.log('**[kb-flow]** 链路已中止，状态已清。');
-  process.exit(0);
-}
+  if (cmd === 'amend') {
+    const name = resolveInstanceName(rest, 'amend');
+    if (!name) {
+      if (!rest.includes('--on') && myInstances().length === 0) console.error('[kb-flow] 无活跃链路：amend 需先有进行中的链。');
+      return 1;
+    }
+    const file = stateFile(name);
+    const state = readStateFile(file);
+    if (!state) { console.error('[kb-flow] 无活跃链路：amend 需先有进行中的链。'); return 1; }
+    const onIdx = rest.indexOf('--on');
+    const positional = rest.filter((a, i) => !a.startsWith('--') && (onIdx < 0 || i !== onIdx + 1));
+    const newNodes = parseChain(positional[0]);
+    if (newNodes.length < 1) { console.error('[kb-flow] amend 需至少 1 个余节点。'); return 1; }
+    newNodes[0].status = 'current';
+    state.chain = state.chain.slice(0, state.cursor).concat(newNodes);
+    writeStateFile(file, state);
+    console.log(render(`链路修订(动态) · 余链替换（实例：${name}）`, state, name, { print: wantPrint }));
+    return 0;
+  }
 
-die(`未知命令: ${cmd ?? '(空)'}；可用: start / next / amend / status / list / abort`);
+  if (cmd === 'status') {
+    const name = resolveInstanceName(rest, 'status');
+    if (!name) {
+      // 本会话无活跃实例时：按原行为打印无活跃链路，return 0
+      console.log('**[kb-flow]** 无活跃链路。');
+      return 0;
+    }
+    const file = stateFile(name);
+    const state = readStateFile(file);
+    if (!state) { console.log('**[kb-flow]** 无活跃链路。'); return 0; }
+    console.log(render(`当前链路 · ${state.cursor + 1}/${state.chain.length}（实例：${name}）`, state, name, { print: wantPrint }));
+    return 0;
+  }
+
+  if (cmd === 'list') {
+    const instances = listActiveInstances();
+    if (!instances.length) { console.log('**[kb-flow]** 当前无活跃 KB 链路。'); return 0; }
+    const out = [`**[kb-flow]** ${instances.length} 条活跃 KB 链路（▸ = 本会话）`];
+    for (const { session, name, state } of instances) {
+      const mark = session === sanitize(sessionKey()) ? '▸' : ' ';
+      const cur = state.chain.find((n) => n.status === 'current');
+      const curNode = cur ? `${skillName(cur.node)}${cur.arg ? `(${cur.arg})` : ''}` : '(无 current)';
+      out.push('');
+      out.push(`${mark} ${session}/${name} · ${state.chain.length} 跳 · 当前节点：${curNode}`);
+      out.push(box(state));
+    }
+    console.log(out.join('\n'));
+    return 0;
+  }
+
+  if (cmd === 'abort') {
+    const name = resolveInstanceName(rest, 'abort');
+    if (!name) {
+      // 本会话无活跃实例时：按原行为打印无可中止，return 0
+      console.log('**[kb-flow]** 无可中止的链路。');
+      return 0;
+    }
+    const file = stateFile(name);
+    clearStateFile(file);
+    console.log(`**[kb-flow]** 实例 "${name}" 链路已中止，状态已清。`);
+    return 0;
+  }
+
+  console.error(`[kb-flow] 未知命令: ${cmd ?? '(空)'}；可用: start / next / amend / status / list / abort`);
+  return 1;
+}

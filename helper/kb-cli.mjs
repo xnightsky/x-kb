@@ -3,27 +3,26 @@
  * @file kb-cli.mjs — 拓扑 CLI 统一入口（validate / render / resolve / flow）
  * @module skills-def/kb/helper/kb-cli
  *
- * 选型说明：不升级 kb-flow 本体为总入口——kb-flow 是链路状态机 reducer，职责单一；
- * kb-resolve.mjs 已占用 manifest 路径解析名。本 CLI 聚合拓扑动词，flow 子命令委托 kb-flow.mjs。
+ * 选型说明：kb-flow 已收编为内部 reducer 库，flow 子命令直接 import 调用；
+ * kb-resolve.mjs 已占用 manifest 路径解析名。本 CLI 聚合拓扑动词，并统一写 sync 标记给 hook。
  *
  * 用法:
  *   node helper/kb-cli.mjs validate [--json]
  *   node helper/kb-cli.mjs render [--stdout]
  *   node helper/kb-cli.mjs resolve [--json] [--text "..."] [--depth L1] [--session-recall-done]
- *   node helper/kb-cli.mjs flow <start|next|...> [...]  （透传 kb-flow）
+ *   node helper/kb-cli.mjs flow <start|next|...> [...]  （直接驱动 kb-flow 多实例状态机）
  */
 
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawnSync } from 'node:child_process';
 import { loadTopology, topologyPath } from './kb-topology.mjs';
 import { validateTopologyExtended } from './kb-topology-validate.mjs';
 import { renderTopologyArtifacts } from './kb-topology-render.mjs';
+import { runFlowCli, writeSyncMarker } from './kb-flow.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const kbRoot = resolve(__dirname, '..');
-const flowCli = join(__dirname, 'kb-flow.mjs');
 
 const [cmd, ...rest] = process.argv.slice(2);
 const wantJson = rest.includes('--json');
@@ -35,11 +34,12 @@ if (!cmd || cmd === '--help' || cmd === '-h') {
   validate   拓扑 schema + 结构约束（无环/跳数/成员/闸门）
   render     topology.yaml → Mermaid 生成物（默认写 kb-routing/references/）
   resolve    场景特征确定性匹配（无命中输出留白）
-  flow       委托 kb-flow.mjs（支持 start --chain <id>）`);
+  flow       链路状态机（多实例：--as/--on）`);
   process.exit(0);
 }
 
 if (cmd === 'validate') {
+  writeSyncMarker();
   const loaded = loadTopology(topologyPath);
   const errors = loaded.ok && loaded.data
     ? validateTopologyExtended(loaded.data)
@@ -55,6 +55,7 @@ if (cmd === 'validate') {
 }
 
 if (cmd === 'render') {
+  writeSyncMarker();
   const loaded = loadTopology(topologyPath);
   if (!loaded.ok || !loaded.data) {
     for (const e of loaded.errors) console.error(`✗ ${e}`);
@@ -81,16 +82,14 @@ if (cmd === 'render') {
 }
 
 if (cmd === 'resolve') {
+  writeSyncMarker();
   const { runResolveCli } = await import('./kb-topology-resolve.mjs');
   process.exit(runResolveCli(filteredRest, { wantJson, topologyPath }));
 }
 
 if (cmd === 'flow') {
-  const r = spawnSync(process.execPath, [flowCli, ...filteredRest], {
-    encoding: 'utf-8',
-    stdio: 'inherit',
-  });
-  process.exit(r.status ?? 1);
+  writeSyncMarker();
+  process.exit(runFlowCli(filteredRest));
 }
 
 console.error(`[kb-cli] 未知子命令: ${cmd}；可用: validate / render / resolve / flow`);

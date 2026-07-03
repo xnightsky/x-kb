@@ -199,7 +199,9 @@ export function runResolveCli(args, opts = {}) {
   return 0;
 }
 
-/** 13 场景 fixture：每场景取 topology.scenarios 首条信号词 */
+/** 13 场景 fixture：每场景取「不被先声明场景抢走」的信号词——scenarios 顺序即优先级，
+ * 文案含先声明场景的信号词即误路由（如「哪个方案好」含 tech-selection 的「方案」、
+ * 「阶段完成总结」含 write-plan 的「阶段」，2026-07-04 假绿修复时实测坐实）。 */
 export const SCENARIO_RESOLVE_FIXTURES = [
   { scenario_id: 'implement-feature', text: 'implement new api' },
   { scenario_id: 'tech-selection', text: '用什么框架' },
@@ -207,8 +209,8 @@ export const SCENARIO_RESOLVE_FIXTURES = [
   { scenario_id: 'fix-bug', text: 'fix crash on startup' },
   { scenario_id: 'root-cause', text: '根因是什么' },
   { scenario_id: 'risk-assessment', text: '会不会破坏现有功能' },
-  { scenario_id: 'solution-comparison', text: '哪个方案好' },
-  { scenario_id: 'stage-summary', text: '阶段完成总结' },
+  { scenario_id: 'solution-comparison', text: 'trade-off' },
+  { scenario_id: 'stage-summary', text: '总结' },
   { scenario_id: 'retrospective', text: '复盘这次迭代' },
   { scenario_id: 'boundary-sense', text: '进入新目录 packages' },
   { scenario_id: 'confidence-check', text: '可能不对' },

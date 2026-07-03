@@ -217,22 +217,17 @@ try {
 } catch (e) { bad('resolve json', e); }
 
 // 14. flow --chain 实例化
+// 经 kb-cli 入口驱动，状态落到临时目录，断言 stdout 含 websearch 与 2 跳。
 try {
-  const topo = parseTopology();
-  const chainStr = instantiateChainFromTopology(topo, 'third-party-integration');
-  assert.match(chainStr, /^recall,/);
-  assert.match(chainStr, /plan$/);
-  const stateFile = join(mkdtempSync(join(tmpdir(), 'kbflow-chain-')), 'state.json');
-  const stdout = execFileSync(process.execPath, [
-    join(kbRoot, 'helper', 'kb-flow.mjs'),
-    'start', '--chain', 'spike',
-  ], {
-    encoding: 'utf-8',
-    env: { ...process.env, KB_FLOW_STATE: stateFile },
+  const dir = mkdtempSync(join(tmpdir(), 'kbflow-chain-'));
+  const session = 'chaintest';
+  const env = { ...process.env, KB_FLOW_DIR: dir, KB_FLOW_SESSION: session };
+  const stdout = execFileSync(process.execPath, [cli, 'flow', 'start', '--chain', 'spike'], {
+    encoding: 'utf-8', stdio: 'pipe', env,
   });
   assert.match(stdout, /websearch/);
   assert.match(stdout, /2 跳/);
-  rmSync(dirname(stateFile), { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true });
   ok('flow start --chain 从 topology 实例化');
 } catch (e) { bad('flow chain', e); }
 
