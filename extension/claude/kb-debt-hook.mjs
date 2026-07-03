@@ -12,21 +12,27 @@
  *          │  stdin JSON: {session_id, transcript_path, cwd, ...}
  *          ▼
  *     kb-debt-hook（本脚本，新子进程）
- *          │  ① 读状态（上次的债 + 已处理行数 lastLines）
- *          │  ② 解析 transcript 自 lastLines 起的增量条目：量 volume + 按 role/type 认 KB 同步 kbSync
- *          │  ③ 调纯核心 evaluateKbDebt({volume, kbSync})  ④ 回写状态（含新 lastLines）
+ *          │  ① 读状态（上次的债 + 已处理行数 lastLines + 上次 sync marker mtime）
+ *          │  ② 解析 transcript 自 lastLines 起的增量条目：只量 volume
+ *          │  ③ 读 CLI 同步标记（<KB_FLOW_DIR 或 tmpdir()/kb-flow>/<会话键>.sync）的 mtime 作为 kbSync 信号
+ *          │  ④ 调纯核心 evaluateKbDebt({volume, kbSync}) 算漂移；调 evaluateFlowStall 看是否有实例挂着未推进
+ *          │  ⑤ 回写状态（含新 lastLines / lastMarkerMtime / flowSeen）
  *          ▼
  *     命中注入？
  *      ├─ 否 ─► 无输出（恒 exit 0）
- *      └─ 是 ─► （仅当 EMIT_STALENESS；默认关）stdout {hookSpecificOutput:{additionalContext}}
+ *      └─ 是 ─► stdout {hookSpecificOutput:{additionalContext}}（staleness 受 EMIT_STALENESS 闸门；催办默认开）
  *               CC 包成 system-reminder 塞进「下一回合」——聊天界面看不见、模型看得见，即「再链接」落点
- *               kb-debt 的 staleness 提醒默认静默（路由本身照常活）→ 默认 EMIT_STALENESS=false：恒走「否」分支静默透传、零附加；置 KB_DEBT_EMIT=1 复活
  *
- *   kbSync（同步/被触发）只认增量里这三类确定性信号，按 role/type 判、绝不裸扫文本（杜绝读文档/注入回显误归零）：
- *     ① assistant 角色新发的 **[kb-*]** 宣告头   ② Bash 跑 kb-doctor/kb-resolve   ③ Read 读 kb-* skill   ④ Skill 工具调起 kb-* skill（input.skill）
+ *   kbSync（同步/被触发）只认一个确定性来源：
+ *     ① CLI 调用时写的 sync 标记（.sync 文件）mtime 变化。
+ *   原 transcript role/type 探针已退役：2026-06-16 实测全仓 81 处 **[kb-*]** 文档字面量导致误归零；
+ *   根治放在 CLI 侧——每次真实 KB 动作写 sync 标记，hook 只看 mtime 变化，不再扫 transcript 文本。
  *
  *   arm 语义（core）：计数器休眠到首个 kbSync（KB 路由被触发过一次）才开启——没 engage 过 KB 就没有可漂移的基准、不提醒；
- *   之后每次 kbSync 都再同步归零、再武装；漂移按回合体量累加，到点提醒「离开 KB 已久、建议再入」
+ *   之后每次 marker mtime 变化都再同步归零、再武装；漂移按回合体量累加，到点提醒「离开 KB 已久、建议再入」。
+ *
+ *   催办：扫描 <KB_FLOW_DIR>/<会话键>/<实例>.json 的 mtime，连续 stallTicks 个 Stop 检查点未变则提醒「实例挂着未推进」，
+ *   默认启用（KB_FLOW_NUDGE=0 关闭）。精度高：只针对真活跃的链路，不骚扰无 flow 的普通会话。
  *
  *   恒 exit 0（hook 绝不阻塞会话）
  *   状态落盘仿 kb-flow.mjs：<os.tmpdir>/kb-debt/<session_id>.json，按会话隔离、TTL 自然淘汰
@@ -37,21 +43,23 @@
  *   官方硬约束（实读 CC hooks 文档）：additionalContext ≤10,000 字符；必须陈述句不可命令式；
  *   mid-session resume 会 replay 旧文本 → 文案不放会过期的 tick/timestamp、用定性措辞
  *   跨缓存稳健：本脚本随插件复制到 ~/.claude/plugins/cache/，../core 在插件根（extension/）内随之到位；
- *   kb-doctor.mjs 在插件根外，L2 贴 digest 按 payload.cwd 相对路径定位（hook 跑在仓库里）
+ *   kb-cli 在插件根外，L2 贴状态 / 催办按 payload.cwd 相对路径定位（hook 跑在仓库里）
  *
  * @behavior 命中注入
- *   Given 债越阈且过冷却 When 回合末触发 Then stdout 出 hookSpecificOutput.additionalContext（陈述句）、exit 0
+ *   Given 债越阈且过冷却 或 有实例停滞 When 回合末触发 Then stdout 出 hookSpecificOutput.additionalContext（陈述句）、exit 0
  * @behavior 归零不注入
- *   Given 本回合增量里检出 KB 同步 When 触发 Then 债清零、无 stdout 注入、exit 0
+ *   Given 本回合 sync 标记 mtime 变化 When 触发 Then 债清零、无 stdout 注入、exit 0
+ * @behavior 催办触发
+ *   Given 活跃 flow 实例 mtime 连续 stallTicks 检查点未变 When 触发 Then 提醒挂着未推进、建议 pump/abort
  * @behavior 永不阻塞
  *   Given 任意异常（坏 JSON / 读写失败 / 无 stdin / 无 transcript）When 触发 Then 吞错、无注入、exit 0
  */
 
 import { readFileSync, writeFileSync, appendFileSync, existsSync, rmSync, mkdirSync, readdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { resolve, dirname } from 'node:path';
+import { resolve, dirname, basename } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { evaluateKbDebt, KB_MARKER_RE, isKbDoctorCommand, isKbSkillPath } from '../core/kb-debt-core.mjs';
+import { evaluateKbDebt, evaluateFlowStall } from '../core/kb-debt-core.mjs';
 
 const DEBUG = !!process.env.KB_DEBT_DEBUG;     // 置任意值 → 把内部决策/异常打到 stderr（不影响 stdout 注入契约）
 const STATE_TTL_MS = 24 * 60 * 60 * 1000;      // 24h 未改动即惰性淘汰（仿 kb-flow）
@@ -71,29 +79,57 @@ function main() {
     const stateFile = resolveStateFile(sessionId); // ① 该会话的债状态落盘路径（<tmpdir>/kb-debt/<sid>.json）
     pruneStale(stateFile);                      // 顺手惰性淘汰「其它」会话的过期状态文件（TTL，不阻塞）
 
-    const prev = readState(stateFile) || {};    // 上次状态 {tick, armed, kbDebt, reminderLevel, lastLines}；首次为 {} → core 用 DEFAULT_STATE 兜底
-    const fromLine = typeof prev.lastLines === 'number' ? prev.lastLines : 0; // 增量游标 = 上次已处理到的 transcript 行号（无需基线 hack：未 arm 时 core 自会休眠）
-    const { volume, kbSync, lineCount } = scanTranscript(payload.transcript_path, fromLine); // ② 只扫「新增行」：量体量 volume + 按 role/type 认 KB 同步 kbSync
+    const prev = readState(stateFile) || {};    // 上次状态 {tick, armed, kbDebt, reminderLevel, lastLines, lastMarkerMtime, flowSeen}；首次为 {} → core 用 DEFAULT_STATE 兜底
+    const fromLine = typeof prev.lastLines === 'number' ? prev.lastLines : 0; // 增量游标 = 上次已处理到的 transcript 行号
+    const { volume, lineCount } = scanTranscript(payload.transcript_path, fromLine); // ② 只扫「新增行」：量体量 volume
 
-    const { nextState, injection } = evaluateKbDebt(prev, { volume, kbSync }, readConfig()); // ③ 纯核心 reducer：算债 + 决定是否注入（零 I/O、可单测）
+    const { kbSync, markerMtime } = detectSyncMarker(sessionId, prev.lastMarkerMtime); // ③ 读 CLI sync 标记 mtime 作为同步信号
+
+    const { nextState, injection } = evaluateKbDebt(prev, { volume, kbSync }, readConfig()); // ④ 纯核心 reducer：算债 + 决定是否注入（零 I/O、可单测）
     nextState.lastLines = lineCount;            // 推进增量游标（下回合从这行续扫，不重扫历史）
-    writeState(stateFile, nextState);           // ④ 回写状态（best-effort，失败不抛）
+    if (markerMtime != null) nextState.lastMarkerMtime = markerMtime; // 记录本次 marker mtime 供下回合比较
 
-    if (DEBUG) {                                // 观测 seam：KB_DEBT_DEBUG 置任意值 → 把本回合决策打到 stderr（不污染 stdout 注入契约）
-      console.error('[kb-debt] lines=%d→%d volume=%d kbSync=%s | tick=%d armed=%s debt=%d level=%d inject=%s',
-        fromLine, lineCount, volume, kbSync, nextState.tick, nextState.armed, nextState.kbDebt, nextState.reminderLevel,
-        injection ? `L${injection.level}` : 'no');
+    // 催办：扫描本会话 flow 实例目录，看是否有链路挂着未推进
+    const parts = [];                           // 本回合要注入的文本段（staleness + 催办可拼接）
+    let stalled = [];                           // 声明在分支外：DEBUG 日志与两个分支都要读（块内 const 曾致 DEBUG 开启即 ReferenceError 静默吞注入）
+    if (process.env.KB_FLOW_NUDGE !== '0') {
+      const instances = readFlowInstances(sessionId);
+      const stall = evaluateFlowStall(prev.flowSeen, instances, readConfig());
+      stalled = stall.stalled;
+      nextState.flowSeen = stall.nextSeen;      // 写回 flow 实例观察记录
+      writeState(stateFile, nextState);         // 先写回（best-effort，失败不抛）
+
+      if (injection && EMIT_STALENESS) {
+        parts.push(renderInjection(injection, payload)); // 渲染 L1（定性提醒）/ L2（贴 chains --status 真状态）陈述句文案
+      }
+      if (stalled.length > 0) {
+        parts.push(renderNudge(stalled, payload)); // 催办文本独立于 staleness 注入
+      }
+
+      if (injection && EMIT_STALENESS) {
+        logInjection(stateFile, injection, sessionId);
+      }
+      if (stalled.length > 0) {
+        logInjection(stateFile, { level: 'nudge', tick: nextState.tick, kbDebt: 0, ticksSinceSync: nextState.tick - nextState.lastKbSyncTick }, sessionId);
+      }
+    } else {
+      writeState(stateFile, nextState);         // 催办关闭时只回写债状态
+      if (injection && EMIT_STALENESS) {
+        parts.push(renderInjection(injection, payload));
+        logInjection(stateFile, injection, sessionId);
+      }
     }
 
-    // 注入闸门：命中注入(injection 非空) 且 EMIT_STALENESS 开。kb-debt staleness 默认静默（路由本身照常活）→ 默认 EMIT_STALENESS=false
-    // → 本块整体跳过、恒走「无 stdout」路径 = 静默透传（记账照常已在上面落盘，只是不向模型推提示）。
-    if (injection && EMIT_STALENESS) {
-      const text = renderInjection(injection, payload); // 渲染 L1（定性提醒）/ L2（贴 kb-doctor 真状态）陈述句文案
-      if (text) {                                       // 文案非空才输出（防贴出悬空内容）
-        // 唯一一处 stdout：CC 收到此 JSON 后包成 system-reminder 塞进「下一回合」——聊天界面看不见、模型看得见
-        process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'Stop', additionalContext: text } }));
-        logInjection(stateFile, injection, sessionId);  // 观测：把这次注入追加一行到 <stateDir>/inject.log
-      }
+    if (DEBUG) {                                // 观测 seam：KB_DEBT_DEBUG 置任意值 → 把本回合决策打到 stderr（不污染 stdout 注入契约）
+      console.error('[kb-debt] lines=%d→%d volume=%d kbSync=%s | tick=%d armed=%s debt=%d level=%d inject=%s stalled=%j',
+        fromLine, lineCount, volume, kbSync, nextState.tick, nextState.armed, nextState.kbDebt, nextState.reminderLevel,
+        injection ? `L${injection.level}` : 'no', stalled || []);
+    }
+
+    if (parts.length > 0) {
+      const text = clip(parts.join('\n\n'), MAX_INJECT_CHARS);
+      // 唯一一处 stdout：CC 收到此 JSON 后包成 system-reminder 塞进「下一回合」——聊天界面看不见、模型看得见
+      process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'Stop', additionalContext: text } }));
     }
   } catch (e) {
     if (DEBUG) console.error('[kb-debt] error:', e && e.stack ? e.stack : e); // 任何异常都吞掉（仅 DEBUG 打印）——@behavior 永不阻塞
@@ -115,7 +151,7 @@ function readStdinJson() {
 /**
  * 读 env 覆盖（demo/标定用）；缺省则 core 默认。
  * KB_DEBT_THRESHOLDS="40960,81920" 调低可让演示一两步即触发（如 `KB_DEBT_THRESHOLDS=2048 claude`）。
- * @returns {{thresholds?: number[]}}
+ * @returns {{thresholds?: number[], stallTicks?: number}}
  */
 function readConfig() {
   const cfg = {};
@@ -124,80 +160,75 @@ function readConfig() {
     const arr = String(t).split(',').map((x) => Number(x.trim())).filter((n) => Number.isFinite(n) && n > 0);
     if (arr.length) cfg.thresholds = arr;
   }
+  const s = process.env.KB_DEBT_STALL_TICKS;
+  if (s) {
+    const n = Number(s);
+    if (Number.isFinite(n) && n > 0) cfg.stallTicks = n;
+  }
   return cfg;
 }
 
 /**
- * 解析 transcript 自 fromLine 起的增量条目：量上下文体量 + 按 role/type 认 KB 同步。
- * fromLine=null（首次）→ 只立基线（volume 0、不判同步），返回当前总行数。
- * @param {string} path - transcript_path（jsonl）。
- * @param {number|null} fromLine - 上次已处理到的行数。
- * @returns {{volume:number, kbSync:boolean, lineCount:number}}
+ * 读 CLI 同步标记的 mtime，作为 KB 同步信号。
+ * 标记存在且 mtime 与上次记录不同（或首次见到）→ kbSync=true；随后把 mtime 写回状态。
+ * 标记不存在 → kbSync=false；任何异常都当无标记处理。
+ *
+ * @param {string} sessionId
+ * @param {number|undefined} lastMtime
+ * @returns {{kbSync:boolean, markerMtime:number|null}}
  */
-function scanTranscript(path, fromLine) {
-  if (!path) return { volume: 0, kbSync: false, lineCount: fromLine }; // 无 transcript 路径 → 零增量、游标原地不动
-  let lines;
-  // jsonl 按行切（兼容 CRLF）、滤空行；读失败（文件尚未落盘/被占用）→ 零增量，不抛
-  try { lines = readFileSync(path, 'utf-8').split(/\r?\n/).filter(Boolean); } catch { return { volume: 0, kbSync: false, lineCount: fromLine }; }
-  const lineCount = lines.length;
-  if (lineCount <= fromLine) return { volume: 0, kbSync: false, lineCount }; // 无新增行（游标已到末尾）→ 零增量
-  let volume = 0;    // 本回合新增上下文体量（字节累加）
-  let kbSync = false; // 本回合是否检出 KB 同步/被触发
-  for (let i = fromLine; i < lineCount; i++) {  // 只遍历 fromLine..end 的「新增」行——增量扫描，绝不重扫历史
-    const raw = lines[i];
-    volume += Buffer.byteLength(raw, 'utf-8'); // 增量字节 = 上下文距离（漂移体量的度量；用字节而非字符，跨多字节稳定）
-    let o;
-    try { o = JSON.parse(raw); } catch { continue; } // 单行坏 JSON 跳过，不影响整体体量与其它行
-    if (detectSync(o)) kbSync = true;          // 检出同步即置位，但「不 break」——仍要把本回合全部新增行的 volume 累加完整
-  }
-  return { volume, kbSync, lineCount };
+function detectSyncMarker(sessionId, lastMtime) {
+  const markerPath = resolve(process.env.KB_FLOW_DIR || resolve(tmpdir(), 'kb-flow'), `${sanitize(sessionId)}.sync`);
+  try {
+    const st = statSync(markerPath);
+    const mtimeMs = st.mtimeMs;
+    if (lastMtime == null || mtimeMs !== lastMtime) {
+      return { kbSync: true, markerMtime: mtimeMs };
+    }
+    return { kbSync: false, markerMtime: mtimeMs };
+  } catch { /* 标记不存在或不可读 → 不同步 */ }
+  return { kbSync: false, markerMtime: null };
 }
 
 /**
- * 单条 transcript 条目里是否含 KB 同步信号。**绝不扫 tool_result（文件内容）/ user / system**，避免误归零。
- * @param {any} entry - 一条 jsonl 解析后的对象。
- * @returns {boolean}
+ * 解析 transcript 自 fromLine 起的增量条目：只量上下文体量。
+ * 原 role/type 同步探针已退役；同步信号改由 CLI sync 标记提供。
+ * fromLine=null（首次）→ 只立基线（volume 0），返回当前总行数。
+ * @param {string} path - transcript_path（jsonl）。
+ * @param {number|null} fromLine - 上次已处理到的行数。
+ * @returns {{volume:number, lineCount:number}}
  */
-function detectSync(entry) {
-  const m = entry && entry.message;            // CC jsonl 条目结构：{type, message:{role, content}}
-  if (!m) return false;                        // 无 message（纯事件行等）→ 不是同步信号
-  const role = m.role;
-  const content = m.content;                   // content 可能是「纯字符串」或「内容块数组」两种形态
-  // 形态一·纯字符串：仅 assistant 自己发的、含 **[kb-*]** 宣告头才算（user 字符串不认）
-  if (typeof content === 'string') return role === 'assistant' && KB_MARKER_RE.test(content);
-  if (!Array.isArray(content)) return false;   // 既非字符串又非数组 → 不认
-  for (const b of content) {                   // 形态二·遍历内容块（text / tool_use / tool_result / thinking ...）
-    if (!b || typeof b !== 'object') continue;
-    // ① assistant 文本块里的宣告头 **[kb-*]**（限定 assistant 角色，排除别处回显）
-    if (b.type === 'text' && role === 'assistant' && KB_MARKER_RE.test(b.text || '')) return true;
-    if (b.type === 'tool_use') {               // 模型发起的工具调用——按工具名+入参确定性判定
-      const inp = b.input || {};
-      if (b.name === 'Bash' && isKbDoctorCommand(inp.command)) return true;            // ② Bash 跑 kb-doctor/kb-resolve
-      if (b.name === 'Read' && isKbSkillPath(inp.file_path || inp.path)) return true;  // ③ Read 读某个 kb-* skill 正文
-      if (b.name === 'Skill' && /^kb-/.test(String(inp.skill || ''))) return true;     // ④ Skill 工具直接调起 kb-* skill
-    }
-    // ★ false-zero 铁律：tool_result（文件内容）/ thinking / user 一律不认——
-    //   文件正文里出现的 **[kb-routing]** 只是「读到了」不是「模型新鲜同步」，认了会误归零、漏报漂移。
+function scanTranscript(path, fromLine) {
+  if (!path) return { volume: 0, lineCount: fromLine }; // 无 transcript 路径 → 零增量、游标原地不动
+  let lines;
+  // jsonl 按行切（兼容 CRLF）、滤空行；读失败（文件尚未落盘/被占用）→ 零增量，不抛
+  try { lines = readFileSync(path, 'utf-8').split(/\r?\n/).filter(Boolean); } catch { return { volume: 0, lineCount: fromLine }; }
+  const lineCount = lines.length;
+  if (lineCount <= fromLine) return { volume: 0, lineCount }; // 无新增行（游标已到末尾）→ 零增量
+  let volume = 0;    // 本回合新增上下文体量（字节累加）
+  for (let i = fromLine; i < lineCount; i++) {  // 只遍历 fromLine..end 的「新增」行——增量扫描，绝不重扫历史
+    const raw = lines[i];
+    volume += Buffer.byteLength(raw, 'utf-8'); // 增量字节 = 上下文距离（漂移体量的度量；用字节而非字符，跨多字节稳定）
   }
-  return false;
+  return { volume, lineCount };
 }
 
-/** 渲染注入文案：L1=定性提醒（无过期值）；L2=贴 kb-doctor digest 真状态（去字面 marker 防自反馈、压在 10k 内）。 */
+/** 渲染 staleness 注入文案：L1=定性提醒（无过期值）；L2=贴 kb-cli chains --status 真状态（去字面 marker 防自反馈、压在 10k 内）。 */
 function renderInjection(injection, payload) {
-  if (injection.level >= 2) {                  // L2 = 升级档：不只提醒，还把 kb-doctor 真状态贴到高注意力位
-    const digest = stripMarkers(runDoctorDigest(payload.cwd)); // 跑 doctor 取摘要并 strip 字面 marker（防注入回显被下回合误判为同步）
+  if (injection.level >= 2) {                  // L2 = 升级档：不只提醒，还把当前链路状态贴到高注意力位
+    const digest = stripMarkers(runChainsStatus(payload.cwd)); // 跑 kb-cli chains --status 取活跃实例态并 strip 字面 marker（防注入回显被下回合误判）
     if (digest) {
-      // kb-doctor 有发现 → 把真状态贴到高注意力位（杠杆 2 本体）
+      // 有活跃链路状态 → 把真状态贴到高注意力位
       return clip(
         '事实：自上次显式同步 KB 路由状态以来，已流过较多与 KB 无关的上下文，路由状态可能已过期。' +
-        '以下是当前 KB 状态摘要（kb-doctor），供你判断是否先再入 kb-routing 同步后再依赖仓库知识：\n\n' + digest,
+        '以下是当前 KB 链路目录与活跃实例态（kb-cli chains --status）：\n\n' + digest,
         MAX_INJECT_CHARS,
       );
     }
-    // digest 为空（kb-doctor 自检无异常）→ 给完整陈述句，不留悬空冒号
+    // digest 为空（当前无活跃链路）→ 给完整陈述句，不留悬空冒号
     return clip(
       '事实：自上次显式同步 KB 路由状态以来，已流过较多与 KB 无关的上下文，路由状态可能已过期' +
-      '（kb-doctor 自检本身无异常）。若接下来要依赖仓库的规则/计划/决策/路由，建议先再入 kb-routing 同步当前状态再继续。',
+      '（kb-cli chains --status 当前无输出）。若接下来要依赖仓库的规则/计划/决策/路由，建议先再入 kb-routing 同步当前状态。',
       MAX_INJECT_CHARS,
     );
   }
@@ -208,18 +239,66 @@ function renderInjection(injection, payload) {
   );
 }
 
+/** 渲染催办文案：有 chains --status 输出则附后，否则只给陈述句。 */
+function renderNudge(stalled, payload) {
+  const names = stalled.join(', ');
+  const digest = stripMarkers(runChainsStatus(payload.cwd));
+  const base =
+    `事实：KB 链路实例 ${names} 已连续多个回合停在同一节点未推进（可能断链）。` +
+    '可运行 node skills-def/kb/helper/kb-cli.mjs flow status 查看并 pump（next/amend），或 abort 清链。';
+  if (digest) {
+    return clip(base + '\n\n' + digest, MAX_INJECT_CHARS);
+  }
+  return clip(base, MAX_INJECT_CHARS);
+}
+
 /** 去掉文本里的字面 **[kb-*]** marker（注入回显不该被下一回合误判为模型的新鲜同步）。 @param {string} s @returns {string} */
 const stripMarkers = (s) => String(s || '').replace(/\*\*\[(kb-[a-z-]+)\]\*\*/g, '[$1]');
 
-/** 跑 kb-doctor.mjs --digest 取真状态摘要；按 cwd 定位（对插件缓存稳健）。 @returns {string} */
-function runDoctorDigest(cwd) {
+/**
+ * 按 payload.cwd 定位 kb-cli.mjs 并跑 `chains --status` 取活跃链路状态。
+ * 先探测 <cwd>/skills-def/kb/helper/kb-cli.mjs（本仓开发布局），再探测 <cwd>/helper/kb-cli.mjs；
+ * 找不到/异常返回空串（调用方降级文案）。
+ * @returns {string}
+ */
+function runChainsStatus(cwd) {
   try {
     const base = cwd || process.cwd();         // 按 payload.cwd（hook 跑在仓库里）定位，对插件缓存路径稳健
-    const doctor = resolve(base, 'skills-def', 'kb', 'helper', 'kb-doctor.mjs'); // doctor 在插件根之外，故走仓库相对路径而非 __dirname
-    if (!existsSync(doctor)) return '';        // 找不到 doctor（非本仓/路径变动）→ 空摘要，调用方自会降级文案
-    const r = spawnSync(process.execPath, [doctor, '--digest'], { cwd: base, encoding: 'utf-8', timeout: 8000 }); // 8s 超时兜底，绝不卡回合
+    const candidates = [
+      resolve(base, 'skills-def', 'kb', 'helper', 'kb-cli.mjs'),
+      resolve(base, 'helper', 'kb-cli.mjs'),
+    ];
+    let cli = null;
+    for (const p of candidates) {
+      if (existsSync(p)) { cli = p; break; }
+    }
+    if (!cli) return '';                       // 找不到 CLI（非本仓/路径变动）→ 空摘要，调用方自会降级文案
+    const r = spawnSync(process.execPath, [cli, 'chains', '--status'], { cwd: base, encoding: 'utf-8', timeout: 8000, env: process.env }); // 8s 超时兜底，绝不卡回合
     return (r.stdout || '').trim();
   } catch { return ''; }                       // 任何 spawn 异常 → 空摘要（不抛）
+}
+
+/**
+ * 读取本会话的 flow 实例目录，返回每个 .json 文件的实例名和 mtimeMs。
+ * 坏文件/读失败直接跳过。
+ * @param {string} sessionId
+ * @returns {{name:string, mtimeMs:number}[]}
+ */
+function readFlowInstances(sessionId) {
+  const instances = [];
+  const dir = resolve(process.env.KB_FLOW_DIR || resolve(tmpdir(), 'kb-flow'), sanitize(sessionId));
+  try {
+    if (!existsSync(dir)) return instances;
+    for (const f of readdirSync(dir)) {
+      if (!f.endsWith('.json')) continue;
+      const p = resolve(dir, f);
+      try {
+        const st = statSync(p);
+        instances.push({ name: basename(f, '.json'), mtimeMs: st.mtimeMs });
+      } catch { /* 单个文件失败跳过 */ }
+    }
+  } catch { /* 目录读失败 → 返回空 */ }
+  return instances;
 }
 
 // ── 状态文件 I/O（仿 kb-flow.mjs：tmpdir 隔离 + TTL 淘汰 + 测试 seam）────────────────
@@ -241,7 +320,8 @@ const writeState = (f, s) => { try { mkdirSync(dirname(f), { recursive: true });
 function logInjection(stateFile, injection, sessionId) {
   try {
     // 一行一条注入审计：时间 + 会话 + 档位 + tick + 债值 + 距上次同步的回合数（走查时 tail 这个文件）
-    const line = `${new Date().toISOString()} session=${sessionId} L${injection.level} tick=${injection.tick} debt=${injection.kbDebt} sinceSync=${injection.ticksSinceSync}\n`;
+    const level = typeof injection.level === 'number' ? `L${injection.level}` : injection.level;
+    const line = `${new Date().toISOString()} session=${sessionId} ${level} tick=${injection.tick} debt=${injection.kbDebt} sinceSync=${injection.ticksSinceSync}\n`;
     appendFileSync(resolve(dirname(stateFile), 'inject.log'), line); // 与状态文件同目录；append 不覆盖
   } catch { /* ignore */ }                      // 审计失败绝不影响主流程
 }

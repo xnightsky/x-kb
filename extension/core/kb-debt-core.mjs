@@ -47,6 +47,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   thresholds: [8192, 24576],   // 字节：L1≈8KB / L2≈24KB 漂移体量（arm 后一个普通漂移回合即够；待 behavior-replay 标定）
   cooldown: 1,                 // 两次注入间至少隔 1 个检查点（回合）
   maxLevel: 2,                 // 纯核心最高升到 L2（贴真状态）；L3/L4 属 adapter/带外
+  stallTicks: 2,               // 连续 2 个 Stop 检查点无推进（flow 实例 mtime 未变）即触发催办
 });
 
 /**
@@ -87,6 +88,39 @@ export function evaluateKbDebt(prevState, event, config = {}) {
     };
   }
   return { nextState: s, injection: null };
+}
+
+/**
+ * 评估 KB 链路实例是否停滞：连续多个 Stop 检查点 mtime 未变，即认为实例未推进。
+ * 只以 mtime 变化作为推进信号（被 pump 的实例会刷新 mtime），不解读内容。
+ *
+ * @param {{[name:string]:{mtimeMs:number, staleTicks:number}}|null|undefined} prevSeen - 上一检查点见过的实例记录。
+ * @param {{name:string, mtimeMs:number}[]} instances - 当前检查点扫描到的实例清单。
+ * @param {Partial<typeof DEFAULT_CONFIG>} [config] - 覆盖默认判定配置。
+ * @returns {{nextSeen:{[name:string]:{mtimeMs:number, staleTicks:number}}, stalled:string[]}}
+ *
+ * @behavior 首见不计停滞
+ *   Given 实例首次出现在 prevSeen 中 When 评估 Then staleTicks=0、不进入 stalled
+ * @behavior 到点触发一次
+ *   Given 实例 mtime 连续未变 When staleTicks 累加到 config.stallTicks 时 Then name 进入 stalled；第 3、4… 次不再重复
+ * @behavior 推进后归零重计
+ *   Given 实例 mtime 发生变化 When 评估 Then staleTicks 归零，之后重新从 0 开始计数
+ * @behavior 消失即剔除
+ *   Given 实例已不在当前 instances 中 When 评估 Then 不会出现在 nextSeen 里（自然剔除）
+ */
+export function evaluateFlowStall(prevSeen, instances, config = {}) {
+  const cfg = { ...DEFAULT_CONFIG, ...config };
+  const stallTicks = Number(cfg.stallTicks) || 2;
+  const nextSeen = {};
+  const stalled = [];
+  for (const { name, mtimeMs } of instances || []) {
+    if (!name) continue;
+    const prev = prevSeen && prevSeen[name];
+    const staleTicks = prev && prev.mtimeMs === mtimeMs ? (prev.staleTicks || 0) + 1 : 0;
+    nextSeen[name] = { mtimeMs, staleTicks };
+    if (staleTicks === stallTicks) stalled.push(name);
+  }
+  return { nextSeen, stalled };
 }
 
 // ── 归零信号的检测原语（adapter 解析 transcript/messages 时复用；core 不做解析，只给确定性谓词）──

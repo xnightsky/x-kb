@@ -137,5 +137,42 @@ try {
   ok('检测原语 KB_MARKER_RE / isKbDoctorCommand / isKbSkillPath');
 } catch (e) { bad('detection primitives', e); }
 
+// 10. 链路停滞判定：evaluateFlowStall 纯函数。
+try {
+  const { evaluateFlowStall, DEFAULT_CONFIG } = await import('../extension/core/kb-debt-core.mjs');
+
+  // a) 首见实例 staleTicks=0 不触发
+  const r1 = evaluateFlowStall(null, [{ name: 'a', mtimeMs: 100 }]);
+  assert.deepEqual(r1.nextSeen, { a: { mtimeMs: 100, staleTicks: 0 } });
+  assert.deepEqual(r1.stalled, [], '首见不触发催办');
+
+  // b) 连续 2 次 mtime 不变 → 恰第 2 次触发 stalled
+  const r2 = evaluateFlowStall(r1.nextSeen, [{ name: 'a', mtimeMs: 100 }]);
+  assert.deepEqual(r2.nextSeen, { a: { mtimeMs: 100, staleTicks: 1 } });
+  assert.deepEqual(r2.stalled, [], '第 2 次仍不到阈值');
+  const r3 = evaluateFlowStall(r2.nextSeen, [{ name: 'a', mtimeMs: 100 }]);
+  assert.deepEqual(r3.nextSeen, { a: { mtimeMs: 100, staleTicks: 2 } });
+  assert.deepEqual(r3.stalled, ['a'], '第 3 次（连续第 2 次未推进）触发催办');
+
+  // c) 第 3 次不重复触发
+  const r4 = evaluateFlowStall(r3.nextSeen, [{ name: 'a', mtimeMs: 100 }]);
+  assert.deepEqual(r4.nextSeen, { a: { mtimeMs: 100, staleTicks: 3 } });
+  assert.deepEqual(r4.stalled, [], '已到点过的实例不再重复触发');
+
+  // d) mtime 变化归零后再停 2 次又触发
+  const r5 = evaluateFlowStall(r4.nextSeen, [{ name: 'a', mtimeMs: 200 }]);
+  assert.deepEqual(r5.nextSeen, { a: { mtimeMs: 200, staleTicks: 0 } }, 'mtime 变 → 归零');
+  const r6 = evaluateFlowStall(r5.nextSeen, [{ name: 'a', mtimeMs: 200 }]);
+  const r7 = evaluateFlowStall(r6.nextSeen, [{ name: 'a', mtimeMs: 200 }]);
+  assert.deepEqual(r7.stalled, ['a'], '归零后再停 2 次再次触发');
+
+  // e) 实例消失从 nextSeen 剔除
+  const r8 = evaluateFlowStall(r7.nextSeen, []);
+  assert.deepEqual(r8.nextSeen, {}, '消失实例被剔除');
+  assert.deepEqual(r8.stalled, [], '消失不触发');
+
+  ok('链路停滞判定 evaluateFlowStall');
+} catch (e) { bad('flow stall', e); }
+
 console.log(`\ndebt test: ${pass} ok, ${fail} failed`);
 process.exit(fail > 0 ? 1 : 0);
