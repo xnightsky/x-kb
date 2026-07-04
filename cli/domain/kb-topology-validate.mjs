@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 /**
  * @file kb-topology-validate.mjs — topology.yaml 扩展校验（schema + 结构约束）
- * @module skills-def/kb/helper/kb-topology-validate
+ * @module skills-def/kb/cli/domain/kb-topology-validate
  *
  * 供 kb-cli validate 与 loadTopology 消费；文档对账留在 kb-check-topology.mjs。
  */
 
-import { MEMBER_IDS, validateTopologySchema } from './kb-topology.mjs';
+import { MEMBER_IDS, validateTopologySchema } from '../lib/kb-topology.mjs';
 
 /** 学 GH Actions：单链最大跳数（workflow 嵌套深度类比） */
 export const MAX_CHAIN_HOPS = 20;

@@ -8,7 +8,7 @@ sub_modes: [fast-check, deep-check, followup]
 
 ## Overview
 
-KB 体系的诊断与警示者。**只诊断、分级、转交，不动文档内容**——确定性检查跑 `helper/kb-doctor.mjs`（脚本是事实判定的真相源），语义级判断走 Agent 侧深诊断清单，处置按风险分级表分发（低=自动修，中=联动 kb-curate scan，高=口头建议人批）。
+KB 体系的诊断与警示者。**只诊断、分级、转交，不动文档内容**——确定性检查跑 `cli/kb-doctor.mjs`（脚本是事实判定的真相源），语义级判断走 Agent 侧深诊断清单，处置按风险分级表分发（低=自动修，中=联动 kb-curate scan，高=口头建议人批）。
 
 警示载体：SessionStart hook 跑 `kb-doctor.mjs --digest`，有问题以 `**[kb-doctor]**` 头注入会话——警示头是统一口径（kb-recall 的冲突播报同用此头）。
 
@@ -68,7 +68,7 @@ C2 状态倒挂 / C3 废弃未标是「后置可达性 GC 压缩电路」的核�
 
 ## Path Resolution
 
-正文中 `${key}` 变量解析同族约定：`node skills-def/kb/helper/kb-resolve.mjs <key>`；缺省见 `helper/kb-manifest.mjs`。
+正文中 `${key}` 变量解析同族约定：`node skills-def/kb/cli/kb-resolve.mjs <key>`；缺省见 `cli/lib/kb-manifest.mjs`。
 
 ## Handoff
 

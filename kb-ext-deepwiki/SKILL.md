@@ -9,7 +9,7 @@ description: "External KB source — deep-read a LOCKED GitHub repo/package via 
 
 ## 注册表条目
 
-`node skills-def/kb/helper/kb-resolve.mjs external_sources.deepwiki` —— probe=mcp:deepwiki：**会话态探测**，调度时查当前工具列表/ToolSearch 是否挂载该 server；未挂载 → `⏭跳过(MCP未挂载)`（装回指引见 `skills-def/INSTALL.md` 外部源段）。
+`node skills-def/kb/cli/kb-resolve.mjs external_sources.deepwiki` —— probe=mcp:deepwiki：**会话态探测**，调度时查当前工具列表/ToolSearch 是否挂载该 server；未挂载 → `⏭跳过(MCP未挂载)`（装回指引见 `skills-def/INSTALL.md` 外部源段）。
 
 ## 调用宣告（第一动作）
 

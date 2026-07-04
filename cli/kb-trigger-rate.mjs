@@ -2,7 +2,7 @@
 /**
  * @file kb-trigger-rate.mjs — 路由自发率粗测（Phase 1 观察件）。扫会话 transcript，统计「出现知识动作
  *   （Read/Bash/web 等）却附近没有 kb 路由宣告」的候选 miss，给出粗自发率。只读、手动跑。
- * @module skills-def/kb/helper/kb-trigger-rate
+ * @module skills-def/kb/cli/kb-trigger-rate
  *
  * 设计依据：docs/plans/2026-06-15-kb-routing-prompt-enforcement-phase1.md（Phase 1：纯提示词强制 + 可复跑观察）。
  *
@@ -16,7 +16,7 @@
  *   粗自发率 = 已覆盖知识动作 / 知识动作总数。
  *
  * 用法:
- *   node skills-def/kb/helper/kb-trigger-rate.mjs [<file.jsonl|dir>] [--n <最近N会话>] [--window <W>]
+ *   node skills-def/kb/cli/kb-trigger-rate.mjs [<file.jsonl|dir>] [--n <最近N会话>] [--window <W>]
  *   - 不传路径 → 默认定位 `~/.claude/projects/<编码后的 cwd>/`，扫最近 N 个会话（默认 N=5）。
  *   - 传 .jsonl → 只扫该文件；传目录 → 扫目录内最近 N 个 .jsonl。
  *   - --window 默认 5（宣告后 5 条 assistant 消息内的知识动作算已覆盖）。

@@ -9,7 +9,7 @@ description: "External KB source — KNOWN-library doc fragments & function sign
 
 ## 注册表条目
 
-`node skills-def/kb/helper/kb-resolve.mjs external_sources.context7` —— probe=mcp:context7：会话态探测，未挂载 → `⏭跳过(MCP未挂载)`。
+`node skills-def/kb/cli/kb-resolve.mjs external_sources.context7` —— probe=mcp:context7：会话态探测，未挂载 → `⏭跳过(MCP未挂载)`。
 
 ## 调用宣告（第一动作）
 

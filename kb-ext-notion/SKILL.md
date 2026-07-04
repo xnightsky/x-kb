@@ -9,7 +9,7 @@ description: "External KB source — personal/project Notion knowledge via ntn C
 
 ## 注册表条目
 
-`node skills-def/kb/helper/kb-resolve.mjs external_sources.notion` —— **提交默认 `enabled:false`**（个人工作流源，不是所有人都用）；本地 gitignore 外的根 `.kb-manifest.yaml` 翻 `true` 才参与调度。probe=cli:ntn：PATH 探测（`ntn --version`），kb-doctor 可脚本化代探。
+`node skills-def/kb/cli/kb-resolve.mjs external_sources.notion` —— **提交默认 `enabled:false`**（个人工作流源，不是所有人都用）；本地 gitignore 外的根 `.kb-manifest.yaml` 翻 `true` 才参与调度。probe=cli:ntn：PATH 探测（`ntn --version`），kb-doctor 可脚本化代探。
 
 ## 调用宣告（第一动作）
 

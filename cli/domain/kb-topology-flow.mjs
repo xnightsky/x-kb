@@ -1,31 +1,11 @@
 #!/usr/bin/env node
 /**
  * @file kb-topology-flow.mjs — topology.chains → kb-flow 链字符串实例化
- * @module skills-def/kb/helper/kb-topology-flow
+ * @module skills-def/kb/cli/domain/kb-topology-flow
  */
 
-/** kb-* 成员 id → kb-flow 短 node 名 */
-export const HOP_TO_FLOW_NODE = {
-  'kb-recall': 'recall',
-  'kb-plan': 'plan',
-  'kb-websearch': 'websearch',
-  'kb-ext-deepwiki': 'deepwiki',
-  'kb-ext-context7': 'context7',
-  'kb-ext-notion': 'notion',
-  'kb-doctor': 'doctor',
-  'kb-curate': 'curate',
-  'kb-routing': 'routing',
-};
-
-/**
- * 单 hop → flow node 名（虚拟节点如 business-implement 原样保留）。
- *
- * @param {string} hop
- * @returns {string}
- */
-export function hopToFlowNode(hop) {
-  return HOP_TO_FLOW_NODE[hop] ?? hop;
-}
+import { HOP_TO_FLOW_NODE, hopToFlowNode } from '../lib/skill-map.mjs';
+export { HOP_TO_FLOW_NODE, hopToFlowNode };
 
 /**
  * 从 topology.chains 实例化 kb-flow 逗号链（≥2 跳）。

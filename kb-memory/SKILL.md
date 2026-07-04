@@ -64,7 +64,7 @@ max_cascade_depth: 2
 
 正文中 `${key}` 变量表示可配路径，执行前先解析为实际路径：
 
-1. 运行 `node skills-def/kb/helper/kb-resolve.mjs <key>` 获取路径。
+1. 运行 `node skills-def/kb/cli/kb-resolve.mjs <key>` 获取路径。
 2. 脚本不存在或 manifest 缺失时，使用默认值（见下表）。
 
 | 变量 | 默认值 | 含义 |
@@ -74,7 +74,7 @@ max_cascade_depth: 2
 示例：
 
 ```bash
-node skills-def/kb/helper/kb-resolve.mjs memory
+node skills-def/kb/cli/kb-resolve.mjs memory
 ```
 
 ## Workflow

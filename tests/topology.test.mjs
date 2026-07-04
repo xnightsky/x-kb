@@ -18,16 +18,16 @@ import {
   validateTopologySchema,
   MEMBER_IDS,
   topologyPath,
-} from '../helper/kb-topology.mjs';
+} from '../cli/lib/kb-topology.mjs';
 import {
   reconcileTopology,
   loadSkillSubModes,
-} from '../helper/kb-check-topology.mjs';
+} from '../cli/kb-check-topology.mjs';
 import { readFileSync } from 'node:fs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const kbRoot = resolve(__dirname, '..');
-const checkTopologyCli = join(kbRoot, 'helper', 'kb-check-topology.mjs');
+const checkTopologyCli = join(kbRoot, 'cli', 'kb-check-topology.mjs');
 
 let pass = 0;
 let fail = 0;

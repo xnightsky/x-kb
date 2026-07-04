@@ -245,7 +245,7 @@ function renderNudge(stalled, payload) {
   const digest = stripMarkers(runChainsStatus(payload.cwd));
   const base =
     `事实：KB 链路实例 ${names} 已连续多个回合停在同一节点未推进（可能断链）。` +
-    '可运行 node skills-def/kb/helper/kb-cli.mjs flow status 查看并 pump（next/amend），或 abort 清链。';
+    '可运行 node skills-def/kb/cli/kb-cli.mjs flow status 查看并 pump（next/amend），或 abort 清链。';
   if (digest) {
     return clip(base + '\n\n' + digest, MAX_INJECT_CHARS);
   }
@@ -257,7 +257,7 @@ const stripMarkers = (s) => String(s || '').replace(/\*\*\[(kb-[a-z-]+)\]\*\*/g,
 
 /**
  * 按 payload.cwd 定位 kb-cli.mjs 并跑 `chains --status` 取活跃链路状态。
- * 先探测 <cwd>/skills-def/kb/helper/kb-cli.mjs（本仓开发布局），再探测 <cwd>/helper/kb-cli.mjs；
+ * 先探测 <cwd>/skills-def/kb/cli/kb-cli.mjs（本仓开发布局），再探测 <cwd>/cli/kb-cli.mjs；
  * 找不到/异常返回空串（调用方降级文案）。
  * @returns {string}
  */
@@ -265,8 +265,8 @@ function runChainsStatus(cwd) {
   try {
     const base = cwd || process.cwd();         // 按 payload.cwd（hook 跑在仓库里）定位，对插件缓存路径稳健
     const candidates = [
-      resolve(base, 'skills-def', 'kb', 'helper', 'kb-cli.mjs'),
-      resolve(base, 'helper', 'kb-cli.mjs'),
+      resolve(base, 'skills-def', 'kb', 'cli', 'kb-cli.mjs'),
+      resolve(base, 'cli', 'kb-cli.mjs'),
     ];
     let cli = null;
     for (const p of candidates) {

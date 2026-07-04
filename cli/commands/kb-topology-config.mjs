@@ -1,18 +1,19 @@
 /**
  * @file kb-topology-config.mjs — topology.yaml 链谱配置动词族（add / edit / rm）
- * @module skills-def/kb/helper/kb-topology-config
+ * @module skills-def/kb/cli/commands/kb-topology-config
  *
  * 使用 yaml.parseDocument 做文档级编辑，保留 topology.yaml 中的全部注释与格式。
  * 本模块只导出库函数，不直接调用 process.exit。
  */
 
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml, parseDocument, isSeq } from 'yaml';
-import { topologyPath, validateTopologySchema } from './kb-topology.mjs';
-import { validateTopologyExtended } from './kb-topology-validate.mjs';
-import { renderTopologyArtifacts } from './kb-topology-render.mjs';
+import { topologyPath, validateTopologySchema } from '../lib/kb-topology.mjs';
+import { validateTopologyExtended } from '../domain/kb-topology-validate.mjs';
+import { renderTopologyArtifacts } from '../render/kb-topology-render.mjs';
+import { writeArtifacts } from '../lib/artifacts.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -167,12 +168,7 @@ export function runChainConfigCli(args, opts = {}) {
   }
 
   const artifacts = renderTopologyArtifacts(topologyData);
-  for (const [relPath, content] of Object.entries(artifacts)) {
-    const abs = join(kbRoot, relPath);
-    mkdirSync(dirname(abs), { recursive: true });
-    writeFileSync(abs, content, 'utf-8');
-    console.log(`✓ 写入 ${relPath}`);
-  }
+  writeArtifacts(kbRoot, artifacts);
 
   return 0;
 }

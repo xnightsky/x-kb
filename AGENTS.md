@@ -16,7 +16,7 @@ x-kb 是**上游、与具体宿主无关**的工具。仓内**不得**出现任�
 
 ## 路径解析
 
-skill 正文用 `${key}` 变量表示可配路径，执行前经 `kb-resolve` 解析——读**调用进程 cwd 所在宿主根**的 `.kb-manifest.yaml`，缺失则回退内置默认（见 `helper/kb-manifest.mjs` 的 `DEFAULTS`）。宿主根由 `findRepoRoot(cwd)` 向上找 `.git` / `.kb-manifest.yaml` 标记定位（不再假定固定挂载位置）。
+skill 正文用 `${key}` 变量表示可配路径，执行前经 `kb-resolve` 解析——读**调用进程 cwd 所在宿主根**的 `.kb-manifest.yaml`，缺失则回退内置默认（见 `cli/lib/kb-manifest.mjs` 的 `DEFAULTS`）。宿主根由 `findRepoRoot(cwd)` 向上找 `.git` / `.kb-manifest.yaml` 标记定位（不再假定固定挂载位置）。
 
 ## 知识操作入口
 
@@ -24,7 +24,7 @@ skill 正文用 `${key}` 变量表示可配路径，执行前经 `kb-resolve` �
 
 ## 测试
 
-`pnpm run check`——无 token 静态自洽（consistency / routing / policy / flow / debt）。行为判分走各 `.recall/` recall-eval 队列（`--live` 真调模型）。所有 helper 机制必配确定性测试并纳入聚合 `check`，不留孤儿测试。
+`pnpm run check`——无 token 静态自洽（consistency / routing / policy / flow / debt）。行为判分走各 `.recall/` recall-eval 队列（`--live` 真调模型）。所有 cli 机制必配确定性测试并纳入聚合 `check`，不留孤儿测试。
 
 
 ## Commit 规范

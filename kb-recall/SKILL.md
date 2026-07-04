@@ -80,7 +80,7 @@ max_cascade_depth: 2
 
 正文中 `${key}` 变量表示可配路径，执行前先解析为实际路径：
 
-1. 运行 `node skills-def/kb/helper/kb-resolve.mjs <key>` 获取路径
+1. 运行 `node skills-def/kb/cli/kb-resolve.mjs <key>` 获取路径
 2. 脚本不存在或 manifest 缺失时，使用默认值（见下表）
 
 | 变量 | 默认值 | 含义 |
@@ -95,7 +95,7 @@ max_cascade_depth: 2
 
 ## Effort Policy（可配档位）
 
-召回的执行努力档位在 `.kb-manifest.yaml` 的 `policy:` 段配置，执行前用 `node skills-def/kb/helper/kb-resolve.mjs policy.<knob>` 读取；manifest 缺失或未写则回退内置默认。这些是**软约束**（读了去遵守，非运行时硬上限）。
+召回的执行努力档位在 `.kb-manifest.yaml` 的 `policy:` 段配置，执行前用 `node skills-def/kb/cli/kb-resolve.mjs policy.<knob>` 读取；manifest 缺失或未写则回退内置默认。这些是**软约束**（读了去遵守，非运行时硬上限）。
 
 | knob | 默认 | 作用 |
 | --- | --- | --- |

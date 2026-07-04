@@ -1,15 +1,15 @@
 #!/usr/bin/env node
 /**
  * @file kb-topology-render.mjs — topology.yaml → Mermaid 生成物（单向导出）
- * @module skills-def/kb/helper/kb-topology-render
+ * @module skills-def/kb/cli/render/kb-topology-render
  */
 
-import { MEMBER_IDS } from './kb-topology.mjs';
-import { getSpectrumChainIds } from './kb-topology-validate.mjs';
+import { MEMBER_IDS } from '../lib/kb-topology.mjs';
+import { getSpectrumChainIds } from '../domain/kb-topology-validate.mjs';
 
 const GENERATED_HEADER = [
   '<!-- GENERATED — 勿手改 -->',
-  '<!-- 真相源: topology.yaml · 再生: node helper/kb-cli.mjs render -->',
+  '<!-- 真相源: topology.yaml · 再生: node cli/kb-cli.mjs render -->',
   '',
 ].join('\n');
 

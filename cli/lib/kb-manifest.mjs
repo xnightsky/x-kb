@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * @file kb-manifest.mjs — .kb-manifest.yaml 的唯一解析入口
- * @module skills-def/kb/helper/kb-manifest
+ * @module skills-def/kb/cli/lib/kb-manifest
  *
  * 抽出此模块的原因：kb-resolve / kb-check-consistency / run-replay 三处
  * 原本各写了一份相同的 `paths:` 段正则状态机，属重复实现，改一处易漏其余两处。
@@ -15,8 +15,8 @@ import { resolve, dirname, join } from 'node:path';
  * 定位宿主仓库根：从起点（默认 process.cwd()）向上走，遇到含 `.git` 或 `.kb-manifest.yaml`
  * 的目录即为宿主根；到文件系统根仍未命中则回退起点。
  *
- * 为什么不再用 `__dirname` 三级上溯：本模块抽离为独立仓（x-kb）后，helper 不再固定位于
- * `<host>/skills-def/kb/helper/`，三级上溯会漂到宿主之外。改由**调用进程的 cwd** 定位宿主——
+ * 为什么不再用 `__dirname` 三级上溯：本模块抽离为独立仓（x-kb）后，cli 不再固定位于
+ * `<host>/skills-def/kb/cli/lib/`，三级上溯会漂到宿主之外。改由**调用进程的 cwd** 定位宿主——
  * `kb:doctor`/SessionStart 钩子从宿主根跑 → 解析到宿主；x-kb 自检 `pnpm run check`
  * 由 pnpm 以包目录为 cwd 跑 → 解析到 x-kb 自身（自检该测自己）。
  *

@@ -14,10 +14,10 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseManifestPolicy, POLICY_DEFAULTS } from '../helper/kb-manifest.mjs';
+import { parseManifestPolicy, POLICY_DEFAULTS } from '../cli/lib/kb-manifest.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const resolveCli = resolve(__dirname, '..', 'helper', 'kb-resolve.mjs');
+const resolveCli = resolve(__dirname, '..', 'cli', 'kb-resolve.mjs');
 
 let pass = 0;
 let fail = 0;

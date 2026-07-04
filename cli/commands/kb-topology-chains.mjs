@@ -1,41 +1,17 @@
 #!/usr/bin/env node
 /**
  * @file kb-topology-chains.mjs — 路由目录（chains 动词）数据装配与输出
- * @module skills-def/kb/helper/kb-topology-chains
+ * @module skills-def/kb/cli/commands/kb-topology-chains
  *
  * 数据为源：从 topology.yaml 提取链谱模板、成员职责、L0 短路判据，并叠加
  * kb-flow 的活跃实例清单。--status 模式供 hook 读取，不写 sync 标记。
  */
 
-import { loadTopology } from './kb-topology.mjs';
-import { resolveRouting } from './kb-topology-resolve.mjs';
-import { listActiveInstances } from './kb-flow.mjs';
+import { loadTopology } from '../lib/kb-topology.mjs';
+import { resolveRouting } from '../domain/kb-topology-resolve.mjs';
+import { listActiveInstances } from '../domain/kb-flow.mjs';
 
-/**
- * node 名 → KB 成员 skill 名映射；与 kb-flow.mjs 的 SKILL_MAP 保持同规则。
- * kb-flow.mjs 未导出该映射，故在本模块内复刻并注释说明来源。
- */
-const SKILL_MAP = {
-  recall: 'kb-recall',
-  websearch: 'kb-websearch',
-  plan: 'kb-plan',
-  deepwiki: 'kb-ext-deepwiki',
-  context7: 'kb-ext-context7',
-  notion: 'kb-ext-notion',
-  curate: 'kb-curate',
-  doctor: 'kb-doctor',
-  routing: 'kb-routing',
-};
-
-/**
- * 将节点名转换为 skill 显示名。
- *
- * @param {string} node
- * @returns {string}
- */
-function skillName(node) {
-  return SKILL_MAP[node] || `kb-${node}`;
-}
+import { skillName } from '../lib/skill-map.mjs';
 
 /**
  * 从命令行参数中提取 --text 后的文本。

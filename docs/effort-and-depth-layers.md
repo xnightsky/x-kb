@@ -168,4 +168,4 @@ policy:
 **kb 档位(第 3 节)** — 本仓实际定义:
 - `skills-def/kb/kb-recall/SKILL.md`(frontmatter + Depth Protocol + Workflow + Cascade + Source Tracking)
 - `skills-def/kb/README.md`、`skills-def/kb/docs/design/2026-05-29-kb-skill-v2.md`
-- `.kb-manifest.yaml` + `skills-def/kb/helper/kb-manifest.mjs`(当前只配 paths)
+- `.kb-manifest.yaml` + `skills-def/kb/cli/lib/kb-manifest.mjs`(当前只配 paths)

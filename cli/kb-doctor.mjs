@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * @file kb-doctor.mjs — KB 体系聚合诊断（确定性脚本，无 LLM）。
- * @module skills-def/kb/helper/kb-doctor
+ * @module skills-def/kb/cli/kb-doctor
  *
  * 聚合多类检查并按风险分级输出（人类可读，`**[kb-doctor]**` 警示头）：
  *   1. consistency — 委托 kb-check-consistency.mjs（链接/status/superseded/manifest 路径）
@@ -29,11 +29,11 @@
  *   归 kb-doctor SKILL.md 的 Agent 侧深诊断清单 + kb-plan retrospective，不在本脚本。
  *
  * 用法:
- *   node skills-def/kb/helper/kb-doctor.mjs            # fast 档诊断，人类可读
- *   node skills-def/kb/helper/kb-doctor.mjs --deep     # fast + deep 全量
- *   node skills-def/kb/helper/kb-doctor.mjs --digest   # 只输出问题摘要（SessionStart hook 用；恒 exit 0 不阻塞会话）
- *   node skills-def/kb/helper/kb-doctor.mjs --json     # 机器可读
- *   node skills-def/kb/helper/kb-doctor.mjs --fix      # 自动修复「低」级项（当前仅补装安装链接），其余照常报告
+ *   node skills-def/kb/cli/kb-doctor.mjs            # fast 档诊断，人类可读
+ *   node skills-def/kb/cli/kb-doctor.mjs --deep     # fast + deep 全量
+ *   node skills-def/kb/cli/kb-doctor.mjs --digest   # 只输出问题摘要（SessionStart hook 用；恒 exit 0 不阻塞会话）
+ *   node skills-def/kb/cli/kb-doctor.mjs --json     # 机器可读
+ *   node skills-def/kb/cli/kb-doctor.mjs --fix      # 自动修复「低」级项（当前仅补装安装链接），其余照常报告
  *
  * @behavior 退出码契约
  *   Given 跑完全部检查；When 存在任一 error 级发现且非 --digest 模式；Then exit 1，否则 exit 0（--digest 恒 0，hook 不得阻塞会话）。
@@ -50,7 +50,8 @@ import {
   repoRoot,
   EXTERNAL_SOURCE_DEFAULTS,
   parseManifestExternalSources,
-} from './kb-manifest.mjs';
+} from './lib/kb-manifest.mjs';
+import { ok as okPrint } from './lib/output.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const kbRoot = resolve(__dirname, '..');
@@ -272,11 +273,11 @@ if (MODE === 'json') {
     for (const f of findings.filter((x) => !x.fixed)) {
       console.log(`- [${f.level === 'low' ? '低·可自动修' : f.level === 'mid' ? '中·建议 curate scan' : '高·需人批'}] ${f.check}: ${f.msg}`);
     }
-    console.log('处理：低→`node skills-def/kb/helper/kb-doctor.mjs --fix`；中→kb-routing 分发 kb-curate scan；高→口头建议等人批。');
+    console.log('处理：低→`node skills-def/kb/cli/kb-doctor.mjs --fix`；中→kb-routing 分发 kb-curate scan；高→口头建议等人批。');
   }
 } else {
   console.log('**[kb-doctor]** 诊断报告');
-  for (const l of okLines) console.log(`✓ ${l}`);
+  for (const l of okLines) okPrint(l);
   for (const f of findings) {
     const tag = f.fixed ? '✓已修' : f.level === 'low' ? '低·可自动修' : f.level === 'mid' ? '中·建议 curate scan' : '高·需人批';
     console.log(`${f.fixed ? '✓' : '✗'} [${tag}] ${f.check}: ${f.msg}`);

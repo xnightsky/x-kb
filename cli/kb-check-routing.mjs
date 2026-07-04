@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * @file kb-check-routing.mjs — KB 路由结构静态校验（无 LLM）。
- * @module skills-def/kb/helper/kb-check-routing
+ * @module skills-def/kb/cli/kb-check-routing
  *
  * 【诚实定位】只做静态结构检查，不调用 LLM、不验证 Agent 真实行为。检查三件事：
  *   A. 触发词互斥：同一 skill 内，没有两个子模式声明了相同的触发词（否则路由二义）。
@@ -13,7 +13,7 @@
  * 它【不能】证明 Agent 真的会按触发词路由——那需要 LLM-as-Judge（T2，独立后续项）。
  * 通过只代表“路由规格自洽”，不代表“路由行为正确”。
  *
- * 用法: node skills-def/kb/helper/kb-check-routing.mjs
+ * 用法: node skills-def/kb/cli/kb-check-routing.mjs
  *
  * @behavior 退出码契约
  *   Given 跑完 A/B/C 三组检查；When 任一项 fail；Then exit 1，否则 exit 0（纯静态，不挡在 LLM 行为之前）。
@@ -23,6 +23,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
+import { ok as okPrint, fail as failPrint } from './lib/output.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const kbRoot = resolve(__dirname, '..');                 // skills-def/kb
@@ -85,9 +86,9 @@ function parseTriggerTokens(content) {
 
 let errors = 0, checks = 0;
 /** 记一项通过：累加 checks 并打印 ✓。 @param {string} m - 描述。 @returns {void} */
-const ok = (m) => { checks++; console.log(`✓ ${m}`); };
+const ok = (m) => { checks++; okPrint(m); };
 /** 记一项失败：累加 checks 与 errors（决定非零退出码）并打印 ✗。 @param {string} m - 描述。 @returns {void} */
-const fail = (m) => { checks++; errors++; console.log(`✗ ${m}`); };
+const fail = (m) => { checks++; errors++; failPrint(m); };
 
 // 载入三个 skill 定义
 const defs = {};

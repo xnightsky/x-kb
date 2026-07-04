@@ -3,7 +3,7 @@
  * @file flow.test.mjs — kb-cli flow 子命令的确定性测试（经 kb-cli 入口驱动内部 reducer）。
  * @module skills-def/kb/tests/flow
  *
- * 非动态/非 LLM：纯脚本断言。每次调用 `execFileSync` 跑 `node helper/kb-cli.mjs flow ...`，
+ * 非动态/非 LLM：纯脚本断言。每次调用 `execFileSync` 跑 `node cli/kb-cli.mjs flow ...`，
  * 状态隔离到 `KB_FLOW_DIR/<KB_FLOW_SESSION>/<instance>.json` 临时目录，互不污染。
  * 用法: node tests/flow.test.mjs  （或 pnpm -F @skill/kb run test:flow）
  *
@@ -21,7 +21,7 @@ import { dirname, resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const kbCli = resolve(__dirname, '..', 'helper', 'kb-cli.mjs');
+const kbCli = resolve(__dirname, '..', 'cli', 'kb-cli.mjs');
 
 let pass = 0;
 let fail = 0;

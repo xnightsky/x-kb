@@ -27,7 +27,7 @@ Phase 1/2 把 topology.yaml 做成了**构建期**真相源（render 静态 Merm
 2. **L2（生成期收编 skill 正文）砍掉**。L0 删除枚举性散文后，SKILL.md 剩余全是判断性内容，在 topology.yaml 中无对应物、无可漂移对象；此时做正文生成只是把手写从 SKILL.md 搬进模板文件，平添模板机制成本。**复活条件**（满足其一再启动）：(a) 成员 skills 也要收编；(b) 需给多个 harness 生成不同外壳；(c) 薄壳被迫重新保留枚举内容。
 3. **内卷的物理下限**：harness 发现/触发 skill 的唯一机制是 SKILL.md frontmatter description，CLI 不可替代（hook 触发被「无 hook 独立运行」约束排除）。解耦极限 = 外部 skill 退化为「frontmatter 触发器 + 判断性协议 + 一行第一动作 stub」。
 4. **原则修订**：kb-routing「零读取」改写为「**判断零读取，分发带目录**」——路由判断仍不读文件；宣告后跑一次 `kb-cli chains` 属于分发动作，不属于判断。
-5. **kb-flow 收编进 CLI**：推翻 Phase 2「委托透传」选型（当时理由是 reducer 职责单一）——运行时统一收口后，`kb-flow.mjs` 独立可执行入口成了第二调用面/漂移源。降级为**内部 reducer 库**：去 shebang 与 argv 解析，导出纯函数；`kb-cli flow` 从 spawnSync 透传改**直接 import**；全仓文档/SKILL.md 调用示例统一为 `kb-cli flow …`，不再出现 `node helper/kb-flow.mjs` 直调。
+5. **kb-flow 收编进 CLI**：推翻 Phase 2「委托透传」选型（当时理由是 reducer 职责单一）——运行时统一收口后，`kb-flow.mjs` 独立可执行入口成了第二调用面/漂移源。降级为**内部 reducer 库**：去 shebang 与 argv 解析，导出纯函数；`kb-cli flow` 从 spawnSync 透传改**直接 import**；全仓文档/SKILL.md 调用示例统一为 `kb-cli flow …`，不再出现 `node cli/domain/kb-flow.mjs` 直调。
 
 ## ① 组件与职责
 
@@ -58,7 +58,7 @@ skill 触发 → 打宣告行 → `kb-cli chains --text "<意图>"` → AI 拿�
 ## ⑤ 测试与对账
 
 - `tests/cli.test.mjs`：chains 动词 fixture（目录内容 / `--text` 命中 / `--json` 结构 / `--status`）。
-- `tests/flow.test.mjs`：多实例——并行两实例互不干扰、`--on` 寻址、缺省报错、惰性淘汰；入口改走 `kb-cli flow`（或库函数直调），并加一条全仓扫描：无残留 `node helper/kb-flow.mjs` 直调引用。
+- `tests/flow.test.mjs`：多实例——并行两实例互不干扰、`--on` 寻址、缺省报错、惰性淘汰；入口改走 `kb-cli flow`（或库函数直调），并加一条全仓扫描：无残留 `node cli/domain/kb-flow.mjs` 直调引用。
 - 配置动词 round-trip：add → validate 过 → render diff 非空 → rm 还原。
 - hook 侧：debt-core 读 sync 标记的确定性归零用例，替换原 transcript 探针用例。
 - **对账调整**：`kb-check-topology.mjs` 中 topology ↔ SKILL.md 成员表对账在瘦身后**删除**（表没了无账可对）；保留 topology ↔ README 速查表对账。

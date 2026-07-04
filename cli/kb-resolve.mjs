@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
  * @file kb-resolve.mjs — 从 .kb-manifest.yaml 解析路径映射 + 召回档位 policy 的 CLI。
- * @module skills-def/kb/helper/kb-resolve
+ * @module skills-def/kb/cli/kb-resolve
  *
- * 用法: node skills-def/kb/helper/kb-resolve.mjs <key>
+ * 用法: node skills-def/kb/cli/kb-resolve.mjs <key>
  *   path  键: plans / research / ... → 输出路径
  *   policy 键: policy.scan_decisions / policy.default_depth / ... → 输出档位值
  *   外部源键: external_sources → 逐源一行（人类可读）；external_sources.<源>[.<字段>] → 字段值
@@ -18,8 +18,8 @@
  *   Given 传入 manifest 与默认表都没有的 key；When 解析失败；Then 不向 stdout 写任何可被误当作路径的内容，错误走 stderr 并 exit 1。
  *
  * @example
- *   node skills-def/kb/helper/kb-resolve.mjs plans            # → docs/plans
- *   node skills-def/kb/helper/kb-resolve.mjs policy.cascade   # → auto
+ *   node skills-def/kb/cli/kb-resolve.mjs plans            # → docs/plans
+ *   node skills-def/kb/cli/kb-resolve.mjs policy.cascade   # → auto
  */
 
 import { readFileSync, existsSync } from 'node:fs';
@@ -33,12 +33,12 @@ import {
   parseManifestPaths,
   parseManifestPolicy,
   parseManifestExternalSources,
-} from './kb-manifest.mjs';
+} from './lib/kb-manifest.mjs';
 
 // --- main ---
 const key = process.argv[2];
 if (!key) {
-  console.error('Usage: node skills-def/kb/helper/kb-resolve.mjs <key | policy.<knob>>');
+  console.error('Usage: node skills-def/kb/cli/kb-resolve.mjs <key | policy.<knob>>');
   process.exit(1);
 }
 

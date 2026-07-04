@@ -1,13 +1,13 @@
 /**
  * @file kb-flow.mjs — KB 族动态链路状态机（reducer）。已收编于 kb-cli，作为内部库使用；
  *   多实例语义：同一会话可并发多条链（主链 + 再入支链），状态按 `<会话>/<实例名>.json` 两级落盘。
- * @module skills-def/kb/helper/kb-flow
+ * @module skills-def/kb/cli/domain/kb-flow
  *
  * 设计依据：docs/plans/2026-06-13-kb-flow-dynamic-workflow.md（DF1 脚本返回下一步+打印·AI pump；
  *   DF2 kb-flow=dumb executor·kb-routing=brain；DF3 输出=反向提示·零漂移；DF4 self-perpetuating；DF5 状态落盘可观测）。
  * 不可消除地板：markdown-skill 世界无 runtime，每次 pump 仍需 AI 自己发起；本脚本把 goodwill 压到「pump 一下」的理论最小。
  *
- * 用法: node helper/kb-cli.mjs flow <cmd>
+ * 用法: node cli/kb-cli.mjs flow <cmd>
  *   start "<chain>" [--as <名>]       排链播种（链 ≥2 跳，逗号分隔 node 或 node:arg）
  *   start --chain <id> [--as <名>]    从 topology.yaml 链谱实例化（替代手写链）
  *   next [--on <名>] [--result "<一句话>"] 记当前跳结果→标 done→推进；末跳则完成并清状态
@@ -32,26 +32,18 @@
  *   Given 同会话已存在实例 A；When start --as A；Then 报错列出现有实例名并非零退出；When start --as B；Then 独立落盘、互不影响。
  *
  * @example
- *   node helper/kb-cli.mjs flow start "recall:L3,websearch:E2,plan"
- *   node helper/kb-cli.mjs flow next --on main --result "缺外部源"
+ *   node cli/kb-cli.mjs flow start "recall:L3,websearch:E2,plan"
+ *   node cli/kb-cli.mjs flow next --on main --result "缺外部源"
  */
 
 import { readFileSync, writeFileSync, existsSync, rmSync, mkdirSync, readdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve, dirname, basename } from 'node:path';
-import { parseTopology } from './kb-topology.mjs';
+import { parseTopology } from '../lib/kb-topology.mjs';
 import { instantiateChainFromTopology } from './kb-topology-flow.mjs';
+import { skillName } from '../lib/skill-map.mjs';
 
 const STATE_TTL_MS = 24 * 60 * 60 * 1000; // 24h 未改动即自然淘汰（OS temp 周期清理为二道保险）
-
-/** node 名 → KB 成员 skill 名映射；未知 node 回退 `kb-<node>`（链由 kb-routing 作者控制，不硬失败）。 */
-const SKILL_MAP = {
-  recall: 'kb-recall', websearch: 'kb-websearch', plan: 'kb-plan',
-  deepwiki: 'kb-ext-deepwiki', context7: 'kb-ext-context7', notion: 'kb-ext-notion',
-  curate: 'kb-curate', doctor: 'kb-doctor', routing: 'kb-routing',
-};
-/** @param {string} node @returns {string} 对应 skill 名 */
-const skillName = (node) => SKILL_MAP[node] || `kb-${node}`;
 
 /** 会话键/实例名消毒：非白名单字符全替 _，空串兜底 default。 */
 export const sanitize = (s) => String(s ?? '').replace(/[^a-zA-Z0-9_.-]/g, '_') || 'default';
@@ -231,7 +223,7 @@ function dispatchLine(state, instanceName, print) {
   const flag = print ? ' --print' : '';
   return [
     `下一步：调起 ${skillName(cur.node)}${arg}；出结论后运行`,
-    `  node skills-def/kb/helper/kb-cli.mjs flow next --on ${instanceName} --result "<一句话>"${flag}`,
+    `  node skills-def/kb/cli/kb-cli.mjs flow next --on ${instanceName} --result "<一句话>"${flag}`,
   ].join('\n');
 }
 

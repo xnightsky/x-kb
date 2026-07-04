@@ -1,6 +1,6 @@
 # kb 模块配置模板 —— 复制到仓库根目录改名 .kb-manifest.yaml 后按需调整。
 # 根目录 .kb-manifest.yaml 不入 git（本地配置）；本模板是唯一提交的真相源，字段默认值以此为准。
-# 解析入口：skills-def/kb/helper/kb-manifest.mjs（缺失任一字段时回退内置默认）。
+# 解析入口：skills-def/kb/cli/lib/kb-manifest.mjs（缺失任一字段时回退内置默认）。
 version: 1
 
 # 项目级路径变量（kb skill 正文中 ${key} 的解析目标）
@@ -14,7 +14,7 @@ paths:
   skills: "skills-def"
   memory: "kb-memory"   # kb-memory 数据目录（含 INDEX.md + lessons/）；重指向宿主本地目录即可把项目教训外置出本模块
 
-# 召回执行努力档位（kb-recall 经 kb-resolve 读取后据此调整；缺省见 helper/kb-manifest.mjs POLICY_DEFAULTS）。
+# 召回执行努力档位（kb-recall 经 kb-resolve 读取后据此调整；缺省见 cli/lib/kb-manifest.mjs POLICY_DEFAULTS）。
 # 这些是软约束（Agent 读了去遵守，非运行时硬上限）。
 policy:
   default_depth: L1       # L0..L4：召回默认深度

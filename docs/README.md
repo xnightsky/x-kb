@@ -16,6 +16,7 @@
 | [`design/2026-07-04-routing-cli-runtime-skill-shell.md`](design/2026-07-04-routing-cli-runtime-skill-shell.md) | 路由 CLI 运行时化:skill 薄壳化(第一动作跑 `kb-cli chains`) + flow 具名多实例 + 配置动词族 + hook 经 sync 标记深绑;L2 正文生成砍掉留复活条件(status: completed,2026-07-04 实施完成) |
 | [`subagent-replay-protocol.md`](subagent-replay-protocol.md) | 隔离子代理回放验证协议;被 `kb-recall/SKILL.md` 的 Verification Protocol 引用 |
 | [`effort-and-depth-layers.md`](effort-and-depth-layers.md) | 两层努力档位:Claude Code `/effort`(harness 硬参数) × kb 调用深度(skill 软约束),及对当下能力的影响 |
+| [`kb-cli-guide.md`](kb-cli-guide.md) | kb-cli 人类操作教程:路由目录、拓扑校验与渲染、场景匹配、flow 多跳链、chain 配置、独立脚本与 CI 接入 |
 
 ## 历史血缘
 

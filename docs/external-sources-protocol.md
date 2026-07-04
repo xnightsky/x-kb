@@ -4,7 +4,7 @@
 
 ## Source Registry（注册表）
 
-外部源由 `.kb-manifest.yaml` 的 `external_sources:` 段声明（提交真相源 `skills-def/kb/.kb-manifest.example.yaml`；缺失回退 `helper/kb-manifest.mjs` `EXTERNAL_SOURCE_DEFAULTS`）。读取：`node skills-def/kb/helper/kb-resolve.mjs external_sources[.<源>[.<字段>]]`。
+外部源由 `.kb-manifest.yaml` 的 `external_sources:` 段声明（提交真相源 `skills-def/kb/.kb-manifest.example.yaml`；缺失回退 `cli/lib/kb-manifest.mjs` `EXTERNAL_SOURCE_DEFAULTS`）。读取：`node skills-def/kb/cli/kb-resolve.mjs external_sources[.<源>[.<字段>]]`。
 
 | 字段 | 取值 | 语义 |
 | --- | --- | --- |

@@ -1,10 +1,10 @@
 ---
 description: 查看当前正在运行的 KB 链路有几条、各自停在哪个节点（kb-cli flow 活跃链状态）
-allowed-tools: Bash(node skills-def/kb/helper/kb-cli.mjs flow list)
+allowed-tools: Bash(node skills-def/kb/cli/kb-cli.mjs flow list)
 ---
 
 ## 当前 KB 链路状态
-!`node skills-def/kb/helper/kb-cli.mjs flow list`
+!`node skills-def/kb/cli/kb-cli.mjs flow list`
 
 把上面 kb-cli flow 的输出**如实**整理成一段简洁中文报告呈现给用户：
 

@@ -1,20 +1,21 @@
 #!/usr/bin/env node
 /**
  * @file kb-check-topology.mjs — topology.yaml ↔ README 单向对账（无 LLM）
- * @module skills-def/kb/helper/kb-check-topology
+ * @module skills-def/kb/cli/kb-check-topology
  *
  * 机器化 kb-routing Boundaries「topology.yaml 是路由编排真相源」条款：
  * 数据为源、文档为镜——漂移即报错，不做 MD 反向生成。
  *
- * 用法: node helper/kb-check-topology.mjs
+ * 用法: node cli/kb-check-topology.mjs
  */
 
 import { readFileSync, existsSync } from 'node:fs';
 import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { loadTopology, MEMBER_IDS } from './kb-topology.mjs';
-import { validateTopologyExtended, getSpectrumChainIds } from './kb-topology-validate.mjs';
-import { renderTopologyArtifacts } from './kb-topology-render.mjs';
+import { loadTopology, MEMBER_IDS } from './lib/kb-topology.mjs';
+import { validateTopologyExtended, getSpectrumChainIds } from './domain/kb-topology-validate.mjs';
+import { renderTopologyArtifacts } from './render/kb-topology-render.mjs';
+import { ok as okPrint, fail as failPrint } from './lib/output.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const kbRoot = resolve(__dirname, '..');
@@ -22,9 +23,9 @@ const kbRoot = resolve(__dirname, '..');
 let errors = 0;
 let checks = 0;
 /** @param {string} m @returns {void} */
-const ok = (m) => { checks++; console.log(`✓ ${m}`); };
+const ok = (m) => { checks++; okPrint(m); };
 /** @param {string} m @returns {void} */
-const fail = (m) => { checks++; errors++; console.log(`✗ ${m}`); };
+const fail = (m) => { checks++; errors++; failPrint(m); };
 
 /**
  * 从 README 场景速查表抽取 { label, route_to, sub_mode, default_depth }。

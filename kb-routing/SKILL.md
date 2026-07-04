@@ -7,7 +7,7 @@ description: "Use the MOMENT a knowledge need first appears, BEFORE invoking any
 
 ## Overview
 
-KB 族**默认入口**与可再入调度器。**只做三件事：判断、宣告、分发**——判断零读取，分发带目录：路由判断仍不读文件；宣告后第一动作跑 `node skills-def/kb/helper/kb-cli.mjs chains --text "<意图>"` 看运行时目录，再分发。把「要不要走 KB、走哪个、按什么顺序」的决策收口在这里，并以人类可读的强提示词留下独立可评测的决策产物。
+KB 族**默认入口**与可再入调度器。**只做三件事：判断、宣告、分发**——判断零读取，分发带目录：路由判断仍不读文件；宣告后第一动作跑 `node skills-def/kb/cli/kb-cli.mjs chains --text "<意图>"` 看运行时目录，再分发。把「要不要走 KB、走哪个、按什么顺序」的决策收口在这里，并以人类可读的强提示词留下独立可评测的决策产物。
 
 它不是闸门：AI 有自己的思路时可以自主直调成员（见「留白原则」）；它也不是一次性门卫：业务流程中途随时可以再入（见「再入环」）。
 
@@ -43,14 +43,14 @@ KB 族**默认入口**与可再入调度器。**只做三件事：判断、宣�
 
 ## 决策表（判断零读取，按序判断；树形展开见拓扑文档）
 
-0. 非 L0 短路且非斜杠直通：宣告后跑 `node skills-def/kb/helper/kb-cli.mjs chains --text "<意图>"` 看目录（链谱模板、成员、L0、活跃实例、命中建议），再分发。
+0. 非 L0 短路且非斜杠直通：宣告后跑 `node skills-def/kb/cli/kb-cli.mjs chains --text "<意图>"` 看目录（链谱模板、成员、L0、活跃实例、命中建议），再分发。
 1. 用户斜杠点名 或 AI 自主直调判断成立 → 直通成员（宣告随行）。
 2. L0 短路判据命中 → 不走 KB。
 3. 需要内部已有知识 → kb-recall（子模式与深度由其决策树二三级定）；需要**过往教训/踩过的坑** → kb-memory（recall）。
 4. 需要外部知识：单源信号明确 → 直达对应源 skill；广域 → kb-websearch；多源交叉（E2/E3）/对比/沉淀 → 按共享协议排链。
 5. 需要落笔 → kb-plan；记**新教训/坑** → kb-memory（capture）。
 6. 清理意图（人发起）→ kb-curate；KB 健康疑问/警示跟进 → kb-doctor；**记忆校准/倒挂** → kb-memory（calibrate，破坏性写改走人批）。
-7. 复合任务（多跳链）→ 按依赖排出链后交 `node skills-def/kb/helper/kb-cli.mjs flow start --chain <id> --as <名> --print`（steer 模式），由其逐跳返回的反向提示 dispatch + 打印；单跳/L0 不起 flow。业务执行中产生新知识需求 → 再入本表（必要时 `node skills-def/kb/helper/kb-cli.mjs flow amend --on <名>` 改余链）。kb-flow 操作全解见 `references/routing-topology-and-chains.md`（本 skill 目录内，随安装一起走）。
+7. 复合任务（多跳链）→ 按依赖排出链后交 `node skills-def/kb/cli/kb-cli.mjs flow start --chain <id> --as <名> --print`（steer 模式），由其逐跳返回的反向提示 dispatch + 打印；单跳/L0 不起 flow。业务执行中产生新知识需求 → 再入本表（必要时 `node skills-def/kb/cli/kb-cli.mjs flow amend --on <名>` 改余链）。kb-flow 操作全解见 `references/routing-topology-and-chains.md`（本 skill 目录内，随安装一起走）。
 
 **编排归属（路由是「处理者」还是「先行闸门」，决定这次操作归谁）**：
 
@@ -71,7 +71,7 @@ KB 族**默认入口**与可再入调度器。**只做三件事：判断、宣�
 - 不拦直通、不禁自主：用户点名放行，AI 自主直调合法（宣告随行）。
 - 误路由处理：成员进入后发现不该自己干 → 口头更正 + 按成员 Handoff 表交接，不回弹本 skill。
 - 人批闸门（curate propose/execute）与调用方式无关，任何路径都不可绕过。
-- **topology.yaml 是路由编排真相源**：成员增删、链谱变化经 `node skills-def/kb/helper/kb-cli.mjs chain add/edit/rm` 修改（自动 validate+render），`kb-cli chains` 目录是其运行时投影；本文只承载判断性协议。三层拓扑/链谱细节见 `references/routing-topology-and-chains.md`（本 skill 目录内，随安装一起走）（按需加载）。
+- **topology.yaml 是路由编排真相源**：成员增删、链谱变化经 `node skills-def/kb/cli/kb-cli.mjs chain add/edit/rm` 修改（自动 validate+render），`kb-cli chains` 目录是其运行时投影；本文只承载判断性协议。三层拓扑/链谱细节见 `references/routing-topology-and-chains.md`（本 skill 目录内，随安装一起走）（按需加载）。
 
 ## Verification
 
@@ -79,4 +79,4 @@ KB 族**默认入口**与可再入调度器。**只做三件事：判断、宣�
 
 ---
 
-⚠️ **第一动作**：先打 `**[kb-routing]**` 触发链路行（或 L0 短路行）；若非 L0 短路且非斜杠直通，紧跟 `node skills-def/kb/helper/kb-cli.mjs chains --text "<意图>"` 看目录，再调用任何成员/工具。别把本次加载批量塞进同一条消息。**之后整会话**：每次将 Read/web 搜/写计划前自检"是否新知识缺口、要不要再入 kb-routing"——是则先补一行链路追加。路由不是开局一次性闸门。
+⚠️ **第一动作**：先打 `**[kb-routing]**` 触发链路行（或 L0 短路行）；若非 L0 短路且非斜杠直通，紧跟 `node skills-def/kb/cli/kb-cli.mjs chains --text "<意图>"` 看目录，再调用任何成员/工具。别把本次加载批量塞进同一条消息。**之后整会话**：每次将 Read/web 搜/写计划前自检"是否新知识缺口、要不要再入 kb-routing"——是则先补一行链路追加。路由不是开局一次性闸门。

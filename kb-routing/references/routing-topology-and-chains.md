@@ -6,7 +6,7 @@
 
 ## 拓扑 · 宏观：任务生命周期嵌入（KB 是可再入调度面，不是前置关卡）
 
-> **真相源（生成物）**：[`generated-topology-macro.mmd.md`](generated-topology-macro.mmd.md) — 由 `topology.yaml` 经 `node helper/kb-cli.mjs render` 单向导出，勿手改。
+> **真相源（生成物）**：[`generated-topology-macro.mmd.md`](generated-topology-macro.mmd.md) — 由 `topology.yaml` 经 `node cli/kb-cli.mjs render` 单向导出，勿手改。
 
 **再入环铁律**：先走 KB → 走业务 → 再走 KB 是常态而非例外。任一业务步骤中 Agent 发现信息不足，即构成一次再入信号（成员的 Agent-Initiated Retrieval 条款是本环的成员侧表述）；每次再入照常宣告，链路宣告可口头追加（`链路追加：… → kb-recall(再入·信号"实现中发现接口语义不明")`）。
 

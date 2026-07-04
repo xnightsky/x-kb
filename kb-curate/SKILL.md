@@ -46,7 +46,7 @@ sub_modes: [scan, propose, execute]
 
 ## Trigger Policy（触发权限）
 
-档位读取：`node skills-def/kb/helper/kb-resolve.mjs policy.curate_initiation`（manifest 未写时默认 `auto-scan`，2026-06-07 随 kb-doctor 分级自动化拨档；要回收紧本地写 `manual`）。
+档位读取：`node skills-def/kb/cli/kb-resolve.mjs policy.curate_initiation`（manifest 未写时默认 `auto-scan`，2026-06-07 随 kb-doctor 分级自动化拨档；要回收紧本地写 `manual`）。
 
 | 子模式 | `auto-scan`（默认） | `manual` |
 | --- | --- | --- |
@@ -76,7 +76,7 @@ sub_modes: [scan, propose, execute]
 
 正文中 `${key}` 变量表示可配路径，执行前先解析为实际路径：
 
-1. 运行 `node skills-def/kb/helper/kb-resolve.mjs <key>` 获取路径
+1. 运行 `node skills-def/kb/cli/kb-resolve.mjs <key>` 获取路径
 2. 脚本不存在或 manifest 缺失时，使用默认值（见下表）
 
 | 变量 | 默认值 | 含义 |
@@ -142,7 +142,7 @@ sub_modes: [scan, propose, execute]
 ## Scan Workflow
 
 0. **调用宣告（必做第一步）**：按 Invocation Announcement 段输出一行调用宣告；未宣告不得跑侦察脚本。
-1. 运行确定性侦察：`node skills-def/kb/helper/kb-scan-drift.mjs --json`（只查死路径/脏链这一件能证伪的死事实；只读、退出码恒 0）。孤儿/陈旧/漏写/语义冗余等判断不在脚本内——走本步第 2 项的轻语义抽查与 kb-doctor deep-check。脚本异常时退化为 `kb-check-consistency.mjs` + 定向 rg 近似。
+1. 运行确定性侦察：`node skills-def/kb/cli/kb-scan-drift.mjs --json`（只查死路径/脏链这一件能证伪的死事实；只读、退出码恒 0）。孤儿/陈旧/漏写/语义冗余等判断不在脚本内——走本步第 2 项的轻语义抽查与 kb-doctor deep-check。脚本异常时退化为 `kb-check-consistency.mjs` + 定向 rg 近似。
 2. 轻语义抽查（≤L2：≤10 文件）：对候选项读 frontmatter/首段，确认分型与疑似问题。**另：对"对代码做账实断言的结构文档"（architecture/`${plans}`-INDEX/specs 等）主动做 doc↔code 对账（N1）——不依赖 scan-drift 先报**（scan-drift 只查死路径、漏写型查不到）；安全阀同 kb-doctor 深诊断清单第 2 项（只判当前实现段、历史段宽容、反合理化、拿不准圈候选）。
 3. 输出候选清单：`对象 / 分型 / 疑似问题 / 证据`；不做任何写入。
 
@@ -160,7 +160,7 @@ sub_modes: [scan, propose, execute]
 1. 校验输入：提案存在 + 含用户批准记录（会话内逐项编号/"全批"）。缺任一 → 拒绝，退回 propose。
 2. 仅执行被批准项。合并动作三步走：内容并入目标 → 二次整理去重 → 源文件标 `status: superseded` + `superseded_by`（保留入口，不删文件）。
 3. 同步 `${plans}/INDEX.md` 与相关链接；归档遵循 `${plans}/_archive/` 既有约定。
-4. 后置校验：`node skills-def/kb/helper/kb-check-consistency.mjs` 必须 0 error，链接完整性不得变差。
+4. 后置校验：`node skills-def/kb/cli/kb-check-consistency.mjs` 必须 0 error，链接完整性不得变差。
 5. 输出执行报告：已执行 / 跳过 / 失败原因。
 
 ## Handoff

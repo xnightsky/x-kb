@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
  * @file kb-check-consistency.mjs — KB 体系一致性检测。
- * @module skills-def/kb/helper/kb-check-consistency
+ * @module skills-def/kb/cli/kb-check-consistency
  *
- * 用法: node skills-def/kb/helper/kb-check-consistency.mjs
+ * 用法: node skills-def/kb/cli/kb-check-consistency.mjs
  * 检测项：
  *   1. TODO.md 中声明的归档文档是否存在
  *   2. plans/ 内文件的 status 与 TODO.md 是否一致
@@ -16,18 +16,19 @@
 
 import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { resolve, join } from 'node:path';
-import { parseManifestPaths, repoRoot } from './kb-manifest.mjs';
+import { parseManifestPaths, repoRoot } from './lib/kb-manifest.mjs';
+import { ok as okPrint, fail as failPrint, warn as warnPrint } from './lib/output.mjs';
 
 let errors = 0;
 let checks = 0;
 let warnings = 0;
 
 /** 记一项通过：累加 checks 并打印 ✓。 @param {string} msg - 通过描述。 @returns {void} */
-function pass(msg) { checks++; console.log(`✓ ${msg}`); }
+function pass(msg) { checks++; okPrint(msg); }
 /** 记一项失败：累加 checks 与 errors（决定非零退出码）并打印 ✗。 @param {string} msg - 失败描述。 @returns {void} */
-function fail(msg) { checks++; errors++; console.log(`✗ ${msg}`); }
+function fail(msg) { checks++; errors++; failPrint(msg); }
 /** 记一项告警：只累加 warnings，不影响退出码，打印 ⚠。 @param {string} msg - 告警描述。 @returns {void} */
-function warn(msg) { warnings++; console.log(`⚠ ${msg}`); }
+function warn(msg) { warnings++; warnPrint(msg); }
 
 // --- Check 1: TODO.md 引用的 plan 路径是否存在 ---
 // Given TODO.md 用 markdown 链接或反引号引用了 docs/plans 路径；

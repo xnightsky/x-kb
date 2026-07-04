@@ -11,11 +11,11 @@
     "test:debt-pi": "node tests/debt-pi.test.mjs",
     "test:topology": "node tests/topology.test.mjs",
     "test:cli": "node tests/cli.test.mjs",
-    "flow": "node helper/kb-cli.mjs flow",
-    "cli": "node helper/kb-cli.mjs",
-    "check:routing": "node helper/kb-check-routing.mjs",
-    "check:consistency": "node helper/kb-check-consistency.mjs",
-    "scan:drift": "node helper/kb-scan-drift.mjs",
+    "flow": "node cli/kb-cli.mjs flow",
+    "cli": "node cli/kb-cli.mjs",
+    "check:routing": "node cli/kb-check-routing.mjs",
+    "check:consistency": "node cli/kb-check-consistency.mjs",
+    "scan:drift": "node cli/kb-scan-drift.mjs",
     "check": "pnpm run check:consistency && pnpm run check:routing && pnpm run test:topology && pnpm run test:cli && pnpm run test:policy && pnpm run test:flow && pnpm run test:debt && pnpm run test:debt-hook && pnpm run test:debt-pi"
   },
   "dependencies": {

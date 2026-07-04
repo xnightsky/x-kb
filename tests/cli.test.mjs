@@ -12,34 +12,34 @@ import { readFileSync, writeFileSync, mkdtempSync, rmSync, existsSync } from 'no
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseTopology } from '../helper/kb-topology.mjs';
+import { parseTopology } from '../cli/lib/kb-topology.mjs';
 import {
   validateTopologyExtended,
   MAX_CHAIN_HOPS,
   getSpectrumChainIds,
-} from '../helper/kb-topology-validate.mjs';
+} from '../cli/domain/kb-topology-validate.mjs';
 import {
   renderTopologyArtifacts,
   GENERATED_ARTIFACT_PATHS,
-} from '../helper/kb-topology-render.mjs';
+} from '../cli/render/kb-topology-render.mjs';
 import {
   checkGeneratedArtifactsSync,
   reconcileTopology,
   loadSkillSubModes,
-} from '../helper/kb-check-topology.mjs';
+} from '../cli/kb-check-topology.mjs';
 import {
   resolveRouting,
   SCENARIO_RESOLVE_FIXTURES,
-} from '../helper/kb-topology-resolve.mjs';
-import { instantiateChainFromTopology } from '../helper/kb-topology-flow.mjs';
-import { buildChainsCatalog } from '../helper/kb-topology-chains.mjs';
+} from '../cli/domain/kb-topology-resolve.mjs';
+import { instantiateChainFromTopology } from '../cli/domain/kb-topology-flow.mjs';
+import { buildChainsCatalog } from '../cli/commands/kb-topology-chains.mjs';
 
-import { runChainConfigCli } from '../helper/kb-topology-config.mjs';
+import { runChainConfigCli } from '../cli/commands/kb-topology-config.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const kbRoot = resolve(__dirname, '..');
-const cli = join(kbRoot, 'helper', 'kb-cli.mjs');
-const checkTopologyCli = join(kbRoot, 'helper', 'kb-check-topology.mjs');
+const cli = join(kbRoot, 'cli', 'kb-cli.mjs');
+const checkTopologyCli = join(kbRoot, 'cli', 'kb-check-topology.mjs');
 
 let pass = 0;
 let fail = 0;

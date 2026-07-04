@@ -1,16 +1,16 @@
 #!/usr/bin/env node
 /**
  * @file kb-topology-resolve.mjs — 场景特征确定性匹配（规则快路径，无 LLM）
- * @module skills-def/kb/helper/kb-topology-resolve
+ * @module skills-def/kb/cli/domain/kb-topology-resolve
  */
 
 import { readFileSync, existsSync } from 'node:fs';
-import { loadTopology } from './kb-topology.mjs';
+import { loadTopology } from '../lib/kb-topology.mjs';
 import {
   manifestPath,
   POLICY_DEFAULTS,
   parseManifestPolicy,
-} from './kb-manifest.mjs';
+} from '../lib/kb-manifest.mjs';
 
 const BLANK_MESSAGE = '留白：交 AI 判断';
 
