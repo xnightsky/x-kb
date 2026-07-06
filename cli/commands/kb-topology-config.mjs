@@ -1,8 +1,8 @@
 /**
- * @file kb-topology-config.mjs — topology.yaml 链谱配置动词族（add / edit / rm）
+ * @file kb-topology-config.mjs — `.kb-topology.yaml` 链谱配置动词族（add / edit / rm）
  * @module skills-def/kb/cli/commands/kb-topology-config
  *
- * 使用 yaml.parseDocument 做文档级编辑，保留 topology.yaml 中的全部注释与格式。
+ * 使用 yaml.parseDocument 做文档级编辑，保留 `.kb-topology.yaml` 中的全部注释与格式。
  * 本模块只导出库函数，不直接调用 process.exit。
  */
 
@@ -49,7 +49,7 @@ function parseHops(hopsStr) {
  * 运行 chain 配置子命令（add / edit / rm）。
  *
  * 流程：内存中编辑 YAML 文档 → 转字符串 → 解析 + 双重校验 → 通过才落盘并重新渲染生成物。
- * 失败时只向 stderr 输出错误，不写入 topology.yaml，返回非零退出码。
+ * 失败时只向 stderr 输出错误，不写入拓扑文件，返回非零退出码。
  *
  * @param {string[]} args - 子命令及其参数，如 ['add', 'id', '--name', '名', '--hops', 'a,b']
  * @param {{ topologyPath?: string, kbRoot?: string }} [opts]
@@ -69,14 +69,14 @@ export function runChainConfigCli(args, opts = {}) {
   try {
     raw = readFileSync(topologyFile, 'utf-8');
   } catch (e) {
-    console.error(`[kb-cli chain] 读取 topology.yaml 失败: ${/** @type {Error} */ (e).message}`);
+    console.error(`[kb-cli chain] 读取拓扑文件失败: ${/** @type {Error} */ (e).message}`);
     return 1;
   }
 
   const doc = parseDocument(raw);
   const chains = doc.get('chains');
   if (!chains || !isSeq(chains)) {
-    console.error('[kb-cli chain] topology.yaml 缺少 chains 序列');
+    console.error('[kb-cli chain] 拓扑文件缺少 chains 序列');
     return 1;
   }
 
@@ -163,7 +163,7 @@ export function runChainConfigCli(args, opts = {}) {
   try {
     writeFileSync(topologyFile, candidate, 'utf-8');
   } catch (e) {
-    console.error(`[kb-cli chain] 写入 topology.yaml 失败: ${/** @type {Error} */ (e).message}`);
+    console.error(`[kb-cli chain] 写入拓扑文件失败: ${/** @type {Error} */ (e).message}`);
     return 1;
   }
 

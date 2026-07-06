@@ -3,7 +3,7 @@
  * @file validate.mjs — 拓扑校验（validate 动词）
  * @module skills-def/kb/cli/commands/validate
  *
- * 从 topology.yaml 加载拓扑，执行 schema + 结构约束校验，
+ * 从拓扑文件加载拓扑，执行 schema + 结构约束校验，
  * 输出人类可读或 JSON 格式结果。
  */
 
@@ -28,7 +28,7 @@ export function runValidateCli(args, opts = {}) {
   if (wantJson) {
     console.log(JSON.stringify({ ok, errors, path: topologyPath }, null, 2));
   } else {
-    if (ok) console.log(`✓ topology.yaml 校验通过 (${topologyPath})`);
+    if (ok) console.log(`✓ 拓扑文件校验通过 (${topologyPath})`);
     else for (const e of errors) console.error(`✗ ${e}`);
   }
   return ok ? 0 : 1;

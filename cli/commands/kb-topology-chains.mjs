@@ -3,7 +3,7 @@
  * @file kb-topology-chains.mjs — 路由目录（chains 动词）数据装配与输出
  * @module skills-def/kb/cli/commands/kb-topology-chains
  *
- * 数据为源：从 topology.yaml 提取链谱模板、成员职责、L0 短路判据，并叠加
+ * 数据为源：从拓扑文件提取链谱模板、成员职责、L0 短路判据，并叠加
  * kb-flow 的活跃实例清单。--status 模式供 hook 读取，不写 sync 标记。
  */
 
@@ -82,7 +82,7 @@ function renderStatus() {
  */
 function renderHuman(topology, args) {
   const out = [];
-  out.push('**[kb-routing]** 路由目录（topology.yaml 运行时投影）');
+  out.push('**[kb-routing]** 路由目录（.kb-topology.yaml 运行时投影）');
 
   const text = parseText(args);
   if (text !== null) {

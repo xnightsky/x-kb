@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * @file topology.test.mjs — topology.yaml 解析 + 对账 + 缺失/畸形回退（确定性）
+ * @file topology.test.mjs — `.kb-topology.example.yaml` 解析 + 对账 + 缺失/畸形回退（确定性）
  * @module skills-def/kb/tests/topology
  *
  * 用法: node tests/topology.test.mjs  （或 pnpm run test:topology）
@@ -18,6 +18,7 @@ import {
   validateTopologySchema,
   MEMBER_IDS,
   topologyPath,
+  exampleTopologyPath,
 } from '../cli/lib/kb-topology.mjs';
 import {
   reconcileTopology,
@@ -36,19 +37,19 @@ const ok = (n) => { pass++; console.log(`OK   ${n}`); };
 /** @param {string} n @param {Error} e @returns {void} */
 const bad = (n, e) => { fail++; console.log(`FAIL ${n}: ${e.message}`); };
 
-// 1. 仓库根 topology.yaml 可加载且 schema 通过
+// 1. 仓库根拓扑文件可加载且 schema 通过
 try {
-  const result = loadTopology(topologyPath);
+  const result = loadTopology();
   assert.equal(result.ok, true, result.errors.join('; '));
   assert.equal(Object.keys(result.data.members).length, 9);
-  ok('loadTopology 仓库根 topology.yaml schema 通过');
+  ok('loadTopology 默认回退加载 .kb-topology.example.yaml schema 通过');
 } catch (e) { bad('load repo topology', e); }
 
 // 2. parseTopology 便捷入口
 try {
-  const data = parseTopology(topologyPath);
+  const data = parseTopology();
   assert.ok(Array.isArray(data.chains) && data.chains.length >= 5);
-  ok(`parseTopology 返回 ${data.chains.length} 条链谱`);
+  ok(`parseTopology 默认回退返回 ${data.chains.length} 条链谱`);
 } catch (e) { bad('parseTopology', e); }
 
 // 3. 缺失文件回退：missing 标记 + ok:false
@@ -64,7 +65,7 @@ try {
 // 4. 畸形 YAML
 try {
   const dir = mkdtempSync(join(tmpdir(), 'kb-topology-malformed-'));
-  const badPath = join(dir, 'topology.yaml');
+  const badPath = join(dir, 'custom-test-file.yaml');
   writeFileSync(badPath, 'members:\n  - [unclosed\n');
   const result = loadTopology(badPath);
   assert.equal(result.ok, false);
@@ -107,7 +108,7 @@ try {
 
 // 7. 对账逻辑：当前仓库文档镜像应一致
 try {
-  const topology = parseTopology(topologyPath);
+  const topology = parseTopology(exampleTopologyPath);
   const readme = readFileSync(join(kbRoot, 'README.md'), 'utf-8');
   const chainsDoc = readFileSync(
     join(kbRoot, 'kb-routing', 'references', 'routing-topology-and-chains.md'),
@@ -124,7 +125,7 @@ try {
 
 // 8. 对账检出：topology 删成员（拓扑缺成员应由 schema/validate 检出，这里只验证对账本身不崩溃）
 try {
-  const topology = parseTopology(topologyPath);
+  const topology = parseTopology(exampleTopologyPath);
   const broken = structuredClone(topology);
   delete broken.members['kb-memory'];
   const issues = reconcileTopology(broken, {
@@ -141,7 +142,7 @@ try {
 // 9. 对账检出：README 场景漂移（替换原 SKILL 假成员用例）
 // 成员表已从 SKILL.md 退役，无账可对；README 场景速查表仍与 topology.scenarios 对账。
 try {
-  const topology = parseTopology(topologyPath);
+  const topology = parseTopology(exampleTopologyPath);
   const readme = readFileSync(join(kbRoot, 'README.md'), 'utf-8');
   const fakeReadme = readme.replace(
     '| 实现功能 | 任务型 | kb-plan | — | L2 |',

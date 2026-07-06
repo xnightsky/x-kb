@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * @file kb-topology-render.mjs — topology.yaml → Mermaid 生成物（单向导出）
+ * @file kb-topology-render.mjs — 拓扑文件 → Mermaid 生成物（单向导出）
  * @module skills-def/kb/cli/render/kb-topology-render
  */
 
@@ -9,7 +9,7 @@ import { getSpectrumChainIds } from '../domain/kb-topology-validate.mjs';
 
 const GENERATED_HEADER = [
   '<!-- GENERATED — 勿手改 -->',
-  '<!-- 真相源: topology.yaml · 再生: node cli/kb-cli.mjs render -->',
+  '<!-- 真相源: .kb-topology.example.yaml · 再生: node cli/kb-cli.mjs render -->',
   '',
 ].join('\n');
 

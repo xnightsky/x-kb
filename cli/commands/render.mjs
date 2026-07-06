@@ -3,7 +3,7 @@
  * @file render.mjs — 拓扑渲染（render 动词）
  * @module skills-def/kb/cli/commands/render
  *
- * 从 topology.yaml 加载拓扑，校验通过后渲染为 Mermaid 生成物，
+ * 从拓扑文件加载拓扑，校验通过后渲染为 Mermaid 生成物，
  * 默认写入 kb-routing/references/，--stdout 时只打印不写入。
  */
 

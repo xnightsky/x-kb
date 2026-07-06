@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
- * @file kb-check-topology.mjs — topology.yaml ↔ README 单向对账（无 LLM）
+ * @file kb-check-topology.mjs — `.kb-topology.example.yaml` ↔ README 单向对账（无 LLM）
  * @module skills-def/kb/cli/kb-check-topology
  *
- * 机器化 kb-routing Boundaries「topology.yaml 是路由编排真相源」条款：
- * 数据为源、文档为镜——漂移即报错，不做 MD 反向生成。
+ * 对账真相源为 `.kb-topology.example.yaml`（提交模板），非 `.kb-topology.yaml`（运行时实体）：
+ * 模板不符即报错，防止提交物漂移。
  *
  * 用法: node cli/kb-check-topology.mjs
  */
@@ -12,7 +12,7 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { loadTopology, MEMBER_IDS } from './lib/kb-topology.mjs';
+import { loadTopology, exampleTopologyPath, MEMBER_IDS } from './lib/kb-topology.mjs';
 import { validateTopologyExtended, getSpectrumChainIds } from './domain/kb-topology-validate.mjs';
 import { renderTopologyArtifacts } from './render/kb-topology-render.mjs';
 import { ok as okPrint, fail as failPrint } from './lib/output.mjs';
@@ -157,7 +157,7 @@ export function reconcileTopology(topology, sources) {
 }
 
 /**
- * 校验 Mermaid 生成物与 topology.yaml 同步（重新 render 后 diff 须为空）。
+ * 校验 Mermaid 生成物与 `.kb-topology.example.yaml` 同步（重新 render 后 diff 须为空）。
  *
  * @param {object} topology
  * @param {string} kbRootPath
@@ -187,10 +187,10 @@ if (isMain) runCheckTopologyCli();
 
 /** check-topology CLI 主流程（对账 + 生成物 sync，错误数决定退出码）。 @returns {void} */
 function runCheckTopologyCli() {
-console.log('KB Topology Reconciliation (topology.yaml ↔ 文档镜像)');
+console.log('KB Topology Reconciliation (.kb-topology.example.yaml ↔ 文档镜像)');
 console.log('='.repeat(50));
 
-const loaded = loadTopology();
+const loaded = loadTopology(exampleTopologyPath);
 if (!loaded.ok) {
   for (const e of loaded.errors) fail(e);
   console.log(`\nChecks: ${checks}, Errors: ${errors}`);
@@ -198,7 +198,7 @@ if (!loaded.ok) {
 }
 const extErrors = validateTopologyExtended(loaded.data);
 if (extErrors.length === 0) {
-  ok('topology.yaml schema + 结构校验通过');
+  ok('.kb-topology.example.yaml schema + 结构校验通过');
 } else {
   for (const e of extErrors) fail(e);
 }
@@ -225,7 +225,7 @@ if (reconcileIssues.length === 0) {
 console.log('\n[G] 生成物 ↔ topology 同步');
 const syncIssues = checkGeneratedArtifactsSync(loaded.data, kbRoot);
 if (syncIssues.length === 0) {
-  ok('Mermaid 生成物与 topology.yaml 同步');
+  ok('Mermaid 生成物与 .kb-topology.example.yaml 同步');
 } else {
   for (const issue of syncIssues) fail(issue);
 }

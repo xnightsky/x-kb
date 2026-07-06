@@ -1,10 +1,13 @@
 #!/usr/bin/env node
 /**
- * @file kb-topology.mjs — topology.yaml 的唯一解析入口
+ * @file kb-topology.mjs — `.kb-topology.yaml` 的唯一解析入口
  * @module skills-def/kb/cli/lib/kb-topology
  *
  * 对齐 kb-manifest.mjs 的地位：其余消费方（doctor / check / 测试）共享此模块，不重复实现解析。
  * Phase 1 只做加载 + schema 校验；resolve/render/flow 属 Phase 2。
+ *
+ * 加载策略：优先读宿主根下的 `.kb-topology.yaml`（运行时实体），缺失则回退
+ * `.kb-topology.example.yaml`（提交模板），与 `.kb-manifest.yaml` 同约定。
  */
 
 import { readFileSync, existsSync } from 'node:fs';
@@ -12,8 +15,11 @@ import { resolve, join } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { findRepoRoot, repoRoot } from './kb-manifest.mjs';
 
-/** topology.yaml 在宿主仓库根的绝对路径 */
-export const topologyPath = resolve(repoRoot, 'topology.yaml');
+/** `.kb-topology.yaml`（运行时实体，gitignored）在宿主仓库根的绝对路径 */
+export const topologyPath = resolve(repoRoot, '.kb-topology.yaml');
+
+/** `.kb-topology.example.yaml`（提交模板，消费方可 copy 为 topologyPath 后扩展） */
+export const exampleTopologyPath = resolve(repoRoot, '.kb-topology.example.yaml');
 
 /** 9 个成员 skill 的 canonical id 列表（不含 kb-routing 调度器） */
 export const MEMBER_IDS = [
@@ -115,23 +121,39 @@ export function validateTopologySchema(data) {
 }
 
 /**
- * 从指定路径加载并校验 topology.yaml。
+ * 按 cwd 定位宿主根并返回拓扑实体路径（优先 `.kb-topology.yaml`，缺失回退 `.kb-topology.example.yaml`）。
+ * 回退逻辑与 kb-manifest.mjs 的 existsSync 检查 + 默认值回退同风格。
  *
- * @param {string} [filePath=topologyPath]
+ * @param {string} [start=process.cwd()]
+ * @returns {string}
+ */
+export function resolveTopologyPath(start = process.cwd()) {
+  const root = findRepoRoot(start);
+  const livePath = join(root, '.kb-topology.yaml');
+  if (existsSync(livePath)) return livePath;
+  return join(root, '.kb-topology.example.yaml');
+}
+
+/**
+ * 从指定路径加载并校验拓扑文件。
+ * 不传 filePath 时优先读宿主根 `.kb-topology.yaml`，缺失则回退 `.kb-topology.example.yaml`。
+ *
+ * @param {string} [filePath]
  * @returns {TopologyLoadResult}
  */
-export function loadTopology(filePath = topologyPath) {
-  if (!existsSync(filePath)) {
-    return { ok: false, data: null, errors: [`topology.yaml 不存在: ${filePath}`], missing: true };
+export function loadTopology(filePath) {
+  const activePath = filePath ?? resolveTopologyPath();
+  if (!existsSync(activePath)) {
+    return { ok: false, data: null, errors: [`拓扑文件不存在: ${activePath}`], missing: true };
   }
   let raw;
   try {
-    raw = readFileSync(filePath, 'utf-8');
+    raw = readFileSync(activePath, 'utf-8');
   } catch (e) {
     return {
       ok: false,
       data: null,
-      errors: [`读取 topology.yaml 失败: ${/** @type {Error} */ (e).message}`],
+      errors: [`读取拓扑文件失败: ${/** @type {Error} */ (e).message}`],
       malformed: true,
     };
   }
@@ -142,7 +164,7 @@ export function loadTopology(filePath = topologyPath) {
     return {
       ok: false,
       data: null,
-      errors: [`topology.yaml YAML 解析失败: ${/** @type {Error} */ (e).message}`],
+      errors: [`拓扑文件 YAML 解析失败: ${/** @type {Error} */ (e).message}`],
       malformed: true,
     };
   }
@@ -154,25 +176,16 @@ export function loadTopology(filePath = topologyPath) {
 }
 
 /**
- * 解析 topology（便捷入口：成功返回 data，失败抛错）。
+ * 解析拓扑文件（便捷入口：成功返回 data，失败抛错）。
+ * 不传 filePath 时使用 resolveTopologyPath() 的优先→回退策略。
  *
- * @param {string} [filePath=topologyPath]
+ * @param {string} [filePath]
  * @returns {object}
  */
-export function parseTopology(filePath = topologyPath) {
+export function parseTopology(filePath) {
   const result = loadTopology(filePath);
   if (!result.ok) {
     throw new Error(result.errors.join('; '));
   }
   return /** @type {object} */ (result.data);
-}
-
-/**
- * 按 cwd 定位宿主根并返回 topology 路径（供测试注入临时目录）。
- *
- * @param {string} [start=process.cwd()]
- * @returns {string}
- */
-export function resolveTopologyPath(start = process.cwd()) {
-  return join(findRepoRoot(start), 'topology.yaml');
 }

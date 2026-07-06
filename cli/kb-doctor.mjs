@@ -6,7 +6,7 @@
  * 聚合多类检查并按风险分级输出（人类可读，`**[kb-doctor]**` 警示头）：
  *   1. consistency — 委托 kb-check-consistency.mjs（链接/status/superseded/manifest 路径）
  *   2. routing     — 委托 kb-check-routing.mjs（触发词互斥/子模式覆盖/级联闭合）
- *   3. topology    — 委托 kb-check-topology.mjs（topology.yaml ↔ SKILL/README 单向对账）
+ *   3. topology    — 委托 kb-check-topology.mjs（.kb-topology.example.yaml ↔ README 单向对账）
  *   4. probe       — external_sources 注册表 cli:<bin> 源的 PATH 探测
  *                    （mcp:<server> 是会话态，脚本探不到，标注「由 Agent 调度时探测」）
  *   5. install     — skills-def 各 skill 在 .claude/skills / .agents/skills 的安装链接齐全性

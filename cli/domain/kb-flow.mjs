@@ -9,7 +9,7 @@
  *
  * 用法: node cli/kb-cli.mjs flow <cmd>
  *   start "<chain>" [--as <名>]       排链播种（链 ≥2 跳，逗号分隔 node 或 node:arg）
- *   start --chain <id> [--as <名>]    从 topology.yaml 链谱实例化（替代手写链）
+ *   start --chain <id> [--as <名>]    从拓扑文件链谱实例化（替代手写链）
  *   next [--on <名>] [--result "<一句话>"] 记当前跳结果→标 done→推进；末跳则完成并清状态
  *   amend [--on <名>] "<new-remaining>" 动态替换 cursor 起的余链（保留已 done）
  *   status [--on <名>]                只读重打印当前链路态

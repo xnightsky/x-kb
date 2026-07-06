@@ -148,7 +148,7 @@ try {
 try {
   const r = spawnSync(process.execPath, [checkTopologyCli], { encoding: 'utf-8' });
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.match(r.stdout, /Mermaid 生成物与 topology.yaml 同步/);
+  assert.match(r.stdout, /Mermaid 生成物与 \.kb-topology\.example\.yaml 同步/);
   ok('kb-check-topology 含生成物 sync 校验');
 } catch (e) { bad('check topology full', e); }
 
@@ -266,7 +266,7 @@ try {
 } catch (e) { bad('chains text', e); }
 
 // 17. chains --json 可解析且结构正确
-// suggestion 仅在带 --text 时非空；目录结构取自 topology.yaml。
+// suggestion 仅在带 --text 时非空；目录结构取自拓扑文件。
 try {
   const dir = mkdtempSync(join(tmpdir(), 'kbflow-chains-' + Date.now() + '-'));
   const session = 'chainstest';
@@ -319,9 +319,9 @@ try {
 
 try {
   const dir = mkdtempSync(join(tmpdir(), 'kbchain-' + Date.now() + '-'));
-  const topo = join(dir, 'topology.yaml');
+  const topo = join(dir, 'test-topology.yaml');
   const tempKbRoot = join(dir, 'kb-root');
-  writeFileSync(topo, readFileSync(join(kbRoot, 'topology.yaml'), 'utf-8'), 'utf-8');
+  writeFileSync(topo, readFileSync(join(kbRoot, '.kb-topology.example.yaml'), 'utf-8'), 'utf-8');
   const code = runChainConfigCli(['add', 'test-chain', '--name', '测试链', '--hops', 'kb-recall,kb-plan'], { topologyPath: topo, kbRoot: tempKbRoot });
   assert.equal(code, 0);
   const updated = parseTopology(topo);
@@ -332,13 +332,13 @@ try {
   ok('add round-trip');
 } catch (e) { bad('add round-trip', e); }
 
-// 21) 注释保留：add 后临时 topology.yaml 仍含头注释
+// 21) 注释保留：add 后临时拓扑文件仍含头注释
 // 使用 parseDocument 编辑，文件头语义注释必须完整保留。
 try {
   const dir = mkdtempSync(join(tmpdir(), 'kbchain-' + Date.now() + '-'));
-  const topo = join(dir, 'topology.yaml');
+  const topo = join(dir, 'test-topology.yaml');
   const tempKbRoot = join(dir, 'kb-root');
-  writeFileSync(topo, readFileSync(join(kbRoot, 'topology.yaml'), 'utf-8'), 'utf-8');
+  writeFileSync(topo, readFileSync(join(kbRoot, '.kb-topology.example.yaml'), 'utf-8'), 'utf-8');
   runChainConfigCli(['add', 'test-chain', '--name', '测试链', '--hops', 'kb-recall,kb-plan'], { topologyPath: topo, kbRoot: tempKbRoot });
   const text = readFileSync(topo, 'utf-8');
   assert.match(text, /scenarios 顺序即匹配优先级/);
@@ -349,9 +349,9 @@ try {
 // 先 add 再 rm，用临时文件避免影响仓库真实 topology。
 try {
   const dir = mkdtempSync(join(tmpdir(), 'kbchain-' + Date.now() + '-'));
-  const topo = join(dir, 'topology.yaml');
+  const topo = join(dir, 'test-topology.yaml');
   const tempKbRoot = join(dir, 'kb-root');
-  writeFileSync(topo, readFileSync(join(kbRoot, 'topology.yaml'), 'utf-8'), 'utf-8');
+  writeFileSync(topo, readFileSync(join(kbRoot, '.kb-topology.example.yaml'), 'utf-8'), 'utf-8');
   runChainConfigCli(['add', 'test-chain', '--name', '测试链', '--hops', 'kb-recall,kb-plan'], { topologyPath: topo, kbRoot: tempKbRoot });
   const code = runChainConfigCli(['rm', 'test-chain'], { topologyPath: topo, kbRoot: tempKbRoot });
   assert.equal(code, 0);
@@ -363,9 +363,9 @@ try {
 // 23) edit：对已 add 的链改 --hops "kb-recall,kb-websearch,kb-plan" → hops 变 3 跳
 try {
   const dir = mkdtempSync(join(tmpdir(), 'kbchain-' + Date.now() + '-'));
-  const topo = join(dir, 'topology.yaml');
+  const topo = join(dir, 'test-topology.yaml');
   const tempKbRoot = join(dir, 'kb-root');
-  writeFileSync(topo, readFileSync(join(kbRoot, 'topology.yaml'), 'utf-8'), 'utf-8');
+  writeFileSync(topo, readFileSync(join(kbRoot, '.kb-topology.example.yaml'), 'utf-8'), 'utf-8');
   runChainConfigCli(['add', 'test-chain', '--name', '测试链', '--hops', 'kb-recall,kb-plan'], { topologyPath: topo, kbRoot: tempKbRoot });
   const code = runChainConfigCli(['edit', 'test-chain', '--hops', 'kb-recall,kb-websearch,kb-plan'], { topologyPath: topo, kbRoot: tempKbRoot });
   assert.equal(code, 0);
@@ -375,12 +375,12 @@ try {
   ok('edit 修改 hops');
 } catch (e) { bad('edit hops', e); }
 
-// 24) 负例：add 单跳 → 返回 1 且临时 topology 字节不变；add 重复 id（spike）→ 返回 1
+// 24) 负例：add 单跳 → 返回 1 且临时拓扑文件字节不变；add 重复 id（spike）→ 返回 1
 try {
   const dir = mkdtempSync(join(tmpdir(), 'kbchain-' + Date.now() + '-'));
-  const topo = join(dir, 'topology.yaml');
+  const topo = join(dir, 'test-topology.yaml');
   const tempKbRoot = join(dir, 'kb-root');
-  const original = readFileSync(join(kbRoot, 'topology.yaml'), 'utf-8');
+  const original = readFileSync(join(kbRoot, '.kb-topology.example.yaml'), 'utf-8');
   writeFileSync(topo, original, 'utf-8');
   const code = runChainConfigCli(['add', 'test-chain', '--name', '测试链', '--hops', 'kb-recall'], { topologyPath: topo, kbRoot: tempKbRoot });
   assert.equal(code, 1);

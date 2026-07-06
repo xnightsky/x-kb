@@ -16,7 +16,7 @@
 
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { topologyPath } from './lib/kb-topology.mjs';
+// runValidateCli/runChainsCli 等子命令内部使用 loadTopology() 默认回退策略，不再传 topologyPath
 import { runFlowCli, writeSyncMarker } from './domain/kb-flow.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -30,30 +30,30 @@ if (!cmd || cmd === '--help' || cmd === '-h') {
   console.log(`用法: node cli/kb-cli.mjs <validate|render|resolve|flow|chains|chain> [options]
 
   validate   拓扑 schema + 结构约束（无环/跳数/成员/闸门）
-  render     topology.yaml → Mermaid 生成物（默认写 kb-routing/references/）
+  render     .kb-topology.yaml → Mermaid 生成物（默认写 kb-routing/references/）
   resolve    场景特征确定性匹配（无命中输出留白）
   flow       链路状态机（多实例：--as/--on）
   chains     路由目录（链谱/成员/L0/活跃实例；--text 附命中建议；--status 只吐实例态）
-  chain      配置链谱模板（add/edit/rm；写 topology.yaml → 自动 validate → 自动 render）`);
+  chain      配置链谱模板（add/edit/rm；写 .kb-topology.yaml → 自动 validate → 自动 render）`);
   process.exit(0);
 }
 
 if (cmd === 'validate') {
   writeSyncMarker();
   const { runValidateCli } = await import('./commands/validate.mjs');
-  process.exit(runValidateCli(filteredRest, { wantJson, topologyPath }));
+  process.exit(runValidateCli(filteredRest, { wantJson }));
 }
 
 if (cmd === 'render') {
   writeSyncMarker();
   const { runRenderCli } = await import('./commands/render.mjs');
-  process.exit(runRenderCli(filteredRest, { topologyPath, kbRoot }));
+  process.exit(runRenderCli(filteredRest, { kbRoot }));
 }
 
 if (cmd === 'resolve') {
   writeSyncMarker();
   const { runResolveCli } = await import('./domain/kb-topology-resolve.mjs');
-  process.exit(runResolveCli(filteredRest, { wantJson, topologyPath }));
+  process.exit(runResolveCli(filteredRest, { wantJson }));
 }
 
 if (cmd === 'flow') {
@@ -72,7 +72,7 @@ if (cmd === 'chains') {
   // --status 是 hook 的机器探针，绝不能写 sync 标记；否则 hook 注入会自己归零债形成假同步回路。
   if (!isStatusProbe) writeSyncMarker();
   const { runChainsCli } = await import('./commands/kb-topology-chains.mjs');
-  process.exit(runChainsCli(filteredRest, { wantJson, topologyPath }));
+  process.exit(runChainsCli(filteredRest, { wantJson }));
 }
 
 console.error(`[kb-cli] 未知子命令: ${cmd}；可用: validate / render / resolve / flow / chains / chain`);

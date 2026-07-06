@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * @file kb-topology-validate.mjs — topology.yaml 扩展校验（schema + 结构约束）
+ * @file kb-topology-validate.mjs — 拓扑文件扩展校验（schema + 结构约束）
  * @module skills-def/kb/cli/domain/kb-topology-validate
  *
  * 供 kb-cli validate 与 loadTopology 消费；文档对账留在 kb-check-topology.mjs。

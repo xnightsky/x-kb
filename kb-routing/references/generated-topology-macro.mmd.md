@@ -1,5 +1,5 @@
 <!-- GENERATED — 勿手改 -->
-<!-- 真相源: topology.yaml · 再生: node cli/kb-cli.mjs render -->
+<!-- 真相源: .kb-topology.example.yaml · 再生: node cli/kb-cli.mjs render -->
 
 # generated-topology-macro
 
