@@ -94,7 +94,7 @@ export function validateTopologyExtended(data) {
         errors.push(`edges from 引用未知成员: ${from}`);
       }
       if (to && to.startsWith('kb-') && to !== 'kb-routing' && !MEMBER_SET.has(to)
-          && to !== 'external-sources' && to !== 'members') {
+          && to !== 'external-sources' && to !== 'nodes') {
         errors.push(`edges to 引用未知成员: ${to}`);
       }
     }

@@ -92,7 +92,7 @@ export function renderMicroMermaid(topology) {
     const from = e.from === 'external-sources' ? 'ext'
       : e.from === 'kb-routing' ? 'routing' : mermaidId(e.from);
     const to = e.to === 'external-sources' ? 'ext'
-      : e.to === 'members' ? null : mermaidId(e.to);
+      : e.to === 'nodes' ? null : mermaidId(e.to);
     if (!to) continue;
     const kind = e.kind ?? 'edge';
     lines.push(`  ${from} -->|${kind}| ${to}`);

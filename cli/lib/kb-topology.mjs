@@ -37,7 +37,7 @@ export const MEMBER_IDS = [
 /** schema 要求的顶层段 */
 export const REQUIRED_TOP_LEVEL_KEYS = [
   'version',
-  'members',
+  'nodes',
   'edges',
   'chains',
   'l0_short_circuit',
@@ -73,25 +73,34 @@ export function validateTopologySchema(data) {
     if (!(key in root)) errors.push(`缺少顶层键: ${key}`);
   }
 
-  if (root.version !== 1) {
-    errors.push(`version 必须为 1，当前: ${String(root.version)}`);
+  if (root.version !== 2) {
+    errors.push(`version 必须为 2，当前: ${String(root.version)}`);
   }
 
-  const members = root.members;
-  if (members && typeof members === 'object') {
+  const nodes = root.nodes;
+  if (nodes && typeof nodes === 'object') {
+    const knownKinds = ['skill'];
     /** @type {Record<string, unknown>} */
-    const memberMap = /** @type {Record<string, unknown>} */ (members);
+    const nodeMap = /** @type {Record<string, unknown>} */ (nodes);
     for (const id of MEMBER_IDS) {
-      if (!(id in memberMap)) errors.push(`members 缺少成员: ${id}`);
+      if (!(id in nodeMap)) errors.push(`nodes 缺少节点: ${id}`);
     }
-    for (const id of Object.keys(memberMap)) {
-      if (!MEMBER_IDS.includes(id)) errors.push(`members 含未知成员: ${id}`);
-      const m = memberMap[id];
-      if (!m || typeof m !== 'object') continue;
+    for (const id of Object.keys(nodeMap)) {
+      if (!MEMBER_IDS.includes(id)) errors.push(`nodes 含未知节点: ${id}`);
+      const n = nodeMap[id];
+      if (!n || typeof n !== 'object') continue;
       /** @type {Record<string, unknown>} */
-      const entry = /** @type {Record<string, unknown>} */ (m);
+      const entry = /** @type {Record<string, unknown>} */ (n);
+      if (!('kind' in entry)) {
+        errors.push(`nodes.${id} 缺少字段: kind`);
+      } else if (!knownKinds.includes(String(entry.kind))) {
+        errors.push(`nodes.${id} kind 非法: ${String(entry.kind)}（合法值: ${knownKinds.join(', ')}）`);
+      }
+      if (entry.kind === 'skill' && entry.ref !== id) {
+        errors.push(`nodes.${id} ref 必须等于自身 id（期望 ${id}，当前: ${String(entry.ref)}）`);
+      }
       for (const field of ['responsibility', 'io', 'constraint_dimension', 'entry_signals']) {
-        if (!(field in entry)) errors.push(`members.${id} 缺少字段: ${field}`);
+        if (!(field in entry)) errors.push(`nodes.${id} 缺少字段: ${field}`);
       }
     }
   }

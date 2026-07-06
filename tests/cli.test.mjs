@@ -233,7 +233,7 @@ try {
   ok('flow start --chain 从 topology 实例化');
 } catch (e) { bad('flow chain', e); }
 
-// 15. chains 默认输出含 12 链谱、9 成员、L0 节
+// 15. chains 默认输出含 12 链谱、9 节点、L0 节
 // 用临时目录隔离状态，确保无活跃实例影响输出。
 try {
   const dir = mkdtempSync(join(tmpdir(), 'kbflow-chains-' + Date.now() + '-'));
@@ -242,13 +242,13 @@ try {
   const r = spawnSync(process.execPath, [cli, 'chains'], { encoding: 'utf-8', env });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /链谱模板（12）/);
-  assert.match(r.stdout, /成员（9）/);
+  assert.match(r.stdout, /节点（9）/);
   assert.match(r.stdout, /L0 短路/);
   const catalog = buildChainsCatalog(parseTopology());
   for (const c of catalog.chains) assert.match(r.stdout, new RegExp(c.id));
-  for (const m of catalog.members) assert.match(r.stdout, new RegExp(m.id));
+  for (const n of catalog.nodes) assert.match(r.stdout, new RegExp(n.id));
   rmSync(dir, { recursive: true, force: true });
-  ok('chains 默认输出含 12 链谱、9 成员、L0 节');
+  ok('chains 默认输出含 12 链谱、9 节点、L0 节');
 } catch (e) { bad('chains default', e); }
 
 // 16. chains --text 命中建议包含 kb-recall
@@ -276,7 +276,7 @@ try {
   const j = JSON.parse(r.stdout);
   assert.equal(j.ok, true);
   assert.equal(j.chains.length, 12);
-  assert.equal(j.members.length, 9);
+  assert.equal(j.nodes.length, 9);
   assert.equal(j.suggestion.scenario_id, 'fix-bug');
   rmSync(dir, { recursive: true, force: true });
   ok('chains --json 可解析且结构正确');

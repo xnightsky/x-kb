@@ -134,13 +134,13 @@ export function reconcileTopology(topology, sources) {
   }
 
   for (const [skillId, modes] of Object.entries(sources.skillSubModes)) {
-    const topoModes = topology.members?.[skillId]?.sub_modes ?? [];
+    const topoModes = topology.nodes?.[skillId]?.sub_modes ?? [];
     for (const m of modes) {
-      if (!topoModes.includes(m)) issues.push(`topology.members.${skillId}.sub_modes 缺少 SKILL frontmatter 子模式: ${m}`);
+      if (!topoModes.includes(m)) issues.push(`topology.nodes.${skillId}.sub_modes 缺少 SKILL frontmatter 子模式: ${m}`);
     }
     for (const m of topoModes) {
       if (modes.length > 0 && !modes.includes(m)) {
-        issues.push(`topology.members.${skillId}.sub_modes 多余子模式 ${m}（SKILL frontmatter 未声明）`);
+        issues.push(`topology.nodes.${skillId}.sub_modes 多余子模式 ${m}（SKILL frontmatter 未声明）`);
       }
     }
   }

@@ -29,7 +29,7 @@ function parseText(args) {
  * 装配路由目录数据。
  *
  * @param {object} topology
- * @returns {{chains: {id:string,name:string,hops:string[]}[], members: {id:string,responsibility:string,entry_signals:string[]}[], l0: {id:string,label:string,signals:string[]}[]}}
+ * @returns {{chains: {id:string,name:string,hops:string[]}[], nodes: {id:string,kind:string,ref?:string,responsibility:string,entry_signals:string[]}[], l0: {id:string,label:string,signals:string[]}[]}}
  */
 export function buildChainsCatalog(topology) {
   return {
@@ -38,10 +38,12 @@ export function buildChainsCatalog(topology) {
       name: c.name,
       hops: c.hops,
     })),
-    members: Object.entries(topology.members || {}).map(([id, m]) => ({
+    nodes: Object.entries(topology.nodes || {}).map(([id, n]) => ({
       id,
-      responsibility: m.responsibility,
-      entry_signals: m.entry_signals,
+      kind: n.kind,
+      ref: n.ref,
+      responsibility: n.responsibility,
+      entry_signals: n.entry_signals,
     })),
     l0: (topology.l0_short_circuit || []).map((r) => ({
       id: r.id,
@@ -122,9 +124,9 @@ function renderHuman(topology, args) {
     out.push(`${c.id}  ${c.name}  ${c.hops.join(' → ')}`);
   }
 
-  out.push(`## 成员（${catalog.members.length}）`);
-  for (const m of catalog.members) {
-    out.push(`${m.id}  ${m.responsibility}  信号: ${m.entry_signals.join(' / ')}`);
+  out.push(`## 节点（${catalog.nodes.length}）`);
+  for (const n of catalog.nodes) {
+    out.push(`${n.id}  ${n.responsibility}  信号: ${n.entry_signals.join(' / ')}`);
   }
 
   out.push(`## L0 短路（${catalog.l0.length}）`);

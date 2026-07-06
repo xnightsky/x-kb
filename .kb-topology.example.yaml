@@ -5,7 +5,7 @@
 #
 # 顶层键语义：
 #   version          — schema 版本号
-#   members          — 9 个成员 skill：进入信号 / 读写性质 / 约束维度（不含 kb-routing 调度器本身）
+#   nodes            — 多态节点（本期仅 kind:skill 的 9 个成员 skill）：进入信号 / 读写性质 / 约束维度 / kind / ref
 #   edges            — 跨 skill handoff 边 + payload 关键字段名
 #   chains           — ≥2 跳的链路模板（从 kb-routing 链谱与常见组合编译）
 #   l0_short_circuit — L0 不触发 KB 的机械判据表
@@ -16,10 +16,12 @@
 #
 # scenarios 顺序即匹配优先级，调整顺序=改变路由行为，须过 check 回归。
 
-version: 1
+version: 2
 
-members:
+nodes:
   kb-recall:
+    kind: skill
+    ref: kb-recall
     responsibility: 读内部状态：规则/面板/计划/决策/边界
     io: read-only
     constraint_dimension: depth L0-L4
@@ -35,6 +37,8 @@ members:
       - domain-understand
 
   kb-plan:
+    kind: skill
+    ref: kb-plan
     responsibility: 写计划/TODO/Evidence/路线图；方向综合
     io: write-constructive
     constraint_dimension: storage-policy
@@ -50,6 +54,8 @@ members:
       - retrospective
 
   kb-websearch:
+    kind: skill
+    ref: kb-websearch
     responsibility: KB 层 web 检索：research-first + 信源校准 + 跳过留痕
     io: read-optional-write
     constraint_dimension: source-grade S1-S3
@@ -59,6 +65,8 @@ members:
     sub_modes: []
 
   kb-ext-deepwiki:
+    kind: skill
+    ref: kb-ext-deepwiki
     responsibility: 薄皮源：已锁定 GitHub 仓库/包深读（MCP）
     io: read-optional-write
     constraint_dimension: manifest-hard-switch + source-grade
@@ -67,6 +75,8 @@ members:
     sub_modes: []
 
   kb-ext-context7:
+    kind: skill
+    ref: kb-ext-context7
     responsibility: 薄皮源：已知库文档片段/函数签名速查（MCP）
     io: read-optional-write
     constraint_dimension: manifest-hard-switch + source-grade
@@ -76,6 +86,8 @@ members:
     sub_modes: []
 
   kb-ext-notion:
+    kind: skill
+    ref: kb-ext-notion
     responsibility: 薄皮源：Notion 私库（cli:ntn，提交默认关闭）
     io: read-optional-write
     constraint_dimension: manifest-hard-switch + source-grade
@@ -84,6 +96,8 @@ members:
     sub_modes: []
 
   kb-curate:
+    kind: skill
+    ref: kb-curate
     responsibility: 清理：合并/归档/瘦身（scan→propose→execute）
     io: write-destructive-gated
     constraint_dimension: approval-gate
@@ -97,6 +111,8 @@ members:
       - execute
 
   kb-doctor:
+    kind: skill
+    ref: kb-doctor
     responsibility: 诊断：一致性/路由结构/源可用性/账实漂移，风险分级
     io: read-only
     constraint_dimension: risk-tier
@@ -109,6 +125,8 @@ members:
       - followup
 
   kb-memory:
+    kind: skill
+    ref: kb-memory
     responsibility: 项目教训层：读/写/校准踩过的坑
     io: read-write-calibrate-gated
     constraint_dimension: thin-index + lesson-files
@@ -162,7 +180,7 @@ edges:
       - scan_candidates
 
   - from: kb-routing
-    to: members
+    to: nodes
     kind: dispatch
     payload_fields:
       - chain_announcement

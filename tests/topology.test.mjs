@@ -41,7 +41,7 @@ const bad = (n, e) => { fail++; console.log(`FAIL ${n}: ${e.message}`); };
 try {
   const result = loadTopology();
   assert.equal(result.ok, true, result.errors.join('; '));
-  assert.equal(Object.keys(result.data.members).length, 9);
+  assert.equal(Object.keys(result.data.nodes).length, 9);
   ok('loadTopology 默认回退加载 .kb-topology.example.yaml schema 通过');
 } catch (e) { bad('load repo topology', e); }
 
@@ -66,7 +66,7 @@ try {
 try {
   const dir = mkdtempSync(join(tmpdir(), 'kb-topology-malformed-'));
   const badPath = join(dir, 'custom-test-file.yaml');
-  writeFileSync(badPath, 'members:\n  - [unclosed\n');
+  writeFileSync(badPath, 'nodes:\n  - [unclosed\n');
   const result = loadTopology(badPath);
   assert.equal(result.ok, false);
   assert.equal(result.malformed, true);
@@ -77,23 +77,24 @@ try {
 // 5. schema 校验：缺成员
 try {
   const errors = validateTopologySchema({
-    version: 1,
-    members: { 'kb-recall': {} },
+    version: 2,
+    nodes: { 'kb-recall': {} },
     edges: [],
     chains: [{ id: 'x', hops: ['a', 'b'] }],
     l0_short_circuit: [],
     scenarios: new Array(13).fill({ id: 's' }),
     human_gates: [{ skill: 'kb-curate', stage: 'execute', overridable: false }],
   });
-  assert.ok(errors.some((e) => e.includes('members 缺少成员')));
-  ok('validateTopologySchema 缺成员报错');
+  assert.ok(errors.some((e) => e.includes('nodes 缺少节点')));
+  ok('validateTopologySchema 缺节点报错');
 } catch (e) { bad('schema missing member', e); }
 
 // 6. human_gates overridable 必须为 false
 try {
   const errors = validateTopologySchema({
-    version: 1,
-    members: Object.fromEntries(MEMBER_IDS.map((id) => [id, {
+    version: 2,
+    nodes: Object.fromEntries(MEMBER_IDS.map((id) => [id, {
+      kind: 'skill', ref: id,
       responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [],
     }])),
     edges: [],
@@ -127,7 +128,7 @@ try {
 try {
   const topology = parseTopology(exampleTopologyPath);
   const broken = structuredClone(topology);
-  delete broken.members['kb-memory'];
+  delete broken.nodes['kb-memory'];
   const issues = reconcileTopology(broken, {
     readme: readFileSync(join(kbRoot, 'README.md'), 'utf-8'),
     chainsDoc: readFileSync(join(kbRoot, 'kb-routing', 'references', 'routing-topology-and-chains.md'), 'utf-8'),
