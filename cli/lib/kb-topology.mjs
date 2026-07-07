@@ -15,6 +15,18 @@ import { resolve, join } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { findRepoRoot, repoRoot } from './kb-manifest.mjs';
 
+/** 虚拟 hop 节点白名单（与 kb-topology-validate.mjs VIRTUAL_HOP_NODES 同步） */
+const VIRTUAL_HOP_NODES = new Set([
+  'external-sources',
+  'external-sources-cross',
+  'comparison-matrix',
+  'business-implement',
+  'business-fix',
+  'business-spike',
+  'persist',
+  'kb-routing',
+]);
+
 /** `.kb-topology.yaml`（运行时实体，gitignored）在宿主仓库根的绝对路径 */
 export const topologyPath = resolve(repoRoot, '.kb-topology.yaml');
 
@@ -79,34 +91,79 @@ export function validateTopologySchema(data) {
 
   const nodes = root.nodes;
   if (nodes && typeof nodes === 'object') {
-    const knownKinds = ['skill'];
+    const knownKinds = ['skill', 'prompt', 'kb', 'script'];
     /** @type {Record<string, unknown>} */
     const nodeMap = /** @type {Record<string, unknown>} */ (nodes);
     for (const id of MEMBER_IDS) {
       if (!(id in nodeMap)) errors.push(`nodes 缺少节点: ${id}`);
     }
     for (const id of Object.keys(nodeMap)) {
-      if (!MEMBER_IDS.includes(id)) errors.push(`nodes 含未知节点: ${id}`);
       const n = nodeMap[id];
       if (!n || typeof n !== 'object') continue;
       /** @type {Record<string, unknown>} */
       const entry = /** @type {Record<string, unknown>} */ (n);
       if (!('kind' in entry)) {
         errors.push(`nodes.${id} 缺少字段: kind`);
-      } else if (!knownKinds.includes(String(entry.kind))) {
-        errors.push(`nodes.${id} kind 非法: ${String(entry.kind)}（合法值: ${knownKinds.join(', ')}）`);
+        continue;
       }
-      if (entry.kind === 'skill' && entry.ref !== id) {
-        errors.push(`nodes.${id} ref 必须等于自身 id（期望 ${id}，当前: ${String(entry.ref)}）`);
+      const kind = String(entry.kind);
+      if (!knownKinds.includes(kind)) {
+        errors.push(`nodes.${id} kind 非法: ${kind}（合法值: ${knownKinds.join(', ')}）`);
+        continue;
       }
-      for (const field of ['responsibility', 'io', 'constraint_dimension', 'entry_signals']) {
-        if (!(field in entry)) errors.push(`nodes.${id} 缺少字段: ${field}`);
+
+      if (kind === 'skill') {
+        if (entry.ref !== id) {
+          errors.push(`nodes.${id} ref 必须等于自身 id（期望 ${id}，当前: ${String(entry.ref)}）`);
+        }
+        for (const field of ['responsibility', 'io', 'constraint_dimension', 'entry_signals']) {
+          if (!(field in entry)) errors.push(`nodes.${id} 缺少字段: ${field}`);
+        }
+      } else if (kind === 'prompt') {
+        if (!entry.payload || String(entry.payload).trim() === '') {
+          errors.push(`nodes.${id} kind:prompt 缺少或为空: payload`);
+        }
+      } else if (kind === 'kb') {
+        if (!entry.source || String(entry.source).trim() === '') {
+          errors.push(`nodes.${id} kind:kb 缺少或为空: source`);
+        }
+      } else if (kind === 'script') {
+        if (!entry.run || String(entry.run).trim() === '') {
+          errors.push(`nodes.${id} kind:script 缺少或为空: run`);
+        }
+      }
+
+      // gate 仅 script 可带
+      if ('gate' in entry && kind !== 'script') {
+        errors.push(`nodes.${id} gate 仅允许 kind:script，当前 kind:${kind}`);
+      }
+      if (entry.gate === true) {
+        if (!entry.enforce || !['soft', 'hook'].includes(String(entry.enforce))) {
+          errors.push(`nodes.${id} gate:true 但 enforce 缺失或非法（须为 soft 或 hook）`);
+        }
       }
     }
   }
 
-  if (Array.isArray(root.scenarios) && root.scenarios.length !== 13) {
-    errors.push(`scenarios 必须为 13 条，当前: ${root.scenarios.length}`);
+  if (Array.isArray(root.scenarios)) {
+    // 收集所有 node id、chains id 与虚拟 hop 节点供 chain 引用校验
+    const allNodeIds = new Set(Object.keys(/** @type {Record<string,unknown>} */ (root.nodes || {})));
+    const allChainIds = new Set((root.chains || []).map((c) => c?.id).filter(Boolean));
+
+    for (const s of root.scenarios) {
+      if (!s.signal || typeof s.signal !== 'string' || String(s.signal).trim() === '') {
+        errors.push(`scenarios.${s?.id ?? '?'} signal 必须为非空字符串`);
+      }
+      if (!Array.isArray(s.chain) || s.chain.length === 0) {
+        errors.push(`scenarios.${s?.id ?? '?'} chain 必须为非空数组`);
+      } else {
+        for (const cid of s.chain) {
+          if (!allNodeIds.has(cid) && !allChainIds.has(cid) && !VIRTUAL_HOP_NODES.has(cid)) {
+            errors.push(`scenarios.${s?.id ?? '?'} chain 成员 ${cid} 未声明（不在 nodes、chains 或虚拟节点列表中）`);
+          }
+        }
+      }
+    }
   }
 
   if (Array.isArray(root.chains)) {
@@ -119,9 +176,13 @@ export function validateTopologySchema(data) {
   }
 
   if (Array.isArray(root.human_gates)) {
+    const validEnforce = new Set(['soft', 'hook']);
     for (const g of root.human_gates) {
       if (g.overridable !== false) {
         errors.push(`human_gates ${g.skill}.${g.stage} 须标记 overridable: false`);
+      }
+      if (!g.enforce || !validEnforce.has(String(g.enforce))) {
+        errors.push(`human_gates ${g.skill}.${g.stage} enforce 缺失或非法（须为 soft 或 hook）`);
       }
     }
   }

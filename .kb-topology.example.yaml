@@ -139,6 +139,18 @@ nodes:
       - capture
       - calibrate
 
+  # —— 以下为 schema v2 演示节点 ——
+  # 展示三种新 kind，供消费者参考扩展；可删除或替换，不含宿主专属信息。
+  doc-review:
+    kind: prompt
+    payload: "请根据项目规范审查以下文档：检查一致性、术语统一性、格式规范。"
+
+  health-check:
+    kind: script
+    run: node cli/kb-check-topology.mjs
+    gate: true
+    enforce: soft
+
 edges:
   - from: kb-recall
     to: external-sources
@@ -337,6 +349,7 @@ scenarios:
   - id: implement-feature
     label: 实现功能
     category: 任务型
+    signal: 用户说「新增/实现/开发」
     signals:
       - add
       - create
@@ -346,12 +359,15 @@ scenarios:
       - 实现
       - 开发
     route_to: kb-plan
+    chain:
+      - kb-plan
     sub_mode: null
     default_depth: L2
 
   - id: tech-selection
     label: 技术选型 / 调研
     category: 任务型
+    signal: 用户说「用什么/选哪个/调研/搜索」
     signals:
       - 用什么
       - 选哪个
@@ -365,12 +381,15 @@ scenarios:
       - 查找
       - research
     route_to: kb-websearch
+    chain:
+      - kb-websearch
     sub_mode: null
     default_depth: E1
 
   - id: write-plan
     label: 写执行计划
     category: 任务型
+    signal: 用户说「写计划/拆分/TODO」
     signals:
       - 计划
       - 拆分
@@ -378,12 +397,15 @@ scenarios:
       - 步骤
       - TODO
     route_to: kb-plan
+    chain:
+      - kb-plan
     sub_mode: plan-write
     default_depth: L2
 
   - id: fix-bug
     label: 修 Bug
     category: 任务型
+    signal: 用户说「报错/bug/fix/crash」
     signals:
       - fix
       - bug
@@ -392,12 +414,15 @@ scenarios:
       - crash
       - error
     route_to: kb-recall
+    chain:
+      - kb-recall
     sub_mode: null
     default_depth: L1
 
   - id: root-cause
     label: 根因分析
     category: 分析型
+    signal: 用户说「为什么/根因/排查」
     signals:
       - 为什么
       - 根因
@@ -405,12 +430,15 @@ scenarios:
       - 原因
       - 怎么回事
     route_to: kb-recall
+    chain:
+      - kb-recall
     sub_mode: history-trace
     default_depth: L3
 
   - id: risk-assessment
     label: 风险评估
     category: 分析型
+    signal: 用户说「风险/影响范围/会不会」
     signals:
       - 风险
       - 影响范围
@@ -418,24 +446,30 @@ scenarios:
       - 安全吗
       - 破坏
     route_to: kb-recall
+    chain:
+      - kb-recall
     sub_mode: domain-understand
     default_depth: L2
 
   - id: solution-comparison
     label: 方案评估 / 对比
     category: 分析型
+    signal: 用户说「哪个方案好/trade-off」
     signals:
       - 哪个方案好
       - trade-off
       - 优劣
       - 对比方案
     route_to: kb-routing
+    chain:
+      - kb-routing
     sub_mode: comparison
     default_depth: E2
 
   - id: stage-summary
     label: 阶段总结 / 收口
     category: 报告型
+    signal: 用户说「总结/收口/汇报」
     signals:
       - 总结
       - 收口
@@ -443,12 +477,15 @@ scenarios:
       - 阶段完成
       - 交付
     route_to: kb-plan
+    chain:
+      - kb-plan
     sub_mode: stage-summary
     default_depth: L2
 
   - id: retrospective
     label: 复盘 / 教训
     category: 报告型
+    signal: 用户说「复盘/回顾/教训」
     signals:
       - 复盘
       - 回顾
@@ -456,23 +493,29 @@ scenarios:
       - 反思
       - 下次
     route_to: kb-plan
+    chain:
+      - kb-plan
     sub_mode: retrospective
     default_depth: L3
 
   - id: boundary-sense
     label: 进入新模块 / 边界
     category: 感知型
+    signal: 用户说「进入新目录/demos/packages」
     signals:
       - 进入新目录
       - demos
       - packages
     route_to: kb-recall
+    chain:
+      - kb-recall
     sub_mode: boundary-sense
     default_depth: L1
 
   - id: confidence-check
     label: 出现「可能/大概」
     category: 感知型
+    signal: 用户说「可能/大概/不确定」
     signals:
       - 可能
       - 大概
@@ -480,24 +523,30 @@ scenarios:
       - 应该是
       - 如果没记错
     route_to: kb-recall
+    chain:
+      - kb-recall
     sub_mode: confidence-check
     default_depth: L1
 
   - id: roadmap
     label: 方向类元问题
     category: 方向型
+    signal: 用户说「先做什么/优先级/下一步」
     signals:
       - 先做什么
       - 以后做什么
       - 优先级
       - 下一步
     route_to: kb-plan
+    chain:
+      - kb-plan
     sub_mode: roadmap
     default_depth: null
 
   - id: curate-maintenance
     label: 清理/瘦身/合并文档
     category: 维护型
+    signal: 用户说「清理/瘦身/合并文档」
     signals:
       - 清理
       - 瘦身
@@ -505,21 +554,44 @@ scenarios:
       - 去冗余
       - 文档烂了
     route_to: kb-curate
+    chain:
+      - kb-curate
     sub_mode: scan
     default_depth: L2
+
+  # —— schema 演示场景：展示 signal + chain 引用新 kind 节点 ——
+  # 消费者可根据需要删除或替换信号词与 chain 成员。
+  - id: doc-health-check
+    label: 文档健康检查（示例）
+    category: 维护型
+    signal: 用户说「文档体检/健康检查/文档质量」
+    signals:
+      - 文档体检
+      - 文档健康
+      - 文档质量
+    route_to: health-check
+    chain:
+      - doc-review
+      - health-check
+    sub_mode: null
+    default_depth: L1
 
 human_gates:
   - skill: kb-curate
     stage: propose
     overridable: false
+    enforce: soft
     note: 清理提案须人发起，任何路径不可绕过
 
   - skill: kb-curate
     stage: execute
     overridable: false
+    enforce: soft
     note: 破坏性写改须人逐项批准
 
   - skill: kb-memory
     stage: calibrate
     overridable: false
+    enforce: soft
     note: 记忆校准/破坏性写改须人批
+

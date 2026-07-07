@@ -41,7 +41,7 @@ const bad = (n, e) => { fail++; console.log(`FAIL ${n}: ${e.message}`); };
 try {
   const result = loadTopology();
   assert.equal(result.ok, true, result.errors.join('; '));
-  assert.equal(Object.keys(result.data.nodes).length, 9);
+  assert.equal(Object.keys(result.data.nodes).length, 11);
   ok('loadTopology 默认回退加载 .kb-topology.example.yaml schema 通过');
 } catch (e) { bad('load repo topology', e); }
 
@@ -82,8 +82,8 @@ try {
     edges: [],
     chains: [{ id: 'x', hops: ['a', 'b'] }],
     l0_short_circuit: [],
-    scenarios: new Array(13).fill({ id: 's' }),
-    human_gates: [{ skill: 'kb-curate', stage: 'execute', overridable: false }],
+    scenarios: [{ id: 's', signal: 'test', chain: ['kb-recall'] }],
+    human_gates: [{ skill: 'kb-curate', stage: 'execute', overridable: false, enforce: 'soft' }],
   });
   assert.ok(errors.some((e) => e.includes('nodes 缺少节点')));
   ok('validateTopologySchema 缺节点报错');
@@ -100,12 +100,140 @@ try {
     edges: [],
     chains: [{ id: 'x', hops: ['a', 'b'] }],
     l0_short_circuit: [{ id: 'mechanical' }],
-    scenarios: new Array(13).fill({ id: 's', route_to: 'kb-plan' }),
-    human_gates: [{ skill: 'kb-curate', stage: 'execute', overridable: true }],
+    scenarios: [{ id: 's', signal: 'test', chain: ['kb-recall'] }],
+    human_gates: [{ skill: 'kb-curate', stage: 'execute', overridable: true, enforce: 'soft' }],
   });
   assert.ok(errors.some((e) => e.includes('overridable: false')));
   ok('validateTopologySchema 闸门 overridable 必须为 false');
 } catch (e) { bad('schema human gates', e); }
+
+// 12. human_gates enforce 缺失报错
+try {
+  const errors = validateTopologySchema({
+    version: 2,
+    nodes: Object.fromEntries(MEMBER_IDS.map((id) => [id, {
+      kind: 'skill', ref: id,
+      responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [],
+    }])),
+    edges: [],
+    chains: [{ id: 'x', hops: ['a', 'b'] }],
+    l0_short_circuit: [{ id: 'mechanical' }],
+    scenarios: [{ id: 's', signal: 'test', chain: ['kb-recall'] }],
+    human_gates: [{ skill: 'kb-curate', stage: 'execute', overridable: false }],
+  });
+  assert.ok(errors.some((e) => e.includes('enforce')));
+  ok('validateTopologySchema human_gates 缺 enforce 报错');
+} catch (e) { bad('schema human gates enforce', e); }
+
+// 13. kind:prompt 缺 payload 报错
+try {
+  const errors = validateTopologySchema({
+    version: 2,
+    nodes: Object.fromEntries([...MEMBER_IDS.map((id) => [id, {
+      kind: 'skill', ref: id,
+      responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [],
+    }]), ['test-prompt', { kind: 'prompt' }]]),
+    edges: [],
+    chains: [{ id: 'x', hops: ['a', 'b'] }],
+    l0_short_circuit: [{ id: 'mechanical' }],
+    scenarios: [{ id: 's', signal: 'test', chain: ['kb-recall'] }],
+    human_gates: [{ skill: 'kb-curate', stage: 'execute', overridable: false, enforce: 'soft' }],
+  });
+  assert.ok(errors.some((e) => e.includes('payload')));
+  ok('validateTopologySchema kind:prompt 缺 payload 报错');
+} catch (e) { bad('schema prompt missing payload', e); }
+
+// 14. kind:script 缺 run 报错
+try {
+  const errors = validateTopologySchema({
+    version: 2,
+    nodes: Object.fromEntries([...MEMBER_IDS.map((id) => [id, {
+      kind: 'skill', ref: id,
+      responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [],
+    }]), ['test-script', { kind: 'script', gate: true, enforce: 'soft' }]]),
+    edges: [],
+    chains: [{ id: 'x', hops: ['a', 'b'] }],
+    l0_short_circuit: [{ id: 'mechanical' }],
+    scenarios: [{ id: 's', signal: 'test', chain: ['kb-recall'] }],
+    human_gates: [{ skill: 'kb-curate', stage: 'execute', overridable: false, enforce: 'soft' }],
+  });
+  assert.ok(errors.some((e) => e.includes('run')));
+  ok('validateTopologySchema kind:script 缺 run 报错');
+} catch (e) { bad('schema script missing run', e); }
+
+// 15. script gate:true 但无 enforce 报错
+try {
+  const errors = validateTopologySchema({
+    version: 2,
+    nodes: Object.fromEntries([...MEMBER_IDS.map((id) => [id, {
+      kind: 'skill', ref: id,
+      responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [],
+    }]), ['test-gate', { kind: 'script', run: 'echo hi', gate: true }]]),
+    edges: [],
+    chains: [{ id: 'x', hops: ['a', 'b'] }],
+    l0_short_circuit: [{ id: 'mechanical' }],
+    scenarios: [{ id: 's', signal: 'test', chain: ['kb-recall'] }],
+    human_gates: [{ skill: 'kb-curate', stage: 'execute', overridable: false, enforce: 'soft' }],
+  });
+  assert.ok(errors.some((e) => e.includes('enforce')));
+  ok('validateTopologySchema gate:true 无 enforce 报错');
+} catch (e) { bad('schema gate no enforce', e); }
+
+// 16. enforce 非法值报错
+try {
+  const errors = validateTopologySchema({
+    version: 2,
+    nodes: Object.fromEntries([...MEMBER_IDS.map((id) => [id, {
+      kind: 'skill', ref: id,
+      responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [],
+    }]), ['test-bad-enforce', { kind: 'script', run: 'echo hi', gate: true, enforce: 'hard' }]]),
+    edges: [],
+    chains: [{ id: 'x', hops: ['a', 'b'] }],
+    l0_short_circuit: [{ id: 'mechanical' }],
+    scenarios: [{ id: 's', signal: 'test', chain: ['kb-recall'] }],
+    human_gates: [{ skill: 'kb-curate', stage: 'execute', overridable: false, enforce: 'soft' }],
+  });
+  assert.ok(errors.some((e) => e.includes('enforce')));
+  ok('validateTopologySchema enforce 非法值（hard）报错');
+} catch (e) { bad('schema enforce invalid', e); }
+
+// 17. chain 引用未知 node 报错
+try {
+  const errors = validateTopologySchema({
+    version: 2,
+    nodes: Object.fromEntries([...MEMBER_IDS.map((id) => [id, {
+      kind: 'skill', ref: id,
+      responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [],
+    }])]),
+    edges: [],
+    chains: [{ id: 'x', hops: ['a', 'b'] }],
+    l0_short_circuit: [{ id: 'mechanical' }],
+    scenarios: [{ id: 's', signal: 'test', chain: ['nonexistent-node'] }],
+    human_gates: [{ skill: 'kb-curate', stage: 'execute', overridable: false, enforce: 'soft' }],
+  });
+  assert.ok(errors.some((e) => e.includes('nonexistent-node')));
+  ok('validateTopologySchema chain 引用未知节点报错');
+} catch (e) { bad('schema chain unknown ref', e); }
+
+// 18. 含新 kind 的正例：prompt + script 节点通过校验
+try {
+  const errors = validateTopologySchema({
+    version: 2,
+    nodes: Object.fromEntries([...MEMBER_IDS.map((id) => [id, {
+      kind: 'skill', ref: id,
+      responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [],
+    }]), ['my-prompt', { kind: 'prompt', payload: '审查文本' }],
+      ['my-script', { kind: 'script', run: 'node test.js', gate: true, enforce: 'hook' }],
+    ]),
+    edges: [],
+    chains: [{ id: 'x', hops: ['a', 'b'] }],
+    l0_short_circuit: [{ id: 'mechanical' }],
+    scenarios: [{ id: 's', signal: 'test', chain: ['my-prompt', 'my-script'] }],
+    human_gates: [{ skill: 'kb-curate', stage: 'execute', overridable: false, enforce: 'soft' }],
+  });
+  assert.equal(errors.length, 0, errors.join('; '));
+  ok('validateTopologySchema 新 kind（prompt+script）正例通过');
+} catch (e) { bad('schema new kinds positive', e); }
 
 // 7. 对账逻辑：当前仓库文档镜像应一致
 try {

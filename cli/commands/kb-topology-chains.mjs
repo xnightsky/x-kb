@@ -126,7 +126,7 @@ function renderHuman(topology, args) {
 
   out.push(`## 节点（${catalog.nodes.length}）`);
   for (const n of catalog.nodes) {
-    out.push(`${n.id}  ${n.responsibility}  信号: ${n.entry_signals.join(' / ')}`);
+    out.push(`${n.id}  ${n.responsibility ?? '—'}  信号: ${(n.entry_signals ?? []).join(' / ') || '—'}`);
   }
 
   out.push(`## L0 短路（${catalog.l0.length}）`);

@@ -106,11 +106,13 @@ export function reconcileTopology(topology, sources) {
 
   const readmeScenarios = extractScenariosFromReadme(sources.readme);
   const topoScenarios = topology.scenarios ?? [];
-  if (readmeScenarios.length !== 13) {
-    issues.push(`README 场景速查表行数异常: ${readmeScenarios.length}（期望 13）`);
+  // 13 路由场景 + 1 schema 演示场景
+  const EXPECTED_SCENARIOS = 14;
+  if (readmeScenarios.length !== EXPECTED_SCENARIOS) {
+    issues.push(`README 场景速查表行数异常: ${readmeScenarios.length}（期望 ${EXPECTED_SCENARIOS}）`);
   }
-  if (topoScenarios.length !== 13) {
-    issues.push(`topology.scenarios 行数: ${topoScenarios.length}（期望 13）`);
+  if (topoScenarios.length !== EXPECTED_SCENARIOS) {
+    issues.push(`topology.scenarios 行数: ${topoScenarios.length}（期望 ${EXPECTED_SCENARIOS}）`);
   }
   for (let i = 0; i < Math.min(readmeScenarios.length, topoScenarios.length); i++) {
     const r = readmeScenarios[i];

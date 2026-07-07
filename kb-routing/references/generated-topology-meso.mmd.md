@@ -29,4 +29,5 @@ flowchart TD
   ___ --> roadmap["方向类元问题<br/>→ kb-plan<br/>子模式 roadmap · 深度 —"]
   intent --> ___["维护型"]
   ___ --> curate_maintenance["清理/瘦身/合并文档<br/>→ kb-curate<br/>子模式 scan · 深度 L2"]
+  ___ --> doc_health_check["文档健康检查（示例）<br/>→ health-check<br/>子模式 — · 深度 L1"]
 ```
