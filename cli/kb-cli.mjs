@@ -15,6 +15,7 @@
  *   node cli/kb-cli.mjs scenarios [--json]                        （场景菜单，仅 id+signal 省 token）
  *   node cli/kb-cli.mjs scenario <id> [--json] [--print]          （单场景定位→吐编排链）
  *   node cli/kb-cli.mjs run-node <id>                              （执行族节点执行器）
+ *   node cli/kb-cli.mjs attention [--status] [--json]                  （hook 载荷决策入口）
  */
 
 import { dirname, resolve } from 'node:path';
@@ -40,7 +41,8 @@ if (!cmd || cmd === '--help' || cmd === '-h') {
   chain      配置链谱模板（add/edit/rm；写 .kb-topology.yaml → 自动 validate → 自动 render）
   scenarios  场景菜单（仅 id+signal，省 token；供 hook 注入）
   scenario   按 id 精确取一个场景，吐编排链（每节点标注 kind 及披露/执行）
-  run-node   执行族节点：以 shell 跑其 run 命令，输出结果与 pass/fail`);
+  run-node   执行族节点：以 shell 跑其 run 命令，输出结果与 pass/fail
+  attention   hook 载荷决策入口：空闲→场景菜单 / 有实例僵住→催办 pump（只读，不写 sync）`);
   process.exit(0);
 }
 
@@ -99,5 +101,12 @@ if (cmd === 'run-node') {
   process.exit(runNodeCli(filteredRest));
 }
 
-console.error(`[kb-cli] 未知子命令: ${cmd}；可用: validate / render / resolve / flow / chains / chain / scenarios / scenario / run-node`);
+if (cmd === 'attention') {
+  // attention 属只读，不写 sync 标记
+  const { runAttentionCli } = await import('./commands/kb-topology-attention.mjs');
+  const statusFiltered = filteredRest.filter((a) => a !== '--status');
+  process.exit(runAttentionCli(statusFiltered, { wantJson }));
+}
+
+console.error(`[kb-cli] 未知子命令: ${cmd}；可用: validate / render / resolve / flow / chains / chain / scenarios / scenario / run-node / attention`);
 process.exit(1);

@@ -8,7 +8,7 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync, mkdtempSync, rmSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdtempSync, rmSync, existsSync, mkdirSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -37,6 +37,7 @@ import { buildChainsCatalog } from '../cli/commands/kb-topology-chains.mjs';
 import { runChainConfigCli } from '../cli/commands/kb-topology-config.mjs';
 import { runScenariosCli, runScenarioCli } from '../cli/commands/kb-topology-scenarios.mjs';
 import { runNodeCli } from '../cli/commands/kb-topology-run-node.mjs';
+import { runAttentionCli, ATTENTION_STALL_MS } from '../cli/commands/kb-topology-attention.mjs';
 import { stringify as stringifyYaml } from 'yaml';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -547,6 +548,137 @@ try {
   rmSync(dir, { recursive: true, force: true });
   ok('run-node gate 失败含强披露「闸未过」');
 } catch (e) { bad('run-node gate fail', e); }
+
+// 33) attention --json 空闲→menu 模式
+// 空 KB_FLOW_DIR 下无实例 -> menu 模式
+const runAttentionMenuTest = () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kbattention-menu-' + Date.now() + '-'));
+  const session = 'menutest';
+  const origFlowDir = process.env.KB_FLOW_DIR;
+  const origSession = process.env.KB_FLOW_SESSION;
+  process.env.KB_FLOW_DIR = dir;
+  process.env.KB_FLOW_SESSION = session;
+  try {
+    const outputs = [];
+    const oldLog = console.log;
+    console.log = (...a) => outputs.push(a.join(' '));
+    const code = runAttentionCli([], { wantJson: true });
+    console.log = oldLog;
+    assert.equal(code, 0);
+    const j = JSON.parse(outputs[0]);
+    assert.equal(j.mode, 'menu');
+    assert.ok(Array.isArray(j.menu));
+    assert.ok(j.menu.length > 0);
+    assert.ok(j.menu.every((e) => typeof e.id === 'string' && typeof e.signal === 'string'));
+    ok('attention --json 空闲→menu 模式 mode==="menu"');
+  } finally {
+    process.env.KB_FLOW_DIR = origFlowDir;
+    process.env.KB_FLOW_SESSION = origSession;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+try { runAttentionMenuTest(); } catch (e) { bad('attention menu json', e); }
+
+// 34) attention --json 存在僵实例→nudge 模式
+// 造 fixture 实例文件，mtime 调至超阈值触发停滞
+const runAttentionNudgeTest = () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kbattention-nudge-' + Date.now() + '-'));
+  const session = 'nudgetest';
+  const fixtureDir = join(dir, session);
+  mkdirSync(fixtureDir, { recursive: true });
+  // 写一个实例状态文件
+  const statePayload = JSON.stringify({
+    chain: [{ node: 'kb-recall', status: 'current' }, { node: 'kb-plan', status: 'pending' }],
+    cursor: 0,
+  });
+  writeFileSync(join(fixtureDir, 'stuck-chain.json'), statePayload, 'utf-8');
+  // 把 mtime 调到超阈值
+  const past = new Date(Date.now() - ATTENTION_STALL_MS - 60000);
+  utimesSync(join(fixtureDir, 'stuck-chain.json'), past, past);
+
+  const origFlowDir = process.env.KB_FLOW_DIR;
+  const origSession = process.env.KB_FLOW_SESSION;
+  process.env.KB_FLOW_DIR = dir;
+  process.env.KB_FLOW_SESSION = session;
+  try {
+    const outputs = [];
+    const oldLog = console.log;
+    console.log = (...a) => outputs.push(a.join(' '));
+    const code = runAttentionCli([], { wantJson: true });
+    console.log = oldLog;
+    assert.equal(code, 0);
+    const j = JSON.parse(outputs[0]);
+    assert.equal(j.mode, 'nudge');
+    assert.ok(Array.isArray(j.instances));
+    assert.equal(j.instances.length, 1);
+    assert.equal(j.instances[0].name, 'stuck-chain');
+    // 确认 mtimeMs 是数字且代表旧时间
+    assert.ok(typeof j.instances[0].mtimeMs === 'number');
+    assert.ok(j.instances[0].mtimeMs < Date.now() - ATTENTION_STALL_MS);
+    ok('attention --json 僵实例→nudge 模式 mode==="nudge" 含实例列表');
+  } finally {
+    process.env.KB_FLOW_DIR = origFlowDir;
+    process.env.KB_FLOW_SESSION = origSession;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+try { runAttentionNudgeTest(); } catch (e) { bad('attention nudge json', e); }
+
+// 35) attention 非 JSON nudge 输出含实例名
+// 与 34 相同 fixture 但无 --json
+const runAttentionNudgeHumanTest = () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kbattention-nudge-h-' + Date.now() + '-'));
+  const session = 'nudgehumantest';
+  const fixtureDir = join(dir, session);
+  mkdirSync(fixtureDir, { recursive: true });
+  writeFileSync(join(fixtureDir, 'stuck-human.json'), JSON.stringify({
+    chain: [{ node: 'kb-websearch', status: 'current' }],
+    cursor: 0,
+  }), 'utf-8');
+  const past = new Date(Date.now() - ATTENTION_STALL_MS - 60000);
+  utimesSync(join(fixtureDir, 'stuck-human.json'), past, past);
+
+  const origFlowDir = process.env.KB_FLOW_DIR;
+  const origSession = process.env.KB_FLOW_SESSION;
+  process.env.KB_FLOW_DIR = dir;
+  process.env.KB_FLOW_SESSION = session;
+  try {
+    const outputs = [];
+    const oldLog = console.log;
+    console.log = (...a) => outputs.push(a.join(' '));
+    const code = runAttentionCli([], { wantJson: false });
+    console.log = oldLog;
+    assert.equal(code, 0);
+    const allText = outputs.join('\n');
+    assert.match(allText, /停滞/);
+    assert.match(allText, /stuck-human/);
+    assert.match(allText, /next\/amend/);
+    ok('attention 非 JSON nudge 输出含实例名与 next/amend 提示');
+  } finally {
+    process.env.KB_FLOW_DIR = origFlowDir;
+    process.env.KB_FLOW_SESSION = origSession;
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+try { runAttentionNudgeHumanTest(); } catch (e) { bad('attention nudge human', e); }
+
+// 36) attention CLI 入口（进程级别测试）——空闲→menu
+const runAttentionCliMenuTest = () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kbattention-cli-' + Date.now() + '-'));
+  const session = 'climenutest';
+  const env = { ...process.env, KB_FLOW_DIR: dir, KB_FLOW_SESSION: session };
+  try {
+    const r = spawnSync(process.execPath, [cli, 'attention', '--json'], { encoding: 'utf-8', env });
+    assert.equal(r.status, 0, r.stderr);
+    const j = JSON.parse(r.stdout);
+    assert.equal(j.mode, 'menu');
+    assert.ok(Array.isArray(j.menu));
+    ok('attention CLI --json 进程级空闲→menu 模式');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+try { runAttentionCliMenuTest(); } catch (e) { bad('attention cli menu', e); }
 
 console.log(`\ncli test: ${pass} ok, ${fail} failed`);
 process.exit(fail > 0 ? 1 : 0);
