@@ -135,7 +135,10 @@ export function resolveRouting(topology, input = {}) {
 
   const { scenario, matched_signal } = hit;
   const depth = policyDepth ?? scenario.default_depth ?? null;
-  const chainTemplate = [scenario.route_to];
+  const chain = (Array.isArray(scenario.chain) && scenario.chain.length > 0)
+    ? scenario.chain
+    : [scenario.route_to];
+  const chainTemplate = [...chain];
 
   return {
     match: true,

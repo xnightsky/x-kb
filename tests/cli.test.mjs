@@ -35,6 +35,9 @@ import { instantiateChainFromTopology } from '../cli/domain/kb-topology-flow.mjs
 import { buildChainsCatalog } from '../cli/commands/kb-topology-chains.mjs';
 
 import { runChainConfigCli } from '../cli/commands/kb-topology-config.mjs';
+import { runScenariosCli, runScenarioCli } from '../cli/commands/kb-topology-scenarios.mjs';
+import { runNodeCli } from '../cli/commands/kb-topology-run-node.mjs';
+import { stringify as stringifyYaml } from 'yaml';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const kbRoot = resolve(__dirname, '..');
@@ -218,6 +221,20 @@ try {
   ok('resolve --json 机器可解析');
 } catch (e) { bad('resolve json', e); }
 
+// 13b. resolve chain_template 使用 scenario.chain（非写死 [route_to]）
+try {
+  const topo = parseTopology();
+  // fix-bug 场景 chain: [kb-recall]，与 route_to 相同
+  const r = resolveRouting(topo, { text: 'fix crash' });
+  assert.equal(r.scenario_id, 'fix-bug');
+  assert.deepEqual(r.chain_template, ['kb-recall']);
+  // doc-health-check 场景 chain: [doc-review, health-check]，多节点
+  const r2 = resolveRouting(topo, { text: '文档体检' });
+  assert.equal(r2.scenario_id, 'doc-health-check');
+  assert.deepEqual(r2.chain_template, ['doc-review', 'health-check']);
+  ok('resolve chain_template 从 scenario.chain 取值');
+} catch (e) { bad('resolve chain_template', e); }
+
 // 14. flow --chain 实例化
 // 经 kb-cli 入口驱动，状态落到临时目录，断言 stdout 含 websearch 与 2 跳。
 try {
@@ -390,6 +407,146 @@ try {
   assert.equal(code2, 1);
   ok('负例：单跳与重复 id');
 } catch (e) { bad('negative add', e); }
+
+// 25) scenarios 菜单：人类可读一行一条 id+signal
+// 验证输出格式与内容完整性。
+try {
+  const topo = parseTopology();
+  const expected = (topo.scenarios ?? []).map((s) => `${s.id}\t${s.signal}`);
+  // 通过 CLI 入口验证
+  const r = runCli(['scenarios']);
+  assert.equal(r.status, 0, r.stderr);
+  const lines = r.stdout.trim().split('\n');
+  assert.equal(lines.length, expected.length);
+  for (let i = 0; i < expected.length; i++) {
+    assert.equal(lines[i], expected[i]);
+  }
+  // 验证 fix-bug 场景存在于菜单
+  assert.ok(lines.some((l) => l.startsWith('fix-bug')));
+  ok('scenarios 菜单一行一条 id+signal');
+} catch (e) { bad('scenarios menu', e); }
+
+// 26) scenarios --json：结构正确，含 id+signal 数组
+try {
+  const r = runCli(['scenarios', '--json']);
+  assert.equal(r.status, 0);
+  const j = JSON.parse(r.stdout);
+  assert.ok(Array.isArray(j));
+  assert.ok(j.length > 0);
+  for (const entry of j) {
+    assert.ok(typeof entry.id === 'string');
+    assert.ok(typeof entry.signal === 'string');
+  }
+  const fixBug = j.find((e) => e.id === 'fix-bug');
+  assert.ok(fixBug);
+  assert.ok(typeof fixBug.signal === 'string');
+  ok('scenarios --json 输出 [{id,signal}]');
+} catch (e) { bad('scenarios json', e); }
+
+// 27) scenario <id> 吐编排链：含 kind 标注（披露/执行）
+try {
+  const r = runCli(['scenario', 'fix-bug']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /场景: fix-bug/);
+  assert.match(r.stdout, /信号: /);
+  assert.match(r.stdout, /编排链/);
+  assert.match(r.stdout, /kb-recall/);
+  assert.match(r.stdout, /skill/);
+  assert.match(r.stdout, /披露/);
+  ok('scenario <id> 吐编排链含 kind 标注');
+} catch (e) { bad('scenario id chain', e); }
+
+// 28) scenario --json：JSON 结构含 chain 节点序列
+try {
+  const r = runCli(['scenario', 'fix-bug', '--json']);
+  assert.equal(r.status, 0);
+  const j = JSON.parse(r.stdout);
+  assert.equal(j.id, 'fix-bug');
+  assert.ok(j.signal);
+  assert.ok(Array.isArray(j.chain));
+  assert.ok(j.chain.length > 0);
+  for (const n of j.chain) {
+    assert.ok(n.id);
+    assert.ok(n.kind);
+    assert.ok(['披露', '执行'].includes(n.mode));
+  }
+  ok('scenario --json 包含 chain 节点序列');
+} catch (e) { bad('scenario json', e); }
+
+// 29) scenario 未知 id → 报错并列出可用 id
+try {
+  const r = runCli(['scenario', 'nonexistent-scenario']);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /未找到场景/);
+  assert.match(r.stderr, /可用场景/);
+  ok('scenario 未知 id 报错并列出可用 id');
+} catch (e) { bad('scenario unknown id', e); }
+
+// 30) run-node：非 script 节点报错
+try {
+  const code = runNodeCli(['kb-recall']);
+  assert.notEqual(code, 0);
+  ok('run-node 非 script 节点报错');
+} catch (e) { bad('run-node non-script', e); }
+
+// 31) run-node：script 节点 pass
+try {
+  const dir = mkdtempSync(join(tmpdir(), 'kbrunnode-' + Date.now() + '-'));
+  const topoPath = join(dir, 'topo.yaml');
+  const base = parseTopology();
+  const modified = structuredClone(base);
+  modified.nodes = {
+    ...modified.nodes,
+    'test-pass': { kind: 'script', run: 'node -e "process.exit(0)"' },
+  };
+  writeFileSync(topoPath, stringifyYaml(modified), 'utf-8');
+  // capture stderr by redirecting to stdout for assertion
+  const oldLog = console.log;
+  const oldErr = console.error;
+  const outputs = [];
+  console.log = (...a) => outputs.push({ stream: 'out', text: a.join(' ') });
+  console.error = (...a) => outputs.push({ stream: 'err', text: a.join(' ') });
+  const code = runNodeCli(['test-pass'], { topologyPath: topoPath });
+  console.log = oldLog;
+  console.error = oldErr;
+  assert.equal(code, 0);
+  const outTexts = outputs.filter((o) => o.stream === 'out').map((o) => o.text);
+  assert.ok(outTexts.some((t) => /PASS|退出码/.test(t)));
+  rmSync(dir, { recursive: true, force: true });
+  ok('run-node script 节点 pass');
+} catch (e) { bad('run-node pass', e); }
+
+// 32) run-node：gate 失败 → 强披露 + 非零退出
+try {
+  const dir = mkdtempSync(join(tmpdir(), 'kbrunnode-' + Date.now() + '-'));
+  const topoPath = join(dir, 'topo.yaml');
+  const base = parseTopology();
+  const modified = structuredClone(base);
+  modified.nodes = {
+    ...modified.nodes,
+    'test-gate-fail': {
+      kind: 'script',
+      run: 'node -e "process.exit(1)"',
+      gate: true,
+      enforce: 'soft',
+    },
+  };
+  writeFileSync(topoPath, stringifyYaml(modified), 'utf-8');
+  const outputs = [];
+  const oldLog = console.log;
+  const oldErr = console.error;
+  console.log = (...a) => outputs.push({ stream: 'out', text: a.join(' ') });
+  console.error = (...a) => outputs.push({ stream: 'err', text: a.join(' ') });
+  const code = runNodeCli(['test-gate-fail'], { topologyPath: topoPath });
+  console.log = oldLog;
+  console.error = oldErr;
+  assert.notEqual(code, 0);
+  const errTexts = outputs.filter((o) => o.stream === 'err').map((o) => o.text);
+  assert.ok(errTexts.some((t) => /闸未过/.test(t)));
+  assert.ok(errTexts.some((t) => /node=test-gate-fail/.test(t)));
+  rmSync(dir, { recursive: true, force: true });
+  ok('run-node gate 失败含强披露「闸未过」');
+} catch (e) { bad('run-node gate fail', e); }
 
 console.log(`\ncli test: ${pass} ok, ${fail} failed`);
 process.exit(fail > 0 ? 1 : 0);
