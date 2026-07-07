@@ -39,9 +39,10 @@ if (!cmd || cmd === '--help' || cmd === '-h') {
   flow       链路状态机（多实例：--as/--on）
   chains     路由目录（链谱/成员/L0/活跃实例；--text 附命中建议；--status 只吐实例态）
   chain      配置链谱模板（add/edit/rm；写 .kb-topology.yaml → 自动 validate → 自动 render）
+  node       配置节点模板（add/edit/rm；写 .kb-topology.yaml → 自动 validate → 自动 render）
   scenarios  场景菜单（仅 id+signal，省 token；供 hook 注入）
   scenario   按 id 精确取一个场景，吐编排链（每节点标注 kind 及披露/执行）
-  run-node   执行族节点：以 shell 跑其 run 命令，输出结果与 pass/fail
+  run-node   执行族节点：以 shell 跑其 run 命令，输出结果与 pass/fail：以 shell 跑其 run 命令，输出结果与 pass/fail
   attention   hook 载荷决策入口：空闲→场景菜单 / 有实例僵住→催办 pump（只读，不写 sync）`);
   process.exit(0);
 }
@@ -73,6 +74,12 @@ if (cmd === 'chain') {
   writeSyncMarker();
   const { runChainConfigCli } = await import('./commands/kb-topology-config.mjs');
   process.exit(runChainConfigCli(rest));
+}
+
+if (cmd === 'node') {
+  writeSyncMarker();
+  const { runNodeConfigCli } = await import('./commands/kb-topology-config.mjs');
+  process.exit(runNodeConfigCli(rest));
 }
 
 if (cmd === 'chains') {

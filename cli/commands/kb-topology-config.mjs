@@ -9,8 +9,8 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parse as parseYaml, parseDocument, isSeq } from 'yaml';
-import { topologyPath, validateTopologySchema } from '../lib/kb-topology.mjs';
+import { parse as parseYaml, parseDocument, isSeq, isMap } from 'yaml';
+import { topologyPath, validateTopologySchema, MEMBER_IDS } from '../lib/kb-topology.mjs';
 import { validateTopologyExtended } from '../domain/kb-topology-validate.mjs';
 import { renderTopologyArtifacts } from '../render/kb-topology-render.mjs';
 import { writeArtifacts } from '../lib/artifacts.mjs';
@@ -164,6 +164,193 @@ export function runChainConfigCli(args, opts = {}) {
     writeFileSync(topologyFile, candidate, 'utf-8');
   } catch (e) {
     console.error(`[kb-cli chain] 写入拓扑文件失败: ${/** @type {Error} */ (e).message}`);
+    return 1;
+  }
+
+  const artifacts = renderTopologyArtifacts(topologyData);
+  writeArtifacts(kbRoot, artifacts);
+
+  return 0;
+}
+
+/** 9 个必需 skill 成员（与 kb-topology.mjs MEMBER_IDS 同步） */
+const MEMBER_SET = new Set(MEMBER_IDS);
+
+/**
+ * 从命令行参数中检测某布尔 flag 是否存在（--flag 即 true）。
+ *
+ * @param {string[]} args
+ * @param {string} flag
+ * @returns {boolean}
+ */
+function hasFlag(args, flag) {
+  return args.includes(flag);
+}
+
+/**
+ * 运行 node 配置子命令（add / edit / rm）。
+ *
+ * nodes 是 mapping（非 seq），处理与 chains 不同。
+ * 流程同 chain：内存中编辑 YAML 文档 → 转字符串 → 双重校验 → 通过才落盘并重新渲染生成物。
+ *
+ * @param {string[]} args - 子命令及其参数，如 ['add', 'my-node', '--kind', 'prompt', '--payload', '...']
+ * @param {{ topologyPath?: string, kbRoot?: string }} [opts]
+ * @returns {number} 退出码（0 成功，1 失败）
+ */
+export function runNodeConfigCli(args, opts = {}) {
+  const topologyFile = opts.topologyPath ?? topologyPath;
+  const kbRoot = opts.kbRoot ?? resolve(__dirname, '..');
+
+  const [subCmd, id] = args;
+  if (!subCmd || !['add', 'edit', 'rm'].includes(subCmd)) {
+    console.error('[kb-cli node] 未知子命令；可用: add / edit / rm');
+    return 1;
+  }
+
+  if (!id) {
+    console.error(`[kb-cli node ${subCmd}] 需要 <id>`);
+    return 1;
+  }
+
+  let raw;
+  try {
+    raw = readFileSync(topologyFile, 'utf-8');
+  } catch (e) {
+    console.error(`[kb-cli node] 读取拓扑文件失败: ${/** @type {Error} */ (e).message}`);
+    return 1;
+  }
+
+  const doc = parseDocument(raw);
+  const nodes = doc.get('nodes');
+  if (!nodes || !isMap(nodes)) {
+    console.error('[kb-cli node] 拓扑文件缺少 nodes 映射');
+    return 1;
+  }
+
+  if (subCmd === 'add') {
+    if (nodes.has(id)) {
+      console.error(`[kb-cli node add] id 已存在: ${id}`);
+      return 1;
+    }
+    const kind = parseOption(args, '--kind');
+    if (!kind) {
+      console.error('[kb-cli node add] 需要 --kind <skill|prompt|kb|script>');
+      return 1;
+    }
+    const knownKinds = ['skill', 'prompt', 'kb', 'script'];
+    if (!knownKinds.includes(kind)) {
+      console.error(`[kb-cli node add] kind 非法: ${kind}（合法值: ${knownKinds.join(', ')}）`);
+      return 1;
+    }
+
+    /** @type {Record<string, unknown>} */
+    const entry = { kind };
+
+    if (kind === 'prompt') {
+      const payload = parseOption(args, '--payload');
+      if (!payload) {
+        console.error('[kb-cli node add] kind:prompt 需要 --payload "<文本>"');
+        return 1;
+      }
+      entry.payload = payload;
+    } else if (kind === 'kb') {
+      const source = parseOption(args, '--source');
+      if (!source) {
+        console.error('[kb-cli node add] kind:kb 需要 --source "<..>"');
+        return 1;
+      }
+      entry.source = source;
+    } else if (kind === 'script') {
+      const run = parseOption(args, '--run');
+      if (!run) {
+        console.error('[kb-cli node add] kind:script 需要 --run "<命令>"');
+        return 1;
+      }
+      entry.run = run;
+      if (hasFlag(args, '--gate')) {
+        entry.gate = true;
+        const enforce = parseOption(args, '--enforce');
+        if (enforce) entry.enforce = enforce;
+      }
+    } else if (kind === 'skill') {
+      const ref = parseOption(args, '--ref');
+      if (!ref) {
+        console.error('[kb-cli node add] kind:skill 需要 --ref <id>');
+        return 1;
+      }
+      entry.ref = ref;
+    }
+
+    nodes.set(id, doc.createNode(entry));
+  } else if (subCmd === 'edit') {
+    if (!nodes.has(id)) {
+      console.error(`[kb-cli node edit] id 不存在: ${id}`);
+      return 1;
+    }
+    const kind = parseOption(args, '--kind');
+    const payload = parseOption(args, '--payload');
+    const source = parseOption(args, '--source');
+    const run = parseOption(args, '--run');
+    const ref = parseOption(args, '--ref');
+    const enforce = parseOption(args, '--enforce');
+    const hasGate = hasFlag(args, '--gate');
+
+    if (
+      kind === undefined &&
+      payload === undefined &&
+      source === undefined &&
+      run === undefined &&
+      ref === undefined &&
+      !hasGate &&
+      enforce === undefined
+    ) {
+      console.error('[kb-cli node edit] 至少需要 --kind / --payload / --source / --run / --ref / --gate / --enforce 之一');
+      return 1;
+    }
+
+    const node = nodes.get(id);
+    if (kind !== undefined) node.set('kind', kind);
+    if (payload !== undefined) node.set('payload', payload);
+    if (source !== undefined) node.set('source', source);
+    if (run !== undefined) node.set('run', run);
+    if (ref !== undefined) node.set('ref', ref);
+    if (hasGate) {
+      node.set('gate', true);
+    }
+    if (enforce !== undefined) node.set('enforce', enforce);
+  } else if (subCmd === 'rm') {
+    if (!nodes.has(id)) {
+      console.error(`[kb-cli node rm] id 不存在: ${id}`);
+      return 1;
+    }
+    if (MEMBER_SET.has(id)) {
+      console.error(`[kb-cli node rm] 拒绝删除必需 skill 成员: ${id}（会破坏校验）`);
+      return 1;
+    }
+    nodes.delete(id);
+  }
+
+  const candidate = doc.toString();
+
+  /** @type {object} */
+  let topologyData;
+  try {
+    topologyData = /** @type {object} */ (parseYaml(candidate));
+  } catch (e) {
+    console.error(`[kb-cli node] 生成的 YAML 解析失败: ${/** @type {Error} */ (e).message}`);
+    return 1;
+  }
+
+  const errors = [...validateTopologySchema(topologyData), ...validateTopologyExtended(topologyData)];
+  if (errors.length > 0) {
+    for (const e of errors) console.error(`✗ ${e}`);
+    return 1;
+  }
+
+  try {
+    writeFileSync(topologyFile, candidate, 'utf-8');
+  } catch (e) {
+    console.error(`[kb-cli node] 写入拓扑文件失败: ${/** @type {Error} */ (e).message}`);
     return 1;
   }
 

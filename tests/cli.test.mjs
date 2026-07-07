@@ -34,7 +34,7 @@ import {
 import { instantiateChainFromTopology } from '../cli/domain/kb-topology-flow.mjs';
 import { buildChainsCatalog } from '../cli/commands/kb-topology-chains.mjs';
 
-import { runChainConfigCli } from '../cli/commands/kb-topology-config.mjs';
+import { runChainConfigCli, runNodeConfigCli } from '../cli/commands/kb-topology-config.mjs';
 import { runScenariosCli, runScenarioCli } from '../cli/commands/kb-topology-scenarios.mjs';
 import { runNodeCli } from '../cli/commands/kb-topology-run-node.mjs';
 import { runAttentionCli, ATTENTION_STALL_MS } from '../cli/commands/kb-topology-attention.mjs';
@@ -679,6 +679,223 @@ const runAttentionCliMenuTest = () => {
   }
 };
 try { runAttentionCliMenuTest(); } catch (e) { bad('attention cli menu', e); }
+
+// ── node 配置动词族测试 ──
+
+// 37) node add prompt 节点 → round-trip：add → validate 通过 → 确在文件中 → rm 还原
+// 使用临时拓扑文件隔离，不污染真实仓库 .kb-topology.example.yaml
+{
+  const testName = 'node add prompt round-trip';
+  try {
+    const dir = mkdtempSync(join(tmpdir(), 'kbnode-' + Date.now() + '-'));
+    const topo = join(dir, 'test-topology.yaml');
+    const tempKbRoot = join(dir, 'kb-root');
+    writeFileSync(topo, readFileSync(join(kbRoot, '.kb-topology.example.yaml'), 'utf-8'), 'utf-8');
+    const originalLen = parseTopology(topo).nodes ? Object.keys(parseTopology(topo).nodes).length : 0;
+
+    // add prompt node
+    const codeAdd = runNodeConfigCli([
+      'add', 'my-test-prompt', '--kind', 'prompt', '--payload', '测试用 prompt 文本',
+    ], { topologyPath: topo, kbRoot: tempKbRoot });
+    assert.equal(codeAdd, 0, 'add 应返回 0');
+
+    const updated = parseTopology(topo);
+    assert.ok(updated.nodes['my-test-prompt'], 'my-test-prompt 应在 nodes 中');
+    assert.equal(updated.nodes['my-test-prompt'].kind, 'prompt');
+    assert.equal(updated.nodes['my-test-prompt'].payload, '测试用 prompt 文本');
+    assert.equal(Object.keys(updated.nodes).length, originalLen + 1, '节点数应增 1');
+
+    // rm prompt node
+    const codeRm = runNodeConfigCli(['rm', 'my-test-prompt'], { topologyPath: topo, kbRoot: tempKbRoot });
+    assert.equal(codeRm, 0, 'rm 应返回 0');
+
+    const restored = parseTopology(topo);
+    assert.equal(restored.nodes['my-test-prompt'], undefined, 'my-test-prompt 应已被删除');
+    assert.equal(Object.keys(restored.nodes).length, originalLen, '节点数应恢复');
+
+    rmSync(dir, { recursive: true, force: true });
+    ok(testName);
+  } catch (e) { bad(testName, e); }
+}
+
+// 38) node rm 必需 skill 成员被拒
+{
+  const testName = 'node rm member id rejected';
+  try {
+    const dir = mkdtempSync(join(tmpdir(), 'kbnode-' + Date.now() + '-'));
+    const topo = join(dir, 'test-topology.yaml');
+    const tempKbRoot = join(dir, 'kb-root');
+    writeFileSync(topo, readFileSync(join(kbRoot, '.kb-topology.example.yaml'), 'utf-8'), 'utf-8');
+
+    const code = runNodeConfigCli(['rm', 'kb-recall'], { topologyPath: topo, kbRoot: tempKbRoot });
+    assert.notEqual(code, 0, 'rm 成员应返回非零');
+
+    rmSync(dir, { recursive: true, force: true });
+    ok(testName);
+  } catch (e) { bad(testName, e); }
+}
+
+// 39) script node --gate 但无 --enforce → 内存校验拦下不落盘
+{
+  const testName = 'node add script gate no enforce blocked by validation';
+  try {
+    const dir = mkdtempSync(join(tmpdir(), 'kbnode-' + Date.now() + '-'));
+    const topo = join(dir, 'test-topology.yaml');
+    const tempKbRoot = join(dir, 'kb-root');
+    const original = readFileSync(join(kbRoot, '.kb-topology.example.yaml'), 'utf-8');
+    writeFileSync(topo, original, 'utf-8');
+
+    const code = runNodeConfigCli([
+      'add', 'bad-script', '--kind', 'script', '--run', 'echo hi', '--gate',
+    ], { topologyPath: topo, kbRoot: tempKbRoot });
+    assert.notEqual(code, 0, '校验失败应返回非零');
+
+    const after = readFileSync(topo, 'utf-8');
+    assert.equal(after, original, '校验失败不应落盘');
+
+    rmSync(dir, { recursive: true, force: true });
+    ok(testName);
+  } catch (e) { bad(testName, e); }
+}
+
+// 40) node add script gate + enforce → 正例通过
+{
+  const testName = 'node add script with gate+enforce pass';
+  try {
+    const dir = mkdtempSync(join(tmpdir(), 'kbnode-' + Date.now() + '-'));
+    const topo = join(dir, 'test-topology.yaml');
+    const tempKbRoot = join(dir, 'kb-root');
+    writeFileSync(topo, readFileSync(join(kbRoot, '.kb-topology.example.yaml'), 'utf-8'), 'utf-8');
+
+    const code = runNodeConfigCli([
+      'add', 'ok-script', '--kind', 'script', '--run', 'node -e "process.exit(0)"', '--gate', '--enforce', 'soft',
+    ], { topologyPath: topo, kbRoot: tempKbRoot });
+    assert.equal(code, 0, 'add 应返回 0');
+
+    const updated = parseTopology(topo);
+    assert.equal(updated.nodes['ok-script'].kind, 'script');
+    assert.equal(updated.nodes['ok-script'].gate, true);
+    assert.equal(updated.nodes['ok-script'].enforce, 'soft');
+
+    rmSync(dir, { recursive: true, force: true });
+    ok(testName);
+  } catch (e) { bad(testName, e); }
+}
+
+// 41) node add 重复 id 报错
+{
+  const testName = 'node add duplicate id rejected';
+  try {
+    const dir = mkdtempSync(join(tmpdir(), 'kbnode-' + Date.now() + '-'));
+    const topo = join(dir, 'test-topology.yaml');
+    const tempKbRoot = join(dir, 'kb-root');
+    const original = readFileSync(join(kbRoot, '.kb-topology.example.yaml'), 'utf-8');
+    writeFileSync(topo, original, 'utf-8');
+
+    // 添加一个临时节点
+    const codeAdd = runNodeConfigCli([
+      'add', 'dup-test', '--kind', 'prompt', '--payload', 'test',
+    ], { topologyPath: topo, kbRoot: tempKbRoot });
+    assert.equal(codeAdd, 0);
+
+    // 再次添加同一 id 应报错
+    const codeAddAgain = runNodeConfigCli([
+      'add', 'dup-test', '--kind', 'prompt', '--payload', 'again',
+    ], { topologyPath: topo, kbRoot: tempKbRoot });
+    assert.notEqual(codeAddAgain, 0, '重复 id 应返回非零');
+
+    rmSync(dir, { recursive: true, force: true });
+    ok(testName);
+  } catch (e) { bad(testName, e); }
+}
+
+// 42) node add kb/script 类型（skill 需额外字段 responsibility/io/constraint_dimension/entry_signals，
+//     仅 --ref 会因 schema 校验失败，此处仅测 kb 与 script）
+{
+  const testName = 'node add kinds (kb+script)';
+  try {
+    const dir = mkdtempSync(join(tmpdir(), 'kbnode-' + Date.now() + '-'));
+    const topo = join(dir, 'test-topology.yaml');
+    const tempKbRoot = join(dir, 'kb-root');
+    writeFileSync(topo, readFileSync(join(kbRoot, '.kb-topology.example.yaml'), 'utf-8'), 'utf-8');
+
+    // kb node
+    const codeKb = runNodeConfigCli([
+      'add', 'my-kb', '--kind', 'kb', '--source', 'docs/guide.md',
+    ], { topologyPath: topo, kbRoot: tempKbRoot });
+    assert.equal(codeKb, 0);
+    assert.equal(parseTopology(topo).nodes['my-kb'].source, 'docs/guide.md');
+
+    // script node with gate+enforce
+    const codeScript = runNodeConfigCli([
+      'add', 'my-script', '--kind', 'script', '--run', 'npm test', '--gate', '--enforce', 'hook',
+    ], { topologyPath: topo, kbRoot: tempKbRoot });
+    assert.equal(codeScript, 0);
+    assert.equal(parseTopology(topo).nodes['my-script'].run, 'npm test');
+    assert.equal(parseTopology(topo).nodes['my-script'].gate, true);
+    assert.equal(parseTopology(topo).nodes['my-script'].enforce, 'hook');
+
+    // skill node with仅 --ref 会因 schema 校验失败（缺少 responsibility/io/constraint_dimension/entry_signals）
+    const codeSkill = runNodeConfigCli([
+      'add', 'my-skill', '--kind', 'skill', '--ref', 'my-skill',
+    ], { topologyPath: topo, kbRoot: tempKbRoot });
+    assert.notEqual(codeSkill, 0, 'skill 仅 --ref 应被 schema 校验拦下');
+
+    // cleanup
+    runNodeConfigCli(['rm', 'my-kb'], { topologyPath: topo, kbRoot: tempKbRoot });
+    runNodeConfigCli(['rm', 'my-script'], { topologyPath: topo, kbRoot: tempKbRoot });
+
+    rmSync(dir, { recursive: true, force: true });
+    ok(testName);
+  } catch (e) { bad(testName, e); }
+}
+
+// 43) node edit: 改已有节点的 payload
+{
+  const testName = 'node edit existing node';
+  try {
+    const dir = mkdtempSync(join(tmpdir(), 'kbnode-' + Date.now() + '-'));
+    const topo = join(dir, 'test-topology.yaml');
+    const tempKbRoot = join(dir, 'kb-root');
+    writeFileSync(topo, readFileSync(join(kbRoot, '.kb-topology.example.yaml'), 'utf-8'), 'utf-8');
+
+    // add a prompt node
+    runNodeConfigCli([
+      'add', 'editable', '--kind', 'prompt', '--payload', 'original',
+    ], { topologyPath: topo, kbRoot: tempKbRoot });
+
+    // edit its payload
+    const codeEdit = runNodeConfigCli([
+      'edit', 'editable', '--payload', 'modified',
+    ], { topologyPath: topo, kbRoot: tempKbRoot });
+    assert.equal(codeEdit, 0);
+    assert.equal(parseTopology(topo).nodes['editable'].payload, 'modified');
+
+    // cleanup
+    runNodeConfigCli(['rm', 'editable'], { topologyPath: topo, kbRoot: tempKbRoot });
+    rmSync(dir, { recursive: true, force: true });
+    ok(testName);
+  } catch (e) { bad(testName, e); }
+}
+
+// 44) node edit 不存在 id 报错
+{
+  const testName = 'node edit nonexistent id rejected';
+  try {
+    const dir = mkdtempSync(join(tmpdir(), 'kbnode-' + Date.now() + '-'));
+    const topo = join(dir, 'test-topology.yaml');
+    const tempKbRoot = join(dir, 'kb-root');
+    writeFileSync(topo, readFileSync(join(kbRoot, '.kb-topology.example.yaml'), 'utf-8'), 'utf-8');
+
+    const code = runNodeConfigCli([
+      'edit', 'does-not-exist', '--payload', 'x',
+    ], { topologyPath: topo, kbRoot: tempKbRoot });
+    assert.notEqual(code, 0, '不存在 id 应返回非零');
+
+    rmSync(dir, { recursive: true, force: true });
+    ok(testName);
+  } catch (e) { bad(testName, e); }
+}
 
 console.log(`\ncli test: ${pass} ok, ${fail} failed`);
 process.exit(fail > 0 ? 1 : 0);
