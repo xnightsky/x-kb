@@ -2,6 +2,9 @@
   "name": "@skill/kb",
   "version": "0.1.1",
   "private": true,
+  "bin": {
+    "x-kb": "cli/kb-cli.mjs"
+  },
   "type": "module",
   "scripts": {
     "test:policy": "node tests/policy.test.mjs",
