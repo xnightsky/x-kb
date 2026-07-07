@@ -14,3 +14,16 @@ pnpm-debug.log*
 # ============ .kb-topology.yaml 运行时实体（每机一份，不入 git） ============
 # 真相源模板见 .kb-topology.example.yaml（提交），消费者可加业务节点。
 .kb-topology.yaml
+
+
+
+# =========== AI ============
+AGENTS.local.md
+.claude/settings.json
+.claude/settings.local.json
+.claude/skills/
+.claude/scheduled_tasks.json
+.agents/skills/
+.pi/
+.pi-lens/
+skills-lock.json
