@@ -5,7 +5,7 @@ description: "KB-layer web search — wraps the standard WebSearch/WebFetch capa
 
 # KB WebSearch（KB 层 web 检索）
 
-web 检索本身是 AI 标准能力；本 skill 的存在意义是给它套上 **KB 层感知**——查之前先看已沉淀、查回来标信源等级、跳过留痕、需要时按协议沉淀。公共契约见 [`docs/external-sources-protocol.md`](../docs/external-sources-protocol.md)，开关在注册表（`external_sources.web`，probe=builtin 恒可用）。
+web 检索本身是 AI 标准能力；本 skill 的存在意义是给它套上 **KB 层感知**——查之前先看已沉淀、查回来标信源等级、跳过留痕、需要时按协议沉淀。公共契约见 [`docs/external-sources-protocol.md`](../docs/external-sources-protocol.md)。websearch 作为内置源恒可用。
 
 ## 调用宣告（第一动作）
 

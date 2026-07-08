@@ -46,7 +46,7 @@ sub_modes: [scan, propose, execute]
 
 ## Trigger Policy（触发权限）
 
-档位读取：`node skills-def/kb/cli/kb-resolve.mjs policy.curate_initiation`（manifest 未写时默认 `auto-scan`，2026-06-07 随 kb-doctor 分级自动化拨档；要回收紧本地写 `manual`）。
+本 skill 默认 `auto-scan`（Agent/kb-doctor 警示可自调只读 scan）；要回收紧写 `manual`（仅人工触发）。propose 人发起、execute 人批闸门不受档位影响。
 
 | 子模式 | `auto-scan`（默认） | `manual` |
 | --- | --- | --- |
@@ -74,10 +74,7 @@ sub_modes: [scan, propose, execute]
 
 ## Path Resolution
 
-正文中 `${key}` 变量表示可配路径，执行前先解析为实际路径：
-
-1. 运行 `node skills-def/kb/cli/kb-resolve.mjs <key>` 获取路径
-2. 脚本不存在或 manifest 缺失时，使用默认值（见下表）
+`${key}` 是默认约定路径。调用方可传入覆盖值；未覆盖时使用下表默认值。
 
 | 变量 | 默认值 | 含义 |
 | --- | --- | --- |

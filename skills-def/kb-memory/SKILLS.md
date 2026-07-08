@@ -62,27 +62,15 @@ max_cascade_depth: 2
 
 ## Path Resolution
 
-正文中 `${key}` 变量表示可配路径，执行前先解析为实际路径：
-
-1. 运行 `node skills-def/kb/cli/kb-resolve.mjs <key>` 获取路径。
-2. 脚本不存在或 manifest 缺失时，使用默认值（见下表）。
-
-| 变量 | 默认值 | 含义 |
-| --- | --- | --- |
-| `${memory}` | `kb-memory` | kb-memory 数据目录（含 `INDEX.md` + `lessons/`）；消费方可经 `.kb-manifest.yaml` 重指向宿主本地目录 |
-
-示例：
-
-```bash
-node skills-def/kb/cli/kb-resolve.mjs memory
-```
+正文中 `${memory}` 变量表示默认约定路径：`kb-memory`（含 `INDEX.md` + `lessons/`）。
+调用方可传入覆盖值；未覆盖时直接使用默认值。
 
 ## Workflow
 
 0. **调用宣告（必做第一步，零读取）**：按 Invocation Announcement 段输出一行调用宣告；未宣告不得执行后续任何步骤。
 1. **定位索引**：读 `${memory}/INDEX.md`，判断是否存在相关教训。
 2. **子模式执行**：
-   - **recall**：按关键词匹配 INDEX 条目，命中后读对应 `${memory}/lessons/<slug>.md`；若 `policy.memory_calibration` 为 `auto-detect`，调用 `kb-memory-calibrate.mjs` 做陈旧/矛盾检测并标记。
+   - **recall**：按关键词匹配 INDEX 条目，命中后读对应 `${memory}/lessons/<slug>.md`；默认启用陈旧/矛盾自动检测（相当于 `auto-detect`），可被调用方上下文覆盖为 `manual` 关闭。检测由 `kb-memory-calibrate.mjs` 执行。
    - **capture**：生成 slug（kebab-case，避免冲突），写 `${memory}/lessons/<slug>.md`，并在 `${memory}/INDEX.md` 追加一行索引。
    - **calibrate**：执行校准四件套（见下），破坏性操作必须走人批闸门。
 3. **输出**：给出教训摘要、来源文件、陈旧/矛盾标记（如有）。

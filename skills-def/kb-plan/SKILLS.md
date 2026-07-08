@@ -59,10 +59,7 @@ sub_modes: [plan-write, roadmap, stage-summary, retrospective]
 
 ## Path Resolution
 
-正文中 `${key}` 变量表示可配路径,执行前先解析为实际路径:
-
-1. 运行 `node skills-def/kb/cli/kb-resolve.mjs <key>` 获取路径
-2. 脚本不存在或 manifest 缺失时,使用默认值(见下表)
+`${key}` 是默认约定路径。调用方可传入覆盖值；未覆盖时使用下表默认值。
 
 | 变量 | 默认值 | 含义 |
 | --- | --- | --- |

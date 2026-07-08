@@ -1,7 +1,7 @@
 # @skill/kb — 知识管理 Skill 族
 
 项目内部知识体系:**默认入口 kb-routing**(可再入调度器) + 成员 **召回(recall)**、**计划落地(plan)**、**外部源(websearch / ext-deepwiki / ext-context7 / ext-notion)**、**文档园丁(curate)**、**诊断(doctor)**。
-全部是纯 Markdown 指令 skill,不含运行时代码;路由决策收口在 kb-routing(判断零读取、先宣告后带目录分发、强提示词随任何调用走、AI 可自主直调=留白),成员靠 handoff 互相交接,外部源公共协议在 `docs/external-sources-protocol.md`,靠 `.kb-manifest.yaml` 统一路径与外部源硬开关。
+全部是纯 Markdown 指令 skill,不含运行时代码;路由决策收口在 kb-routing(判断零读取、先宣告后带目录分发、强提示词随任何调用走、AI 可自主直调=留白),成员靠 handoff 互相交接,外部源公共协议在 `docs/external-sources-protocol.md`,路径使用默认约定值(由 `cli/lib/kb-paths.mjs` `DEFAULT_PATHS` 维护),外侧可通过显式上下文/CLI 参数覆盖。
 
 ---
 
@@ -36,12 +36,12 @@
             (source tracking)     (互相交接,见下)
 ```
 
-> **拓扑真相源**：完整调度拓扑（含薄皮源直达、external 公共层三种进入条件、doctor↔curate 联动）见 [`skills-def/kb-routing/references/`](skills-def/kb-routing/references/) 下 **Mermaid 生成物**（`generated-topology-*.mmd.md`，由 `topology.yaml` 经 `kb-cli render` 导出）与运行时目录动词 `kb-cli chains`；本图只画主干。
+> **拓扑视图**：完整调度拓扑（含薄皮源直达、外部源组合、doctor↔curate 联动）可参考 [`skills-def/kb-routing/references/`](skills-def/kb-routing/references/) 下 **Mermaid 生成物**（`generated-topology-*.mmd.md`，由外侧 `topology.yaml` 经 `kb-cli render` 导出）与 `kb-cli chains` 运行时目录；它们是外侧配置/执行器视图，本图只画主干。
 
 **约束维度各不相同**(别套错):
 `kb-recall` 用**深度协议**(读几个文件,L0–L4);外部源 skills 用**信源等级**(S0–S4)+ **E0–E3 档位**(动几个源);`kb-plan` 用**存储策略**(临时 or 规范归档);`kb-curate` 用**审批闸门**(scan 只读 / propose 只写提案 / execute 必须人批)。深度分层是 recall 专属。
 
-> **kb-curate 不在上图主流转内**:文档园丁(清理/合并/去冗余),人工触发或 kb-doctor 警示联动只读 scan(`policy.curate_initiation` 档位);propose 仍人发起、execute 必须人批。详见 [`skills-def/kb-curate/SKILLS.md`](skills-def/kb-curate/SKILLS.md)。
+> **kb-curate 不在上图主流转内**:文档园丁(清理/合并/去冗余),人工触发或 kb-doctor 警示联动只读 scan(`curate_initiation` 档位);propose 仍人发起、execute 必须人批。详见 [`skills-def/kb-curate/SKILLS.md`](skills-def/kb-curate/SKILLS.md)。
 
 ---
 
@@ -51,7 +51,7 @@
 |-------|------|-------|----------|----------|
 | **kb-recall** | 读仓库内部状态:规则、计划、决策、skill 定义 | 只读 | 深度 L0–L4 | 行动前确认当前规则和进度 |
 | **kb-websearch** | KB 层 web 检索:research-first + 信源校准 + 跳过留痕 | 读 → 可选写 | 信源 S1–S3 | 生态发现、业界怎么做 |
-| **kb-ext-deepwiki / context7 / notion** | 薄皮扩展源(需安装;锁定仓库深读 / 已知库速查 / Notion 私库) | 读 → 可选写 | 注册表硬开关 + 信源上限 | 单源明确信号直达 |
+| **kb-ext-deepwiki / context7 / notion** | 薄皮扩展源(需安装;锁定仓库深读 / 已知库速查 / Notion 私库) | 读 → 可选写 | 调用方编排 + 信源上限 | 单源明确信号直达 |
 | **kb-plan** | 写 TODO.md、`${plans}/`、Decision Log、Evidence、`${roadmap}/` | 写(建设性) | 存储策略 | 落地计划、阶段总结、复盘、路线图 |
 | **kb-curate** | 清理/合并/去冗余既有文档,扫描账实差 | 写(破坏性,人批后) | 审批闸门 | 收口后维护、合并重复调研、修剪膨胀规则 |
 | **kb-routing** | KB 族唯一入口:零读取路由判断+触发链路宣告+分发 | 不读不写 | 决策表(含 L0 短路) | 任何涉及仓库知识的任务第一站 |
@@ -197,21 +197,18 @@
 
 ---
 
-## 路径变量:`.kb-manifest.yaml`
+## 默认路径变量
 
-各成员 skill 正文用 `${key}` 变量表示可配路径,执行前解析为实际路径:
+各成员 skill 正文用 `${key}` 变量表示默认约定路径，执行前解析为实际路径:
 
 ```
 SKILL.md 里的 ${plans}
         │
         ▼
-node skills-def/kb/cli/kb-resolve.mjs plans
+node cli/kb-resolve.mjs plans
         │
         ▼
-读仓库根 .kb-manifest.yaml 的 paths.plans ──(缺失/解析失败)──→ 回退硬编码 DEFAULTS
-        │
-        ▼
-   docs/plans
+内置默认表 DEFAULT_PATHS ──→ docs/plans
 ```
 
 | Key | 默认路径 | 含义 |
@@ -223,6 +220,7 @@ node skills-def/kb/cli/kb-resolve.mjs plans
 | `roadmap` | `docs/roadmap` | 路线图 |
 | `guides` | `docs/guides` | 指南文档 |
 | `skills` | `skills-def` | Skill 源码 |
+| `memory` | `kb-memory` | 项目教训目录 |
 
 > ⚠️ **关键区分**:这些变量指向的是 kb skill **运行时操作的“项目级”知识目录**(plan 往 `docs/plans/` 写项目计划、recall 从 `docs/research/` 读项目状态),是模块**作用于**的对象。
 > 而**“描述 kb 模块自身”的文档**(设计调研、改版计划、验证协议)收在模块内 `docs/`(见 `docs/README.md`),两者不要混淆,也不要把这些变量重定向到模块 `docs/`。
@@ -233,9 +231,9 @@ node skills-def/kb/cli/kb-resolve.mjs plans
 
 | 脚本 | 路径 | 用途 |
 |------|------|------|
-| `kb-manifest.mjs` | `cli/lib/` | `.kb-manifest.yaml` 的唯一解析入口;其余消费方共享此模块,避免重复实现 |
-| `kb-resolve.mjs` | `cli/` | CLI 工具,按 key 输出 manifest 对应路径(缺失时回退默认值) |
-| `kb-check-consistency.mjs` | `cli/` | 一致性检测:TODO.md 归档链接、plans/ status、superseded_by 指向、manifest 路径 |
+| `kb-paths.mjs` | `cli/lib/` | 路径默认值与仓库根工具;不读任何配置文件 |
+| `kb-resolve.mjs` | `cli/` | 默认路径别名解析器，输出 `DEFAULT_PATHS` 中的约定路径 |
+| `kb-check-consistency.mjs` | `cli/` | 一致性检测:TODO.md 归档链接、plans/ status、superseded_by 指向 |
 | `kb-check-routing.mjs` | `cli/` | 路由结构静态校验:触发词互斥、子模式 fixture 覆盖、级联引用闭合 |
 | `kb-cli.mjs` | `cli/` | KB 路由 CLI 总入口:`validate/render/resolve/chains/flow/chain add|edit|rm`;`kb-flow` 已收编为内部 reducer 库,不再直调 |
 | `kb-topology-chains.mjs` | `cli/commands/` | 构建 `kb-cli chains` 运行时目录（链谱模板、成员、L0、活跃实例、命中建议） |
@@ -252,11 +250,11 @@ node skills-def/kb/cli/kb-resolve.mjs plans
 ```bash
 pnpm -F @skill/kb run check:consistency  # KB 体系一致性
 pnpm -F @skill/kb run check:routing      # 触发词互斥 / 子模式覆盖(读 .recall/) / 级联闭合
-pnpm -F @skill/kb run test:policy        # manifest policy 解析(确定性)
+pnpm -F @skill/kb run test:paths         # 默认路径别名解析(确定性)
 pnpm -F @skill/kb run test:flow          # kb-cli flow 链路状态机(start/next/amend + 多会话隔离 + TTL 淘汰)
 ```
 
-> **红线（必须支持）**：每个 KB cli/机制必配确定性测试，且**所有测试都纳入聚合 `check`**——不留孤儿测试。新增脚本时同步加 `test:*` 脚本并接进 `check`（当前 `check = consistency && routing && policy && flow`），一处对账、`pnpm -F @skill/kb run check` 全绿才算自洽。
+> **红线（必须支持）**：每个 KB cli/机制必配确定性测试，且**所有测试都纳入聚合 `check`**——不留孤儿测试。新增脚本时同步加 `test:*` 脚本并接进 `check`（当前 `check = consistency && routing && paths && flow`），一处对账、`pnpm -F @skill/kb run check` 全绿才算自洽。
 
 > **eval 红线（题面不得泄露答案）**：recall-eval fixture 的 `question` 只给**原始场景**——用户真实说了什么、要做什么。**绝不**在括号里剧透分类/链路（如"（三跳复合 recall→websearch→plan）""（无歧义机械重构）"），也**不写**"须提到 X"。把答案印在题面上，模型只是照抄、eval 测了个寂寞（"那还路由个屁"）。答案只活在 `decision`/`must_include`（判分用），题面不得出现。环境事实（如"deepwiki 未挂载"）算合法上下文可留，分类结论/期望输出不算。**自检**：把 `question` 给一个没读过本仓的人，他不该能照抄出 `chosen_skill`。这是"给意图与场景、别给答案与策略"在 eval 层的落地——任何"让 AI 输出判断"的提示词同理。
 
@@ -282,7 +280,7 @@ expected:
 
 | 路径 | 内容 |
 | --- | --- |
-| `docs/research/` | kb 体系设计调研(9 维度 + 路由/拓扑/manifest 设计 + 建议,共 14 篇) |
+| `docs/research/` | kb 体系设计调研(9 维度 + 路由/拓扑/历史 manifest 设计 + 建议,共 14 篇) |
 | `docs/design/2026-05-29-kb-skill-v2.md` | v2 改版方案:子模式/深度协议/级联/路径变量化 |
 | `docs/subagent-replay-protocol.md` | 隔离子代理回放验证协议(被 kb-recall 引用) |
 | `docs/design/2026-06-09-recall-eval-migration.md` | 行为测试迁移 recall-eval(decision 具名裁决,取代 behavior-test.md) |
@@ -294,7 +292,7 @@ expected:
 
 ```
 skills-def/kb/
-├── skills-def/kb-routing/SKILLS.md     # 默认入口:多级决策树+再入环+强提示词机制+多跳链交 kb-cli flow 流转(拓扑真相源)
+├── skills-def/kb-routing/SKILLS.md     # 默认入口:多级决策树+再入环+强提示词机制+handoff
 ├── skills-def/kb-recall/SKILLS.md      # 内部知识召回(只读)        子模式 ×4
 ├── skills-def/kb-plan/SKILLS.md        # 执行计划 / 路线图写入        子模式 ×4
 ├── skills-def/kb-websearch/SKILLS.md   # KB 层 web 检索(标准能力+KB 感知)
@@ -305,14 +303,14 @@ skills-def/kb/
 ├── skills-def/kb-doctor/SKILLS.md      # 诊断与风险分级警示（调独立检查脚本）        子模式 ×3
 ├── cli/                         # 共享脚本与路由 CLI 入口（原 helper/ 已分层迁入）
 │   ├── kb-cli.mjs               # 入口/分发器（薄壳）：validate / render / resolve / chains / flow / chain add|edit|rm
-│   ├── kb-resolve.mjs           # 独立解析 CLI：manifest 路径与 policy 档位
+│   ├── kb-resolve.mjs           # 默认路径别名解析器
 │   ├── kb-scan-drift.mjs        # 死路径侦察（kb-curate scan 的确定性子步骤）
 │   ├── kb-check-consistency.mjs # 一致性检查 CLI
 │   ├── kb-check-routing.mjs     # 路由结构静态校验 CLI
 │   ├── kb-check-topology.mjs    # topology.yaml ↔ README 单向对账 CLI
 │   ├── kb-trigger-rate.mjs      # 路由自发率粗测（观察件，手动跑）
 │   ├── lib/                     # 共享内核 + 持久化
-│   │   ├── kb-manifest.mjs      # .kb-manifest.yaml 唯一解析入口
+│   │   ├── kb-paths.mjs         # 路径默认值与仓库根工具
 │   │   ├── kb-topology.mjs      # topology.yaml 唯一解析入口
 │   │   ├── skill-map.mjs        # skill 全名 ↔ kb-flow 短名双向映射
 │   │   ├── output.mjs           # 终端 ✓/✗/⚠ 输出辅助
@@ -335,7 +333,7 @@ skills-def/kb/
 │   ├── ctx-probe.yaml + probe-*.md           # context 注入回归探针
 │   └── _global-prompt.md                     # global 层工具中立 fixture
 ├── kb-<member>/.recall/queue.yaml            # 各成员独立子模式判分(recall/plan/websearch/doctor/curate)
-├── tests/policy.test.mjs   # manifest policy 解析(确定性)
+├── tests/paths.test.mjs    # 默认路径别名解析(确定性)
 ├── tests/flow.test.mjs     # kb-cli flow 链路状态机 + 多会话隔离 + TTL 淘汰(确定性)
 ├── docs/                   # 模块自身文档(见 docs/README.md)
 └── package.json

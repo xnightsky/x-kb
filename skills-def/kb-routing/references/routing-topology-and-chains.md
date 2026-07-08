@@ -6,25 +6,25 @@
 
 ## 拓扑 · 宏观：任务生命周期嵌入（KB 是可再入调度面，不是前置关卡）
 
-> **真相源（生成物）**：[`generated-topology-macro.mmd.md`](generated-topology-macro.mmd.md) — 由 `topology.yaml` 经 `node cli/kb-cli.mjs render` 单向导出，勿手改。
+> **生成视图**：[`generated-topology-macro.mmd.md`](generated-topology-macro.mmd.md) — 由外侧 `topology.yaml` 经 `node cli/kb-cli.mjs render` 单向导出，勿手改。
 
 **再入环铁律**：先走 KB → 走业务 → 再走 KB 是常态而非例外。任一业务步骤中 Agent 发现信息不足，即构成一次再入信号（成员的 Agent-Initiated Retrieval 条款是本环的成员侧表述）；每次再入照常宣告，链路宣告可口头追加（`链路追加：… → kb-recall(再入·信号"实现中发现接口语义不明")`）。
 
 ## 拓扑 · 中观：入口多级决策树（一级意图 → 二级目标 → 三级档位）
 
-> **真相源（生成物）**：[`generated-topology-meso.mmd.md`](generated-topology-meso.mmd.md)
+> **生成视图**：[`generated-topology-meso.mmd.md`](generated-topology-meso.mmd.md)
 
-三级档位是软约束，读取自 `.kb-manifest.yaml`（`policy.*` / `external_sources.*`）——这是「硬开关层」，见 routing 的「留白原则」。
+三级档位是软约束，默认值在各 skill 内维护，也可由调用方上下文或 topology 场景参数携带。
 
 ## 拓扑 · 微观：成员协作网（不是星形——成员间有边、有环、有人批闸门）
 
-> **真相源（生成物）**：[`generated-topology-micro.mmd.md`](generated-topology-micro.mmd.md)
+> **生成视图**：[`generated-topology-micro.mmd.md`](generated-topology-micro.mmd.md)
 
 边类型：──► 分发/再入 · ◄── handoff（成员间交接，带 payload 契约）· ✋ = 人批闸门（与调用方式无关，始终生效）· 级联受 max_cascade_depth=2 约束
 
 ## 多跳链流转：kb-flow（确定性载体，治"只点第一跳"）
 
-多跳链的流转**不靠 AI 记**：kb-routing 排出链后交 **kb-cli flow** 脚本驱动——脚本持有链路状态（落 OS 临时目录、按会话隔离、TTL 自然淘汰，`kb-cli flow list` 可看断链）。kb-routing 以 `--print`（**steer 模式**）驱动，每跳返回一段**反向提示（instructions-as-data）**：`[kb-flow▸AI] 请把下面这段原样打印 + 执行下一步`；打印内容、下一跳 dispatch、续 pump 指令**全由脚本 author**，AI 只 relay + pump → 零漂移、每跳 self-perpetuating。不带 `--print` 时只吐干净状态块（查看/调试用）。
+CLI 驱动模式下，多跳链的流转可不靠 AI 记：调用方排出链后可交 **kb-cli flow** 脚本驱动——脚本持有链路状态（落 OS 临时目录、按会话隔离、TTL 自然淘汰，`kb-cli flow list` 可看断链）。使用 `--print`（**steer 模式**）时，每跳返回一段**反向提示（instructions-as-data）**：`[kb-flow▸AI] 请把下面这段原样打印 + 执行下一步`；打印内容、下一跳 dispatch、续 pump 指令**全由脚本 author**，AI 只 relay + pump → 零漂移、每跳 self-perpetuating。不带 `--print` 时只吐干净状态块（查看/调试用）。
 
 | 命令 | 作用 |
 | --- | --- |

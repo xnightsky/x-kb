@@ -2,18 +2,20 @@
 
 > 2026-06-07 起 kb-external 公共层撤销（Decision Log D14，`skills-def/kb/docs/plans/2026-06-07-kb-v3-family-expansion.md`）：扩展源全部独立成薄皮 skill，原公共层协议下沉到本文档。**本文是协议真相源**：各源 skill（kb-websearch / kb-ext-deepwiki / kb-ext-context7 / kb-ext-notion）只写自己的源配方，公共规则引用这里、不各自复写；多源编排由 kb-routing 排链。
 
-## Source Registry（注册表）
+## Source Context（调用方上下文）
 
-外部源由 `.kb-manifest.yaml` 的 `external_sources:` 段声明（提交真相源 `skills-def/kb/.kb-manifest.example.yaml`；缺失回退 `cli/lib/kb-manifest.mjs` `EXTERNAL_SOURCE_DEFAULTS`）。读取：`node skills-def/kb/cli/kb-resolve.mjs external_sources[.<源>[.<字段>]]`。
+注册信息由调用方/编排方在任务上下文中传递给对应 source skill，不是中心化配置文件。skill 自身保持默认值与降级规则。每源保持以下上下文字段契约：
 
 | 字段 | 取值 | 语义 |
 | --- | --- | --- |
 | enabled | true/false | 总开关；false 一律跳过 |
-| probe | builtin / mcp:\<server\> / cli:\<bin\> | 可用性探测；探测不过 = 视同禁用（跳过不阻塞） |
-| recall | research-first / none | research-first = 检索前先查 `${research}` 已沉淀（含 `superseded_by` 链），命中即不重搜 |
+| probe | builtin / mcp:\<server\> / cli:\<bin\> | 可用性探测方式 |
+| recall | research-first / none | research-first = 检索前先查 `${research}` 已沉淀 |
 | source_grade | S0..S4 | 该源产出的默认信源等级上限 |
 
-**加新扩展源 = 加注册表条目 + 一个薄皮源 skill（kb- 前缀，放 skills-def/kb/）+ kb-routing 拓扑图与成员表登记。**
+> 默认可用性：websearch 恒可用（`builtin`），deepwiki/context7/notion 默认不可用（需会话态探测）。
+
+**加新扩展源 = 新增一个薄皮 source skill（kb- 前缀，放 skills-def/kb/）+ 在外侧编排配置中登记；skill 本身不关心登记位置。**
 
 ## Probe Protocol（谁来探）
 
@@ -41,7 +43,7 @@
 
 E2/E3 多源由 kb-routing 宣告链路后顺序调度各源 skill。
 
-## 信源校准等级（所有源产出必须标注，不得超过源注册的 source_grade 上限）
+## 信源校准等级（所有源产出必须标注，不得超过本源默认或调用方传入的 source_grade 上限）
 
 | 等级 | 可用于 |
 | --- | --- |

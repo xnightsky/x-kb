@@ -38,7 +38,7 @@ KB 体系的诊断与警示者。**只诊断、分级、转交，不动文档内
 
 | 子模式 | 触发信号 | 动作 | 频率 |
 | --- | --- | --- | --- |
-| fast-check | "体检 KB""哪里不一致" | 按需调独立检查脚本：`kb-check-consistency.mjs`（链接/status/superseded/manifest 路径）、`kb-check-routing.mjs`（触发词互斥/子模式覆盖/级联闭合）、`kb-check-topology.mjs`（拓扑对账）、`kb-scan-drift.mjs`（死路径侦察）+ Agent 侧 C2/C3 结构传感（TODO active ↔ plans status / superseded 未收口） | 按需 |
+| fast-check | "体检 KB""哪里不一致" | 按需调独立检查脚本：`kb-check-consistency.mjs`（链接/status/superseded 路径）、`kb-check-routing.mjs`（触发词互斥/子模式覆盖/级联闭合）、`kb-check-topology.mjs`（拓扑对账）、`kb-scan-drift.mjs`（死路径侦察）+ Agent 侧 C2/C3 结构传感（TODO active ↔ plans status / superseded 未收口） | 按需 |
 | deep-check | "深检""收口体检" | fast-check 全部 + bloat/naming 检查 + Agent 侧深诊断清单 | 低频：阶段收口或每周 |
 | followup | 独立脚本已有发现 | 按风险分级表逐项处置 | 随发现 |
 
@@ -47,7 +47,7 @@ KB 体系的诊断与警示者。**只诊断、分级、转交，不动文档内
 | 级别 | 判定 | 处置 | 谁执行 |
 | --- | --- | --- | --- |
 | **低** | 纯机械、确定性、可逆（例如：skill 安装链接缺失） | 有专用修复工具时自动修，修完报告；doctor 本身不写文件，只转交 | 专用工具执行，doctor 不直接写盘 |
-| **中** | 账面问题需语义甄别（一致性 fail、路由结构 fail、源探测不过、AGENTS 臃肿、命名不规范、**C2 状态倒挂、C3 废弃未标**） | 联动 kb-curate **scan**（只读出候选清单后停下）；源探测类则提示装回或本地关源 | Agent 自动调 scan（`curate_initiation: auto-scan` 档） |
+| **中** | 账面问题需语义甄别（一致性 fail、路由结构 fail、源探测不过、AGENTS 臃肿、命名不规范、**C2 状态倒挂、C3 废弃未标**） | 联动 kb-curate **scan**（只读出候选清单后停下）；源探测类则提示装回或本地关源 | Agent 默认自动调 scan（可被调用方上下文覆盖为 manual） |
 | **高** | 改/删文档内容、改名、合并、归档 | 仅口头建议跑 kb-curate propose；**propose 人发起、execute 人批，闸门不变** | 人 |
 
 三档与噪点处置三分同构（理论依据见 `${skills}/kb/docs/research/noise-taxonomy.md`）：**低≈减法**（确定性可删/可修，自动）、**中≈对账**（失真/倒挂，须语义甄别现实再纠正）、**高≈重建**（改结构/合并/归档，人判断）。
@@ -67,7 +67,7 @@ C2 状态倒挂 / C3 废弃未标是「后置可达性 GC 压缩电路」的核�
 
 ## Path Resolution
 
-正文中 `${key}` 变量解析同族约定：`node skills-def/kb/cli/kb-resolve.mjs <key>`；缺省见 `cli/lib/kb-manifest.mjs`。
+`${key}` 是默认约定路径。调用方可传入覆盖值；未覆盖时使用内置默认表。
 
 ## Handoff
 

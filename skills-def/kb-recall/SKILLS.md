@@ -78,10 +78,7 @@ max_cascade_depth: 2
 
 ## Path Resolution
 
-正文中 `${key}` 变量表示可配路径，执行前先解析为实际路径：
-
-1. 运行 `node skills-def/kb/cli/kb-resolve.mjs <key>` 获取路径
-2. 脚本不存在或 manifest 缺失时，使用默认值（见下表）
+`${key}` 是默认约定路径。调用方可传入覆盖值；未覆盖时使用下表默认值。
 
 | 变量 | 默认值 | 含义 |
 | --- | --- | --- |
@@ -93,9 +90,9 @@ max_cascade_depth: 2
 | `${rules}` | `.` | 仓库根规则（AGENTS*.md） |
 | `${panel}` | `.` | 执行面板（TODO.md） |
 
-## Effort Policy（可配档位）
+## Effort Policy（软约束档位）
 
-召回的执行努力档位在 `.kb-manifest.yaml` 的 `policy:` 段配置，执行前用 `node skills-def/kb/cli/kb-resolve.mjs policy.<knob>` 读取；manifest 缺失或未写则回退内置默认。这些是**软约束**（读了去遵守，非运行时硬上限）。
+以下档位是软约束（Agent 读了去遵守，非运行时硬上限）。默认值如下表；调用方传入值优先，否则使用本表默认值。
 
 | knob | 默认 | 作用 |
 | --- | --- | --- |
@@ -118,7 +115,7 @@ max_cascade_depth: 2
 ## Workflow
 
 0. **调用宣告（必做第一步，零读取）**：按 Invocation Announcement 段输出一行调用宣告；未宣告不得执行后续任何步骤。
-1. **按需扫描（受 `policy.scan_decisions` 控制，默认 `lazy`）**：`lazy` 时仅 history-trace、冲突排查、或任务直接涉及 `TODO.md`·`${plans}/` 才运行 `pnpm run docs:scan-decisions -- --json` 看决策地图；轻召回（boundary-sense / confidence-check / 单模块明确任务）跳过此步，直接读相关锚点。`always` 则每次都跑，`off` 则从不跑。
+1. **按需扫描（默认 `lazy`）**：`lazy` 时仅 history-trace、冲突排查、或任务直接涉及 `TODO.md`·`${plans}/` 才运行 `pnpm run docs:scan-decisions -- --json` 看决策地图；轻召回（boundary-sense / confidence-check / 单模块明确任务）跳过此步，直接读相关锚点。`always` 则每次都跑，`off` 则从不跑。
 2. 根据任务边界批读锚点：规则、面板、相关 skill、相关计划。
 3. 输出四组判断：`当前真相源 / 历史依据 / 潜在冲突 / 未读但可能相关`。
 4. 若发现冲突，立刻用 `**[kb-doctor]**` 警示头报告（原 `**[冲突提示]**` 已并入该头）。

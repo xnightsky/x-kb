@@ -29,13 +29,13 @@ x-kb 是**上游、与具体宿主无关**的工具。仓内**不得**出现任�
 - 宿主专属的外部源锚点（如某项目选定的某上游 library ID）；
 - 宿主的项目教训（`skills-def/kb-memory/lessons/` 出厂为空模板，真实教训留在各消费方仓库）。
 
-宿主专属配置一律由**消费方**在自己仓库根的 `.kb-manifest.yaml` 提供（`paths` 路径变量 / `policy` 召回档位 / `external_sources` 注册表）；x-kb 只提供默认值与机制（模板见 `.kb-manifest.example.yaml`）。
+宿主专属配置在各宿主仓库根自行维护。x-kb 不提供配置文件机制；路径使用默认约定值（见 `cli/lib/kb-paths.mjs` `DEFAULT_PATHS`），外侧可通过调用方上下文覆盖。
 
 > **新增内容前自问**：这条信息是否只对某个具体消费者成立？若是，它属于那个消费者的仓库，不属于 x-kb。提交信息同样不写下游宿主名。
 
 ## 路径解析
 
-skill 正文用 `${key}` 变量表示可配路径，执行前经 `kb-resolve` 解析——读**调用进程 cwd 所在宿主根**的 `.kb-manifest.yaml`，缺失则回退内置默认（见 `cli/lib/kb-manifest.mjs` 的 `DEFAULTS`）。宿主根由 `findRepoRoot(cwd)` 向上找 `.git` / `.kb-manifest.yaml` 标记定位（不再假定固定挂载位置）。
+skill 正文用 `${key}` 变量表示默认约定路径。路径由 skill 文档枚举，执行时调用方可传入覆盖；未覆盖时使用 skill 表格中的默认值。宿主根由 `findRepoRoot(cwd)` 向上找 `.git` 标记定位。
 
 ## 知识操作入口
 
@@ -43,7 +43,14 @@ skill 正文用 `${key}` 变量表示可配路径，执行前经 `kb-resolve` �
 
 ## 测试
 
-`pnpm run check`——无 token 静态自洽（consistency / routing / policy / flow / debt）。行为判分走各 `.recall/` recall-eval 队列（`--live` 真调模型）。所有 cli 机制必配确定性测试并纳入聚合 `check`，不留孤儿测试。
+`pnpm run check`——无 token 静态自洽（consistency / routing / paths / flow / debt）。行为判分走各 `.recall/` recall-eval 队列（`--live` 真调模型）。所有 cli 机制必配确定性测试并纳入聚合 `check`，不留孤儿测试。
+
+## 职责边界（2026-07 瘦身）
+
+- **Skill 层** = 能力说明 + 最小独立降级协议。SKILLS.md 只描述是什么、何时用、输入/输出、默认值、合法值、降级规则、handoff。Skill 完全不知道 CLI、topology、flow 的存在。
+- **路径层** = 默认约定路径，由 skill 文档维护的表格枚举。覆盖来自调用方上下文，不来自任何配置文件。
+- **CLI 层** = 确定性执行器，读取 AI/用户维护的 topology/config 数据，不内建 skill 语义真相。CLI 不是 skill 的前置入口。
+- **AI/调用方** = 负责选择 skill、传参、维护 topology/config。
 
 
 ## Commit 规范

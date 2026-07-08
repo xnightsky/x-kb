@@ -1,15 +1,15 @@
 ---
 name: kb-ext-deepwiki
-description: "External KB source — deep-read a LOCKED GitHub repo/package via DeepWiki MCP (structure, public API, version diffs, hidden constraints). Entry: EVEN a clear single-source signal goes through kb-routing FIRST — single-source is a dispatch verdict, not a bypass ticket; kb-routing announces the chain (single-hop or multi-source) then dispatches here; direct invocation is the exception and must carry its own announcement; registry entry external_sources.deepwiki governs enabled/recall; requires mcp:deepwiki mounted in session. Do NOT use for ecosystem discovery (kb-websearch) or quick signature lookup (kb-ext-context7)."
+description: "External KB source — deep-read a LOCKED GitHub repo/package via DeepWiki MCP (structure, public API, version diffs, hidden constraints). Entry: EVEN a clear single-source signal goes through kb-routing FIRST — single-source is a dispatch verdict, not a bypass ticket; kb-routing announces the chain (single-hop or multi-source) then dispatches here; direct invocation is the exception and must carry its own announcement; requires mcp:deepwiki mounted in session. Do NOT use for ecosystem discovery (kb-websearch) or quick signature lookup (kb-ext-context7)."
 ---
 
 # KB Ext: DeepWiki（外部源 · 已锁定仓库深读）
 
-薄皮源 skill：只含本源专属配方；公共协议见 [`docs/external-sources-protocol.md`](../docs/external-sources-protocol.md)，开关在注册表。
+薄皮源 skill：只含本源专属配方；公共协议见 [`docs/external-sources-protocol.md`](../docs/external-sources-protocol.md)。可用性由调用方传入或当前会话可见工具判断。
 
-## 注册表条目
+## 可用性
 
-`node skills-def/kb/cli/kb-resolve.mjs external_sources.deepwiki` —— probe=mcp:deepwiki：**会话态探测**，调度时查当前工具列表/ToolSearch 是否挂载该 server；未挂载 → `⏭跳过(MCP未挂载)`（装回指引见 `skills-def/INSTALL.md` 外部源段）。
+probe=mcp:deepwiki：**会话态探测**，调度时查当前工具列表/ToolSearch 是否挂载该 server；未挂载 → `⏭跳过(MCP未挂载)`（装回指引见 `skills-def/INSTALL.md` 外部源段）。
 
 ## 调用宣告（第一动作）
 

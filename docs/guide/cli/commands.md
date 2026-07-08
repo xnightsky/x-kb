@@ -1,5 +1,8 @@
 # 子命令详解
 
+> **CLI 定位**：CLI 是可选的外部确定性执行器，读取 AI/用户维护的 topology/config 数据（`topology.yaml`），驱动流程。
+> Skill 本身不依赖 CLI，它的入参来自调用方上下文，不是来自 CLI 配置。
+
 ## `chains` — 路由目录
 
 `chains` 把 `topology.yaml` 里的链谱、成员、L0 短路判据，叠加 `kb-flow` 的活跃实例态，打印成一份运行时目录。
@@ -76,7 +79,7 @@ x-kb resolve --text "rename utils.ts"
 | 开关 | 作用 |
 | --- | --- |
 | `--text "..."` | 待匹配意图文本 |
-| `--depth L1` | 强制覆盖 depth（否则取 scenario 默认或 `.kb-manifest.yaml` 的 `policy.default_depth`） |
+| `--depth L1` | 强制覆盖 depth（否则取 scenario 默认 depth；scenario 也缺失时回退内置 L1） |
 | `--session-recall-done` | 触发「同 session 重复 recall」的 L0 短路 |
 | `--json` | 输出完整 JSON（含 `scenario_id`、`route_to`、`sub_mode`、`default_depth`、`chain_template`） |
 

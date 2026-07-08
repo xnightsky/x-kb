@@ -1,15 +1,15 @@
 ---
 name: kb-ext-context7
-description: "External KB source — KNOWN-library doc fragments & function signatures via context7 MCP (resolve-library-id → query-docs). Entry: EVEN a clear single-source signal goes through kb-routing FIRST — single-source is a dispatch verdict, not a bypass ticket; kb-routing announces the chain (single-hop or multi-source) then dispatches here; direct invocation is the exception and must carry its own announcement; registry entry external_sources.context7 governs enabled; requires mcp:context7 mounted. Do NOT use for discovery (kb-websearch) or repo-structure deep reads (kb-ext-deepwiki)."
+description: "External KB source — KNOWN-library doc fragments & function signatures via context7 MCP (resolve-library-id → query-docs). Entry: EVEN a clear single-source signal goes through kb-routing FIRST — single-source is a dispatch verdict, not a bypass ticket; kb-routing announces the chain (single-hop or multi-source) then dispatches here; direct invocation is the exception and must carry its own announcement; requires mcp:context7 mounted. Do NOT use for discovery (kb-websearch) or repo-structure deep reads (kb-ext-deepwiki)."
 ---
 
 # KB Ext: Docs（外部源 · 已知库文档速查 / context7）
 
-薄皮源 skill：只含本源专属配方；公共协议见 [`docs/external-sources-protocol.md`](../docs/external-sources-protocol.md)，开关在注册表。
+薄皮源 skill：只含本源专属配方；公共协议见 [`docs/external-sources-protocol.md`](../docs/external-sources-protocol.md)。可用性由调用方传入或当前会话可见工具判断。
 
-## 注册表条目
+## 可用性
 
-`node skills-def/kb/cli/kb-resolve.mjs external_sources.context7` —— probe=mcp:context7：会话态探测，未挂载 → `⏭跳过(MCP未挂载)`。
+probe=mcp:context7：会话态探测，未挂载 → `⏭跳过(MCP未挂载)`。
 
 ## 调用宣告（第一动作）
 
