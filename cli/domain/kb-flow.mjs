@@ -223,7 +223,7 @@ function dispatchLine(state, instanceName, print) {
   const flag = print ? ' --print' : '';
   return [
     `下一步：调起 ${skillName(cur.node)}${arg}；出结论后运行`,
-    `  node skills-def/kb/cli/kb-cli.mjs flow next --on ${instanceName} --result "<一句话>"${flag}`,
+    `  x-kb flow next --on ${instanceName} --result "<一句话>"${flag}`,
   ].join('\n');
 }
 

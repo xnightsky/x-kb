@@ -9,7 +9,7 @@ import { getSpectrumChainIds } from '../domain/kb-topology-validate.mjs';
 
 const GENERATED_HEADER = [
   '<!-- GENERATED — 勿手改 -->',
-  '<!-- 真相源: .kb-topology.example.yaml · 再生: node cli/kb-cli.mjs render -->',
+  '<!-- 真相源: .kb-topology.example.yaml · 再生: x-kb render -->',
   '',
 ].join('\n');
 

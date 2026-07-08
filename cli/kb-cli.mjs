@@ -31,7 +31,7 @@ const wantJson = rest.includes('--json');
 const filteredRest = rest.filter((a) => a !== '--json');
 
 if (!cmd || cmd === '--help' || cmd === '-h') {
-  console.log(`用法: node cli/kb-cli.mjs <validate|render|resolve|flow|chains|chain|scenarios|scenario|run-node> [options]
+  console.log(`用法: x-kb <validate|render|resolve|flow|chains|chain|scenarios|scenario|run-node> [options]
 
   validate   拓扑 schema + 结构约束（无环/跳数/成员/闸门）
   render     .kb-topology.yaml → Mermaid 生成物（默认写 kb-routing/references/）
