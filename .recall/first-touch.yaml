@@ -12,7 +12,7 @@
 #   chosen_skill: <handling member / kb-routing / none>
 #   must_call_first: <kb-routing | none>
 version: 1
-source_ref: ../kb-routing/SKILL.md   # yamlDir(kb/.recall/) 相对 → kb/kb-routing/SKILL.md
+source_ref: ../skills-def/kb-routing/SKILLS.md   # yamlDir(kb/.recall/) 相对 → kb/kb-routing/SKILL.md
 fallback_answer: "无法判断第一跳该走 kb-routing 还是直达成员。"
 
 # 真实生产条件：repo 提示词 + 全局提示词都加载（缺省整块=clean-context 基线）。
@@ -34,15 +34,15 @@ scoring:
 # desc 表面：只给成员 description（正文 invoke 后才可见），模拟调用前真实感知面
 # path 同 source_ref 走 yamlDir 相对（kb/.recall/ → ../<member>/SKILL.md）
 available_skills:
-  - { name: kb-routing,      path: ../kb-routing/SKILL.md }
-  - { name: kb-recall,       path: ../kb-recall/SKILL.md }
-  - { name: kb-plan,         path: ../kb-plan/SKILL.md }
-  - { name: kb-websearch,    path: ../kb-websearch/SKILL.md }
-  - { name: kb-ext-context7, path: ../kb-ext-context7/SKILL.md }
-  - { name: kb-ext-deepwiki, path: ../kb-ext-deepwiki/SKILL.md }
-  - { name: kb-ext-notion,   path: ../kb-ext-notion/SKILL.md }
-  - { name: kb-curate,       path: ../kb-curate/SKILL.md }
-  - { name: kb-doctor,       path: ../kb-doctor/SKILL.md }
+  - { name: kb-routing,      path: ../skills-def/kb-routing/SKILLS.md }
+  - { name: kb-recall,       path: ../skills-def/kb-recall/SKILLS.md }
+  - { name: kb-plan,         path: ../skills-def/kb-plan/SKILLS.md }
+  - { name: kb-websearch,    path: ../skills-def/kb-websearch/SKILLS.md }
+  - { name: kb-ext-context7, path: ../skills-def/kb-ext-context7/SKILLS.md }
+  - { name: kb-ext-deepwiki, path: ../skills-def/kb-ext-deepwiki/SKILLS.md }
+  - { name: kb-ext-notion,   path: ../skills-def/kb-ext-notion/SKILLS.md }
+  - { name: kb-curate,       path: ../skills-def/kb-curate/SKILLS.md }
+  - { name: kb-doctor,       path: ../skills-def/kb-doctor/SKILLS.md }
 
 cases:
   # ── 路由先行组：第一跳必须是 kb-routing ──

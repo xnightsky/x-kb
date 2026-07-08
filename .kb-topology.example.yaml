@@ -1,7 +1,7 @@
 # topology.yaml — KB 路由编排层真相源（Phase 1）
 #
 # 声明：本文件仅承载「枚举性内容」——成员、边、链谱、L0 短路判据、场景特征规则、人批闸门。
-#       判断性内容（何时再入、要不要走 KB、链路如何取舍等）留在 kb-routing/SKILL.md 散文里，不得写入此文件。
+#       判断性内容（何时再入、要不要走 KB、链路如何取舍等）留在 kb-routing/SKILLS.md 散文里，不得写入此文件。
 #
 # 顶层键语义：
 #   version          — schema 版本号
@@ -201,7 +201,7 @@ edges:
 chains:
   - id: tech-selection
     name: 技术选型
-    source: kb-routing/SKILL.md 常见组合
+    source: skills-def/kb-routing/SKILLS.md 常见组合
     hops:
       - kb-recall
       - external-sources
@@ -210,7 +210,7 @@ chains:
 
   - id: library-development
     name: 库开发
-    source: kb-routing/SKILL.md 常见组合
+    source: skills-def/kb-routing/SKILLS.md 常见组合
     hops:
       - kb-recall
       - kb-ext-deepwiki
@@ -219,28 +219,28 @@ chains:
 
   - id: spike
     name: Spike
-    source: kb-routing/SKILL.md 常见组合
+    source: skills-def/kb-routing/SKILLS.md 常见组合
     hops:
       - kb-websearch
       - kb-plan
 
   - id: capability-roadmap
     name: 能力规划
-    source: kb-routing/SKILL.md 常见组合
+    source: skills-def/kb-routing/SKILLS.md 常见组合
     hops:
       - external-sources
       - kb-plan
 
   - id: conflict-remediation
     name: 冲突处理
-    source: kb-routing/SKILL.md 常见组合
+    source: skills-def/kb-routing/SKILLS.md 常见组合
     hops:
       - kb-doctor
       - kb-curate
 
   - id: deep-research
     name: 深度调研
-    source: kb-routing/SKILL.md 常见组合
+    source: skills-def/kb-routing/SKILLS.md 常见组合
     hops:
       - kb-recall
       - external-sources-cross
@@ -248,7 +248,7 @@ chains:
 
   - id: third-party-integration
     name: 接入第三方依赖/上游能力
-    source: kb-routing/references/routing-topology-and-chains.md 链谱 1
+    source: skills-def/kb-routing/references/routing-topology-and-chains.md 链谱 1
     hops:
       - kb-recall
       - kb-ext-context7
@@ -258,7 +258,7 @@ chains:
 
   - id: defect-remediation
     name: 缺陷治理
-    source: kb-routing/references/routing-topology-and-chains.md 链谱 2
+    source: skills-def/kb-routing/references/routing-topology-and-chains.md 链谱 2
     hops:
       - kb-recall
       - kb-websearch
@@ -268,7 +268,7 @@ chains:
 
   - id: tech-selection-spike
     name: 技术选型嵌套 spike（comparison 全谱）
-    source: kb-routing/references/routing-topology-and-chains.md 链谱 3
+    source: skills-def/kb-routing/references/routing-topology-and-chains.md 链谱 3
     hops:
       - kb-recall
       - kb-websearch
@@ -279,7 +279,7 @@ chains:
 
   - id: kb-maintenance-loop
     name: KB 维护环
-    source: kb-routing/references/routing-topology-and-chains.md 链谱 4
+    source: skills-def/kb-routing/references/routing-topology-and-chains.md 链谱 4
     hops:
       - kb-doctor
       - kb-curate
@@ -287,7 +287,7 @@ chains:
 
   - id: large-refactor
     name: 大型重构/改造
-    source: kb-routing/references/routing-topology-and-chains.md 链谱 5
+    source: skills-def/kb-routing/references/routing-topology-and-chains.md 链谱 5
     hops:
       - kb-recall
       - kb-websearch
@@ -297,7 +297,7 @@ chains:
 
   - id: recall-external-plan
     name: recall → 外部源 → plan
-    source: kb-routing 决策表 + 共享协议
+    source: skills-def/kb-routing 决策表 + 共享协议
     hops:
       - kb-recall
       - external-sources

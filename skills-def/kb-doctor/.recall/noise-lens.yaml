@@ -1,7 +1,7 @@
 # noise-lens.yaml —— 验证「改造一」：kb-doctor 用风险三档（同构处置三分）对真实发现分级。
 # 特征驱动：给三个具体诊断发现，看 agent 会不会按风险分级表各判对档位。
 version: 1
-source_ref: ../SKILL.md
+source_ref: ../SKILLS.md
 fallback_answer: "无法判断这些发现该判哪一档。"
 
 scoring:

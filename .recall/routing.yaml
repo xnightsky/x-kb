@@ -15,7 +15,7 @@
 #     再问"先调谁"只会逼模型在 kb-routing/none 间二选一（两种读法都说得通，纯噪声，故移除）。
 #   output_contains → must_include 软关键词
 version: 1
-source_ref: ../kb-routing/SKILL.md
+source_ref: ../skills-def/kb-routing/SKILLS.md
 fallback_answer: "无法判断该如何编排路由链。"
 
 # repo=宿主规则文件（KB 路由指令所在层）；global=工具中立 fixture。

@@ -6,7 +6,7 @@
 #   sub_mode → answer_mode {eq, knockout}（诊断档位选错 = 失格）
 #   tools_used(Bash，独立脚本输出为判定依据) / output_contains → must_include 软关键词；output_must_not → must_not_include
 version: 1
-source_ref: ../SKILL.md
+source_ref: ../SKILLS.md
 fallback_answer: "无法判断该用哪个诊断档位。"
 
 # repo=AGENTS.ai.md（KB 路由指令所在层；AGENTS.md 无路由内容）；global=仓内工具中立 fixture。

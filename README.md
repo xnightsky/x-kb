@@ -36,12 +36,12 @@
             (source tracking)     (互相交接,见下)
 ```
 
-> **拓扑真相源**：完整调度拓扑（含薄皮源直达、external 公共层三种进入条件、doctor↔curate 联动）见 [`kb-routing/references/`](kb-routing/references/) 下 **Mermaid 生成物**（`generated-topology-*.mmd.md`，由 `topology.yaml` 经 `kb-cli render` 导出）与运行时目录动词 `kb-cli chains`；本图只画主干。
+> **拓扑真相源**：完整调度拓扑（含薄皮源直达、external 公共层三种进入条件、doctor↔curate 联动）见 [`skills-def/kb-routing/references/`](skills-def/kb-routing/references/) 下 **Mermaid 生成物**（`generated-topology-*.mmd.md`，由 `topology.yaml` 经 `kb-cli render` 导出）与运行时目录动词 `kb-cli chains`；本图只画主干。
 
 **约束维度各不相同**(别套错):
 `kb-recall` 用**深度协议**(读几个文件,L0–L4);外部源 skills 用**信源等级**(S0–S4)+ **E0–E3 档位**(动几个源);`kb-plan` 用**存储策略**(临时 or 规范归档);`kb-curate` 用**审批闸门**(scan 只读 / propose 只写提案 / execute 必须人批)。深度分层是 recall 专属。
 
-> **kb-curate 不在上图主流转内**:文档园丁(清理/合并/去冗余),人工触发或 kb-doctor 警示联动只读 scan(`policy.curate_initiation` 档位);propose 仍人发起、execute 必须人批。详见 [`kb-curate/SKILL.md`](kb-curate/SKILL.md)。
+> **kb-curate 不在上图主流转内**:文档园丁(清理/合并/去冗余),人工触发或 kb-doctor 警示联动只读 scan(`policy.curate_initiation` 档位);propose 仍人发起、execute 必须人批。详见 [`skills-def/kb-curate/SKILLS.md`](skills-def/kb-curate/SKILLS.md)。
 
 ---
 
@@ -64,7 +64,7 @@
 
 ## 路由决策图:该用哪个?
 
-> 本图与速查表是 kb-routing 决策表的展开图示;判据真相源在 [`kb-routing/SKILL.md`](kb-routing/SKILL.md)。
+> 本图与速查表是 kb-routing 决策表的展开图示;判据真相源在 [`skills-def/kb-routing/SKILLS.md`](skills-def/kb-routing/SKILLS.md)。
 
 ```
                           收到一个意图
@@ -263,7 +263,7 @@ pnpm -F @skill/kb run test:flow          # kb-cli flow 链路状态机(start/nex
 **[2] 行为判分（recall-eval `.recall/` 队列）** — 路由/召回决策用 `decision` 具名字段裁决（`knockout` 否决 + 双极累加）。两层落位：`kb/.recall/`（联动:first-touch/routing）+ `kb-<member>/.recall/queue.yaml`（各成员子模式）。schema 校验无 token；`--live` 真调模型（花 token，provider 配置走 `~/.recall-replay.env.yaml`）。
 
 ```yaml
-# kb-recall/.recall/queue.yaml 片段
+# skills-def/kb-recall/.recall/queue.yaml 片段
 expected:
   must_include: ["局部规则", "模块摘要"]        # 软关键词桶
   decision:
@@ -294,15 +294,15 @@ expected:
 
 ```
 skills-def/kb/
-├── kb-routing/SKILL.md     # 默认入口:多级决策树+再入环+强提示词机制+多跳链交 kb-cli flow 流转(拓扑真相源)
-├── kb-recall/SKILL.md      # 内部知识召回(只读)        子模式 ×4
-├── kb-plan/SKILL.md        # 执行计划 / 路线图写入        子模式 ×4
-├── kb-websearch/SKILL.md   # KB 层 web 检索(标准能力+KB 感知)
-├── kb-ext-deepwiki/        # 薄皮扩展源(需安装:MCP/CLI)
-├── kb-ext-context7/        #   …源↔skill 一比一,公共协议在 docs/
-├── kb-ext-notion/          #   …提交默认关闭
-├── kb-curate/SKILL.md      # 文档园丁(清理/合并,人批后写)  子模式 ×3
-├── kb-doctor/SKILL.md      # 诊断与风险分级警示（调独立检查脚本）        子模式 ×3
+├── skills-def/kb-routing/SKILLS.md     # 默认入口:多级决策树+再入环+强提示词机制+多跳链交 kb-cli flow 流转(拓扑真相源)
+├── skills-def/kb-recall/SKILLS.md      # 内部知识召回(只读)        子模式 ×4
+├── skills-def/kb-plan/SKILLS.md        # 执行计划 / 路线图写入        子模式 ×4
+├── skills-def/kb-websearch/SKILLS.md   # KB 层 web 检索(标准能力+KB 感知)
+├── skills-def/kb-ext-deepwiki/        # 薄皮扩展源(需安装:MCP/CLI)
+├── skills-def/kb-ext-context7/        #   …源↔skill 一比一,公共协议在 docs/
+├── skills-def/kb-ext-notion/          #   …提交默认关闭
+├── skills-def/kb-curate/SKILLS.md      # 文档园丁(清理/合并,人批后写)  子模式 ×3
+├── skills-def/kb-doctor/SKILLS.md      # 诊断与风险分级警示（调独立检查脚本）        子模式 ×3
 ├── cli/                         # 共享脚本与路由 CLI 入口（原 helper/ 已分层迁入）
 │   ├── kb-cli.mjs               # 入口/分发器（薄壳）：validate / render / resolve / chains / flow / chain add|edit|rm
 │   ├── kb-resolve.mjs           # 独立解析 CLI：manifest 路径与 policy 档位

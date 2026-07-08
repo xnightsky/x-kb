@@ -27,7 +27,7 @@ x-kb 是**上游、与具体宿主无关**的工具。仓内**不得**出现任�
 
 - 宿主项目名、宿主仓库的目录约定、宿主的规则文件名；
 - 宿主专属的外部源锚点（如某项目选定的某上游 library ID）；
-- 宿主的项目教训（`kb-memory/lessons/` 出厂为空模板，真实教训留在各消费方仓库）。
+- 宿主的项目教训（`skills-def/kb-memory/lessons/` 出厂为空模板，真实教训留在各消费方仓库）。
 
 宿主专属配置一律由**消费方**在自己仓库根的 `.kb-manifest.yaml` 提供（`paths` 路径变量 / `policy` 召回档位 / `external_sources` 注册表）；x-kb 只提供默认值与机制（模板见 `.kb-manifest.example.yaml`）。
 
@@ -39,7 +39,7 @@ skill 正文用 `${key}` 变量表示可配路径，执行前经 `kb-resolve` �
 
 ## 知识操作入口
 
-任何涉及仓库知识的操作（读规则/计划、查外部、写计划、文档体检）默认先经 **kb-routing** 调度（路由判断 + 触发链路宣告 + 分发）。详见 `kb-routing/SKILL.md`。
+任何涉及仓库知识的操作（读规则/计划、查外部、写计划、文档体检）默认先经 **kb-routing** 调度（路由判断 + 触发链路宣告 + 分发）。详见 `skills-def/kb-routing/SKILLS.md`。
 
 ## 测试
 

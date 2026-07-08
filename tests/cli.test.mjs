@@ -114,7 +114,7 @@ try {
 
 // 7. 手改生成物 → check 报错（随后还原）
 try {
-  const rel = 'kb-routing/references/generated-topology-macro.mmd.md';
+  const rel = 'skills-def/kb-routing/references/generated-topology-macro.mmd.md';
   const abs = join(kbRoot, rel);
   const original = readFileSync(abs, 'utf-8');
   writeFileSync(abs, original + '\n<!-- tampered -->\n', 'utf-8');
@@ -141,7 +141,7 @@ try {
   const topo = parseTopology();
   const issues = reconcileTopology(topo, {
     readme: readFileSync(join(kbRoot, 'README.md'), 'utf-8'),
-    chainsDoc: readFileSync(join(kbRoot, 'kb-routing', 'references', 'routing-topology-and-chains.md'), 'utf-8'),
+    chainsDoc: readFileSync(join(kbRoot, 'skills-def', 'kb-routing', 'references', 'routing-topology-and-chains.md'), 'utf-8'),
     skillSubModes: loadSkillSubModes(),
   });
   assert.deepEqual(issues, [], issues.join('\n'));
@@ -344,7 +344,7 @@ try {
   assert.equal(code, 0);
   const updated = parseTopology(topo);
   assert.ok(updated.chains.some((c) => c.id === 'test-chain'));
-  const chainsArtifact = join(tempKbRoot, 'kb-routing', 'references', 'generated-chains.mmd.md');
+  const chainsArtifact = join(tempKbRoot, 'skills-def', 'kb-routing', 'references', 'generated-chains.mmd.md');
   assert.ok(existsSync(chainsArtifact), '应生成链谱 Mermaid');
   assert.match(readFileSync(chainsArtifact, 'utf-8'), /GENERATED/);
   ok('add round-trip');

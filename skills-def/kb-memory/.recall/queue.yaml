@@ -4,7 +4,7 @@
 # 前提：本组假定 kb-memory 已被路由分发处理，这里只测「既然 kb-memory 处理，子模式选得对不对」。
 # 答案约定：题面只给场景信号、不剧透该选哪个子模式；答案活在 expected.decision。
 version: 1
-source_ref: ../SKILL.md            # kb-memory/.recall/ → kb-memory/SKILL.md
+source_ref: ../SKILLS.md            # kb-memory/.recall/ → kb-memory/SKILLS.md
 fallback_answer: "无法判断该用哪个 kb-memory 子模式。"
 
 context:

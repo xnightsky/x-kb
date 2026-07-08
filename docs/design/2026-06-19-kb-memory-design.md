@@ -12,12 +12,12 @@
 1. **不该住在机器全局**：这些教训是**项目级**知识，却存在机器本地、跨项目、不随仓库版本化、不与协作者共享的层里。它们应该进 repo、版本化、归 KB 家族治理。
 2. **没有校准机制**：教训写下后会**倒挂**——本会话实证：一条「KB 路由流程已内部停用」的记忆被 live skill（`/kb-routing` 当场可用）直接推翻，是手工发现并删错+订正的。没有成员负责检测陈旧/矛盾、证伪重写、去重、晋升降级。
 
-**结论**：新增 KB 家族成员 **kb-memory**，把项目教训从全局收回到 `skills-def/kb/kb-memory/`，并承担记忆校准。
+**结论**：新增 KB 家族成员 **kb-memory**，把项目教训从全局收回到 `skills-def/kb-memory/`，并承担记忆校准。
 
 ## 目标 / 非目标
 
 **目标**
-- 项目教训迁入 repo（`skills-def/kb/kb-memory/lessons/`），版本化、随 skill 安装、归 KB 家族。
+- 项目教训迁入 repo（`skills-def/kb-memory/lessons/`），版本化、随 skill 安装、归 KB 家族。
 - 双层可见性：薄索引常驻保「主动避坑」，全文按需召回省常驻体积。
 - 校准四件套：陈旧/矛盾检测、证伪即重写、去重/合并、晋升/降级。
 - 作为 KB 家族正式成员接线（routing 注册、manifest、doctor 检查）。
@@ -43,14 +43,14 @@
    └──────────────────────────────┘
 ```
 
-- **薄索引常驻**：`skills-def/kb/kb-memory/INDEX.md`（结构等同现 `MEMORY.md`：一行一条 `[标题](slug.md) — 钩子`）。由 **SessionStart digest 钩子**注入会话（复用现有 KB SessionStart digest，追加「教训索引」小节，**不新开钩子**避免噪点）。这就替代了原全局 `MEMORY.md` 的自动注入角色，但住在 repo、不占机器全局。
+- **薄索引常驻**：`skills-def/kb-memory/INDEX.md`（结构等同现 `MEMORY.md`：一行一条 `[标题](slug.md) — 钩子`）。由 **SessionStart digest 钩子**注入会话（复用现有 KB SessionStart digest，追加「教训索引」小节，**不新开钩子**避免噪点）。这就替代了原全局 `MEMORY.md` 的自动注入角色，但住在 repo、不占机器全局。
   - 备选（若不想动钩子）：把薄索引作为一小块写进 `AGENTS.ai.md`，靠启动读取协议被读到。**推荐前者**（自动注入更可靠、与现有 SessionStart hook 同机制）。
-- **全文按需**：`skills-def/kb/kb-memory/lessons/<slug>.md`，仅在 kb-routing/kb-recall 命中相关信号时召回（再入环铁律）。每条沿用现格式：frontmatter（`name` / `description` / `type: user|feedback|project|reference`）+ 正文（feedback/project 带 **Why** / **How to apply**）+ `[[slug]]` 互链。
+- **全文按需**：`skills-def/kb-memory/lessons/<slug>.md`，仅在 kb-routing/kb-recall 命中相关信号时召回（再入环铁律）。每条沿用现格式：frontmatter（`name` / `description` / `type: user|feedback|project|reference`）+ 正文（feedback/project 带 **Why** / **How to apply**）+ `[[slug]]` 互链。
 
 ## 存储布局
 
 ```
-skills-def/kb/kb-memory/
+skills-def/kb-memory/
 ├── SKILL.md            # 成员定义（见下）
 ├── INDEX.md            # 薄索引（常驻注入源；写教训时同步一行）
 └── lessons/
@@ -60,7 +60,7 @@ skills-def/kb/kb-memory/
 ```
 
 - 存 skill 源目录（用户拍板）：版本化、随 `./skills-def` 安装到 worktree、协作可见。
-- 召回路径变量 **`${memory}` = `skills-def/kb/kb-memory/lessons`**，加入 `.kb-manifest` 的 `paths:` 与 `kb-resolve` 默认表。
+- 召回路径变量 **`${memory}` = `skills-def/kb-memory/lessons`**，加入 `.kb-manifest` 的 `paths:` 与 `kb-resolve` 默认表。
 
 ## 成员接线（与其它 kb 成员同构）
 
@@ -91,7 +91,7 @@ skills-def/kb/kb-memory/
 
 ## 与全局 auto-memory 的关系 + 迁移
 
-- **迁移**：把 `~/.claude/projects/<proj>/memory/` 下的项目教训（约 10 条）+ `MEMORY.md` 内容搬进 `skills-def/kb/kb-memory/lessons/` + `INDEX.md`（格式几乎一致，主要是搬运 + 路径/链接校对）。
+- **迁移**：把 `~/.claude/projects/<proj>/memory/` 下的项目教训（约 10 条）+ `MEMORY.md` 内容搬进 `skills-def/kb-memory/lessons/` + `INDEX.md`（格式几乎一致，主要是搬运 + 路径/链接校对）。
 - **全局留什么**：仅跨项目/个人项（语言偏好、用户身份）。项目教训全部迁出。
 - **替代注入**：原全局 `MEMORY.md` 的自动注入，由 kb-memory 的 SessionStart digest 接管；迁移后把全局 `MEMORY.md` 清空或留一行指针「项目教训已迁至 kb-memory」，避免 harness 注入陈旧内容。
 

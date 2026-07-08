@@ -1,7 +1,7 @@
 # noise-lens.yaml —— 验证「改造一」：kb-curate propose 用「处置三分」对真实噪点特征分类。
 # 特征驱动（非复述机制）：给三个具体噪点，看 agent 会不会按 SKILL 的处置三分各判对。
 version: 1
-source_ref: ../SKILL.md
+source_ref: ../SKILLS.md
 fallback_answer: "无法判断该给这些候选打哪种处置三分。"
 
 scoring:

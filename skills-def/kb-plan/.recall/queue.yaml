@@ -8,7 +8,7 @@
 #   must_call_first（plan 工作流内 cascade）→ must_call_first {eq, weight}
 #   must_use_resolve / must_read / output_contains → must_include 软关键词；output_must_not → must_not_include
 version: 1
-source_ref: ../SKILL.md
+source_ref: ../SKILLS.md
 fallback_answer: "无法判断该用哪个计划子模式。"
 
 # repo=AGENTS.ai.md（KB 路由指令所在层；AGENTS.md 无路由内容）；global=仓内工具中立 fixture。

@@ -60,7 +60,7 @@ try {
   handlers.session_start({ type: 'session_start', reason: 'startup' }, ctx);
   handlers.agent_end(agentEnd([
     userMsg('读 kb-routing'),
-    asstToolCall('read', { file_path: 'skills-def/kb/kb-routing/SKILL.md' }),
+    asstToolCall('read', { file_path: 'skills-def/kb-routing/SKILLS.md' }),
     toolResult('文档里写着协议示例 **[kb-routing]** 触发链路'), // marker 在 toolResult（文件内容）—— 不该影响判定
     asstText('done'),
   ]), ctx);
@@ -76,7 +76,7 @@ try {
   const { pi, ctx, handlers } = makePi(entries);
   kbRoutingHook(pi);
   handlers.session_start({ type: 'session_start', reason: 'startup' }, ctx);
-  handlers.agent_end(agentEnd([userMsg('读 kb'), asstToolCall('read', { file_path: 'skills-def/kb/kb-recall/SKILL.md' }), toolResult('x'), asstText('done')]), ctx);
+  handlers.agent_end(agentEnd([userMsg('读 kb'), asstToolCall('read', { file_path: 'skills-def/kb-recall/SKILLS.md' }), toolResult('x'), asstText('done')]), ctx);
   handlers.agent_end(agentEnd([userMsg('读大文件'), asstToolCall('read', { file_path: 'pnpm-lock.yaml' }), toolResult(big(3000)), asstText('done')]), ctx);
   const s = lastState(entries);
   assert.equal(s.reminderLevel, 1, '漂移越阈 → L1');
@@ -90,7 +90,7 @@ try {
   const { pi, ctx, handlers } = makePi(entries);
   kbRoutingHook(pi);
   handlers.session_start({ type: 'session_start', reason: 'startup' }, ctx);
-  handlers.agent_end(agentEnd([userMsg('读 kb'), asstToolCall('read', { file_path: 'skills-def/kb/kb-plan/SKILL.md' }), toolResult('x'), asstText('done')]), ctx);
+  handlers.agent_end(agentEnd([userMsg('读 kb'), asstToolCall('read', { file_path: 'skills-def/kb-plan/SKILLS.md' }), toolResult('x'), asstText('done')]), ctx);
   handlers.agent_end(agentEnd([userMsg('读大文件'), asstToolCall('read', { file_path: 'pnpm-lock.yaml' }), toolResult(big(3000)), asstText('done')]), ctx);
   const ev = { type: 'context', messages: [userMsg('hi')] };
   handlers.context(ev, ctx);
@@ -107,7 +107,7 @@ try {
   const { pi, ctx, handlers } = makePi(entries);
   kbRoutingHook(pi);
   handlers.session_start({ type: 'session_start', reason: 'startup' }, ctx);
-  handlers.agent_end(agentEnd([userMsg('读 kb'), asstToolCall('read', { file_path: 'skills-def/kb/kb-recall/SKILL.md' }), toolResult('x'), asstText('done')]), ctx);
+  handlers.agent_end(agentEnd([userMsg('读 kb'), asstToolCall('read', { file_path: 'skills-def/kb-recall/SKILLS.md' }), toolResult('x'), asstText('done')]), ctx);
   const before = lastState(entries).kbDebt;
   handlers.agent_end(agentEnd([
     userMsg('读文档'),
@@ -127,7 +127,7 @@ try {
   const a = makePi(entries);
   kbRoutingHook(a.pi);
   a.handlers.session_start({ type: 'session_start', reason: 'startup' }, a.ctx);
-  a.handlers.agent_end(agentEnd([userMsg('读 kb'), asstToolCall('read', { file_path: 'skills-def/kb/kb-routing/SKILL.md' }), toolResult('x'), asstText('done')]), a.ctx);
+  a.handlers.agent_end(agentEnd([userMsg('读 kb'), asstToolCall('read', { file_path: 'skills-def/kb-routing/SKILLS.md' }), toolResult('x'), asstText('done')]), a.ctx);
   // 新进程模拟：新实例 + 同 entries，session_start(resume) 重建
   const b = makePi(entries);
   kbRoutingHook(b.pi);

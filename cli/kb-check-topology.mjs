@@ -85,7 +85,7 @@ export function loadSkillSubModes() {
   /** @type {Record<string, string[]>} */
   const out = {};
   for (const id of MEMBER_IDS) {
-    const path = join(kbRoot, id, 'SKILL.md');
+    const path = join(kbRoot, 'skills-def', id, 'SKILLS.md');
     if (!existsSync(path)) continue;
     const content = readFileSync(path, 'utf-8');
     const m = content.match(/^sub_modes:\s*\[([^\]]*)\]/m);
@@ -207,7 +207,7 @@ if (extErrors.length === 0) {
 
 const readme = readFileSync(join(kbRoot, 'README.md'), 'utf-8');
 const chainsDoc = readFileSync(
-  join(kbRoot, 'kb-routing', 'references', 'routing-topology-and-chains.md'),
+  join(kbRoot, 'skills-def', 'kb-routing', 'references', 'routing-topology-and-chains.md'),
   'utf-8',
 );
 const skillSubModes = loadSkillSubModes();

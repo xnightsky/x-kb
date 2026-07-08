@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * @file kb-check-routing.mjs — KB 路由结构静态校验（无 LLM）。
- * @module skills-def/kb/cli/kb-check-routing
+ * @module cli/kb-check-routing
  *
  * 【诚实定位】只做静态结构检查，不调用 LLM、不验证 Agent 真实行为。检查三件事：
  *   A. 触发词互斥：同一 skill 内，没有两个子模式声明了相同的触发词（否则路由二义）。
@@ -13,7 +13,7 @@
  * 它【不能】证明 Agent 真的会按触发词路由——那需要 LLM-as-Judge（T2，独立后续项）。
  * 通过只代表“路由规格自洽”，不代表“路由行为正确”。
  *
- * 用法: node skills-def/kb/cli/kb-check-routing.mjs
+ * 用法: node cli/kb-check-routing.mjs
  *
  * @behavior 退出码契约
  *   Given 跑完 A/B/C 三组检查；When 任一项 fail；Then exit 1，否则 exit 0（纯静态，不挡在 LLM 行为之前）。
@@ -93,7 +93,7 @@ const fail = (m) => { checks++; errors++; failPrint(m); };
 // 载入三个 skill 定义
 const defs = {};
 for (const s of SKILLS) {
-  const content = readFileSync(join(kbRoot, s, 'SKILL.md'), 'utf-8');
+  const content = readFileSync(join(kbRoot, 'skills-def', s, 'SKILLS.md'), 'utf-8');
   defs[s] = { content, subModes: parseSubModes(content), triggers: parseTriggerTokens(content) };
 }
 const globalSubModes = new Set(Object.values(defs).flatMap(d => d.subModes));

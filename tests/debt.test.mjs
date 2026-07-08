@@ -132,7 +132,7 @@ try {
   assert.equal(KB_MARKER_RE.test('plain kb-routing 文本'), false, '裸文本不命中');
   assert.equal(isKbDoctorCommand('node cli/kb-resolve.mjs plans'), true, 'kb-resolve 命中');
   assert.equal(isKbDoctorCommand('ls -la'), false, '普通命令不命中');
-  assert.equal(isKbSkillPath('skills-def/kb/kb-recall/SKILL.md'), true, 'kb-* skill 路径命中');
+  assert.equal(isKbSkillPath('skills-def/kb-recall/SKILLS.md'), true, 'kb-* skill 路径命中');
   assert.equal(isKbSkillPath('skills-def/kb/docs/plans/x.md'), false, 'kb 文档（非 skill）不命中');
   ok('检测原语 KB_MARKER_RE / isKbDoctorCommand / isKbSkillPath');
 } catch (e) { bad('detection primitives', e); }

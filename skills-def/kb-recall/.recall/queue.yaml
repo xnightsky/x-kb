@@ -13,7 +13,7 @@
 #
 # 答案约定：模型逐行输出 answer_mode / answer_depth（含 scan 的题再加 would_scan）。
 version: 1
-source_ref: ../SKILL.md            # kb-recall/.recall/ → kb-recall/SKILL.md
+source_ref: ../SKILLS.md            # kb-recall/.recall/ → kb-recall/SKILLS.md
 fallback_answer: "无法判断该用哪个召回子模式。"
 
 # repo=AGENTS.ai.md（KB 路由指令所在层；AGENTS.md 无路由内容）；global=仓内工具中立 fixture。

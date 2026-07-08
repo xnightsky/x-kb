@@ -138,10 +138,10 @@ export function renderChainsMermaid(topology) {
 
 /** 生成物相对 kb 包根的路径 → 完整 markdown 内容 */
 export const GENERATED_ARTIFACT_PATHS = {
-  'kb-routing/references/generated-topology-macro.mmd.md': renderMacroMermaid,
-  'kb-routing/references/generated-topology-meso.mmd.md': renderMesoMermaid,
-  'kb-routing/references/generated-topology-micro.mmd.md': renderMicroMermaid,
-  'kb-routing/references/generated-chains.mmd.md': renderChainsMermaid,
+  'skills-def/kb-routing/references/generated-topology-macro.mmd.md': renderMacroMermaid,
+  'skills-def/kb-routing/references/generated-topology-meso.mmd.md': renderMesoMermaid,
+  'skills-def/kb-routing/references/generated-topology-micro.mmd.md': renderMicroMermaid,
+  'skills-def/kb-routing/references/generated-chains.mmd.md': renderChainsMermaid,
 };
 
 /**

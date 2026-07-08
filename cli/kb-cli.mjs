@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * @file kb-cli.mjs — 拓扑 CLI 统一入口（validate / render / resolve / flow）
- * @module skills-def/kb/cli/kb-cli
+ * @module cli/kb-cli
  *
  * 选型说明：kb-flow 已收编为内部 reducer 库，flow 子命令直接 import 调用；
  * kb-resolve.mjs 已占用 manifest 路径解析名。本 CLI 聚合拓扑动词，并统一写 sync 标记给 hook。
@@ -34,7 +34,7 @@ if (!cmd || cmd === '--help' || cmd === '-h') {
   console.log(`用法: x-kb <validate|render|resolve|flow|chains|chain|scenarios|scenario|run-node> [options]
 
   validate   拓扑 schema + 结构约束（无环/跳数/成员/闸门）
-  render     .kb-topology.yaml → Mermaid 生成物（默认写 kb-routing/references/）
+  render     .kb-topology.yaml → Mermaid 生成物（默认写 skills-def/kb-routing/references/）
   resolve    场景特征确定性匹配（无命中输出留白）
   flow       链路状态机（多实例：--as/--on）
   chains     路由目录（链谱/成员/L0/活跃实例；--text 附命中建议；--status 只吐实例态）

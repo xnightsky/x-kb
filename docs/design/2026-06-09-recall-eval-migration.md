@@ -37,9 +37,9 @@ expected:
 | | `kb/.recall/first-touch.yaml` (8) | 出发点/第一跳：先 kb-routing 还是直达成员 | |
 | | `kb/.recall/routing.yaml` (8) | 路由编排：复合/比较链/L0/源回退/多跳流转/维护环/方向消歧/再入 | |
 | **各成员独立** | `kb-<member>/.recall/queue.yaml` | 该成员自身的子模式/深度决策 | `../SKILL.md` |
-| | `kb-recall` (6) | sub_mode/depth/scan | |
-| | `kb-plan` (5) | 计划子模式 + 方向消歧 cascade | |
-| | `kb-websearch` (2) / `kb-doctor` (3) / `kb-curate` (3) | retrieve·persist / 诊断档 / 清理子模式+硬边界 | |
+| | `skills-def/kb-recall` (6) | sub_mode/depth/scan | |
+| | `skills-def/kb-plan` (5) | 计划子模式 + 方向消歧 cascade | |
+| | `skills-def/kb-websearch` (2) / `kb-doctor` (3) / `kb-curate` (3) | retrieve·persist / 诊断档 / 清理子模式+硬边界 | |
 
 `source_ref` 与 `available_skills.path` 均以**队列文件所在目录**为基准解析（yamlDir），对齐 recall-eval 自家 `.recall/queue.yaml` 的 `../SKILL.md` 写法。
 
