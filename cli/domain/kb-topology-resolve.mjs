@@ -4,13 +4,7 @@
  * @module skills-def/kb/cli/domain/kb-topology-resolve
  */
 
-import { readFileSync, existsSync } from 'node:fs';
 import { loadTopology } from '../lib/kb-topology.mjs';
-import {
-  manifestPath,
-  POLICY_DEFAULTS,
-  parseManifestPolicy,
-} from '../lib/kb-manifest.mjs';
 
 const BLANK_MESSAGE = '留白：交 AI 判断';
 
@@ -84,13 +78,15 @@ export function buildScenarioAnnouncement(scenario, matchedSignal, depth) {
  * 单子模式路由时 `chain_template` 仅含 `route_to`；多跳链由 kb-routing 排链或
  * `flow --chain` 另行实例化（不在此函数内展开 sub_mode）。
  *
+ * depth 回退优先级：`input.depth` → `scenario.default_depth` → `'L1'`。
+ *
  * @param {object} topology
  * @param {{ text?: string, depth?: string, sessionRecallDone?: boolean }} input
  * @returns {object}
  */
 export function resolveRouting(topology, input = {}) {
   const text = String(input.text ?? '').trim();
-  const policyDepth = input.depth ?? null;
+  const inputDepth = input.depth ?? null;
 
   if (!text && !input.sessionRecallDone) {
     return { match: false, blank: true, message: BLANK_MESSAGE };
@@ -134,7 +130,7 @@ export function resolveRouting(topology, input = {}) {
   }
 
   const { scenario, matched_signal } = hit;
-  const depth = policyDepth ?? scenario.default_depth ?? null;
+  const depth = inputDepth ?? scenario.default_depth ?? 'L1';
   const chain = (Array.isArray(scenario.chain) && scenario.chain.length > 0)
     ? scenario.chain
     : [scenario.route_to];
@@ -168,13 +164,8 @@ export function runResolveCli(args, opts = {}) {
   const depth = depthIdx >= 0 ? args[depthIdx + 1] : undefined;
   const sessionRecallDone = args.includes('--session-recall-done');
 
-  let policyDepth = depth;
-  if (!policyDepth && existsSync(manifestPath)) {
-    try {
-      const policy = { ...POLICY_DEFAULTS, ...parseManifestPolicy(readFileSync(manifestPath, 'utf-8')) };
-      policyDepth = policy.default_depth;
-    } catch { /* 回退 scenario 默认 */ }
-  }
+  // depth 回退优先级：--depth → scenario.default_depth → 内置 L1
+  const policyDepth = depth;
 
   const loaded = loadTopology(opts.topologyPath);
   if (!loaded.ok || !loaded.data) {

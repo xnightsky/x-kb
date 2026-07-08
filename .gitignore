@@ -8,7 +8,7 @@ pnpm-debug.log*
 # 模板见 tests/.kb-replay.env.example.yaml；用法见 docs/behavior-test.md。
 .kb-replay.env.yaml
 
-# ============ KB 本地配置实例（真相源模板见 .kb-manifest.example.yaml，不提交） ============
+# ============ KB 历史遗留本地配置（当前机制不读取，继续忽略防误提交） ============
 .kb-manifest.yaml
 
 # ============ .kb-topology.yaml 运行时实体（每机一份，不入 git） ============

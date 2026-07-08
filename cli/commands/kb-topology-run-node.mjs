@@ -9,7 +9,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { loadTopology } from '../lib/kb-topology.mjs';
-import { repoRoot } from '../lib/kb-manifest.mjs';
+import { repoRoot } from '../lib/kb-paths.mjs';
 
 /**
  * run-node 子命令 CLI 入口。

@@ -4,7 +4,7 @@
  * @module cli/kb-cli
  *
  * 选型说明：kb-flow 已收编为内部 reducer 库，flow 子命令直接 import 调用；
- * kb-resolve.mjs 已占用 manifest 路径解析名。本 CLI 聚合拓扑动词，并统一写 sync 标记给 hook。
+ * kb-resolve.mjs 保留给默认路径别名解析。本 CLI 聚合拓扑动词，并统一写 sync 标记给 hook。
  *
  * 用法:
  *   node cli/kb-cli.mjs validate [--json]

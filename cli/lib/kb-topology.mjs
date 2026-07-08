@@ -3,17 +3,17 @@
  * @file kb-topology.mjs — `.kb-topology.yaml` 的唯一解析入口
  * @module skills-def/kb/cli/lib/kb-topology
  *
- * 对齐 kb-manifest.mjs 的地位：其余消费方（doctor / check / 测试）共享此模块，不重复实现解析。
+ * 作为 topology 的唯一解析入口：其余消费方（doctor / check / 测试）共享此模块，不重复实现解析。
  * Phase 1 只做加载 + schema 校验；resolve/render/flow 属 Phase 2。
  *
  * 加载策略：优先读宿主根下的 `.kb-topology.yaml`（运行时实体），缺失则回退
- * `.kb-topology.example.yaml`（提交模板），与 `.kb-manifest.yaml` 同约定。
+ * `.kb-topology.example.yaml`（提交模板）。
  */
 
 import { readFileSync, existsSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { parse as parseYaml } from 'yaml';
-import { findRepoRoot, repoRoot } from './kb-manifest.mjs';
+import { findRepoRoot, repoRoot } from './kb-paths.mjs';
 
 /** 虚拟 hop 节点白名单（与 kb-topology-validate.mjs VIRTUAL_HOP_NODES 同步） */
 const VIRTUAL_HOP_NODES = new Set([
@@ -192,7 +192,6 @@ export function validateTopologySchema(data) {
 
 /**
  * 按 cwd 定位宿主根并返回拓扑实体路径（优先 `.kb-topology.yaml`，缺失回退 `.kb-topology.example.yaml`）。
- * 回退逻辑与 kb-manifest.mjs 的 existsSync 检查 + 默认值回退同风格。
  *
  * @param {string} [start=process.cwd()]
  * @returns {string}

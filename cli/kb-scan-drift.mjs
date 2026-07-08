@@ -24,7 +24,7 @@
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { repoRoot } from "./lib/kb-manifest.mjs";
+import { repoRoot } from "./lib/kb-paths.mjs";
 
 const jsonMode = process.argv.includes("--json");
 
