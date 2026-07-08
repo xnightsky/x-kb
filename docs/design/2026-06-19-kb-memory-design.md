@@ -44,7 +44,7 @@
 ```
 
 - **薄索引常驻**：`skills-def/kb/kb-memory/INDEX.md`（结构等同现 `MEMORY.md`：一行一条 `[标题](slug.md) — 钩子`）。由 **SessionStart digest 钩子**注入会话（复用现有 KB SessionStart digest，追加「教训索引」小节，**不新开钩子**避免噪点）。这就替代了原全局 `MEMORY.md` 的自动注入角色，但住在 repo、不占机器全局。
-  - 备选（若不想动钩子）：把薄索引作为一小块写进 `AGENTS.ai.md`，靠启动读取协议被读到。**推荐前者**（自动注入更可靠、与现有 kb-doctor digest 同机制）。
+  - 备选（若不想动钩子）：把薄索引作为一小块写进 `AGENTS.ai.md`，靠启动读取协议被读到。**推荐前者**（自动注入更可靠、与现有 SessionStart hook 同机制）。
 - **全文按需**：`skills-def/kb/kb-memory/lessons/<slug>.md`，仅在 kb-routing/kb-recall 命中相关信号时召回（再入环铁律）。每条沿用现格式：frontmatter（`name` / `description` / `type: user|feedback|project|reference`）+ 正文（feedback/project 带 **Why** / **How to apply**）+ `[[slug]]` 互链。
 
 ## 存储布局
@@ -67,7 +67,7 @@ skills-def/kb/kb-memory/
 1. **`SKILL.md` frontmatter**：`name: kb-memory`、`description`（含「写/读/校准项目教训；薄索引常驻+全文按需」+ 触发语 + 标准「先经 kb-routing」口径）、`sub_modes: [recall, capture, calibrate]`。
 2. **`${memory}` 路径变量**：加进 `.kb-manifest.example.yaml` 的 `paths:` + `kb-resolve.mjs` 默认；正文用 `${memory}` 引用。
 3. **kb-routing 注册（真相源铁律）**：在 `kb-routing/SKILL.md` 的三层拓扑 + 成员清单 + 决策表里加入 kb-memory（「读内部」分支下的教训子类；「写」分支的 capture；「KB 自身维护」分支的 calibrate）。成员增删必须先改这里（kb-doctor routing 检查对账）。
-4. **kb-doctor**：routing 结构检查 + fixtures 纳入 kb-memory；校准可作为 doctor 的一类巡检项（陈旧/矛盾检测）。
+4. **kb-doctor**：routing 结构检查 + fixtures 纳入 kb-memory；校准作为 deep-check 的一类巡检项（陈旧/矛盾检测）。
 5. **manifest policy 旋钮**（软约束）：`memory_calibration: auto-detect|manual`（默认 `auto-detect`：召回时自动跑陈旧/矛盾检测并标记；写改仍走人批闸门，见下）。
 
 ## 操作模式（sub_modes）

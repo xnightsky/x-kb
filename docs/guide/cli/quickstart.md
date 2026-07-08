@@ -42,4 +42,4 @@ x-kb render
 
 ## 一句话总结
 
-日常操作三板斧：`x-kb chains` 看目录，`x-kb validate` 保健康，`x-kb render` 同步图；多跳链交给 `x-kb flow` 管状态；拓扑配置用 `x-kb chain add|edit|rm`；定期检查交给 `kb-doctor` / `kb-scan-drift` / `kb-check-*`。
+日常操作三板斧：`x-kb chains` 看目录，`x-kb validate` 保健康，`x-kb render` 同步图；多跳链交给 `x-kb flow` 管状态；拓扑配置用 `x-kb chain add|edit|rm`；定期检查交给 `kb-scan-drift` / `kb-check-*` 独立脚本。

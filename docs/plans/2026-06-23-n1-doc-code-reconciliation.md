@@ -6,7 +6,7 @@
 
 **Architecture:** 纯文档/提示词改动。三处机制落点：① kb-doctor `SKILL.md` 把 deep-check「Agent 侧深诊断清单」第 2 项从"TODO↔代码"拓宽为通用 N1 doc↔code 对账（传感器）；② kb-curate `SKILL.md` 分型协议表 + scan workflow 补 N1 对账指针（处理端）；③ `drift-detection.md`（+ GC 压缩电路）记录语义层"落地家"。验收靠 `.recall` 行为夹具（GREEN/RED）+ dogfood 首跑复现本会话手查发现，再走 kb-curate 人批修文档。
 
-**Tech Stack:** Markdown SKILL.md 提示词、`.recall/*.yaml` 召回评测夹具（schema `recall-queue.schema.yaml`，配套 `recall-author` skill）、`kb-doctor.mjs --fix`（junction 安装链接）。
+**Tech Stack:** Markdown SKILL.md 提示词、`.recall/*.yaml` 召回评测夹具（schema `recall-queue.schema.yaml`，配套 `recall-author` skill）、kb-doctor skill（诊断+转交）。
 
 ## Global Constraints
 
@@ -19,7 +19,7 @@
 - **安全阀（防漏报）**：判时"**报告所见、不为偏差找借口合理化**"（`drift-detection.md` 实战教训）。
 - **不碰代码**——死包 `@pkg/pi-memory-ysettings` 只上报 + 转 kb-plan，curate 不删代码。
 - **AI 不自行 commit**；commit message **无 `Co-Authored-By` 尾巴**（本仓约定）。
-- 改 `SKILL.md` 后同步安装链接（`kb-doctor.mjs --fix`，junction 指向源、编辑即生效）+ bump `@skill/kb` 版本。
+- 改 `SKILL.md` 后同步安装链接（`pnpm install` 重装，junction 指向源、编辑即生效）+ bump `@skill/kb` 版本。
 - 提交只精确暂存本任务文件（`git add <精确路径>`，**不用 `-A`**），暂存后 `git diff --cached --name-only` 验集——工作树当前有并行会话的无关改动（`docs/architecture/README.md` 等），勿裹挟。
 
 ---
@@ -211,7 +211,7 @@ git commit -m "docs(kb): drift-detection + GC 电路记录 N1 语义层落地"
 
 **Files:**
 - Modify: `skills-def/kb/package.json`（version 0.1.0 → 0.1.1）
-- Run: `kb-doctor.mjs --fix`（补 `.claude/skills` / `.agents/skills` 缺失链接，含 SessionStart hook 报的 kb-memory 缺失）
+- Run: `pnpm install`（补 `.claude/skills` / `.agents/skills` 缺失链接）
 
 - [ ] **Step 1: bump 版本**
 
@@ -219,12 +219,12 @@ git commit -m "docs(kb): drift-detection + GC 电路记录 N1 语义层落地"
 
 - [ ] **Step 2: 补装链接 + 确认编辑生效**
 
-Run: `node skills-def/kb/helper/kb-doctor.mjs --fix`
+Run: `pnpm install`（重装安装链接）
 Expected: install 项报"链接齐全"或补齐 kb-memory 等缺失；junction 指向源目录，故 Task 2/3 的 SKILL.md 编辑在已装位即时可见。
 
 - [ ] **Step 3: 跑聚合体检确认绿**
 
-Run: `node skills-def/kb/helper/kb-doctor.mjs`
+Run: doctor skill 的诊断流程（独立脚本逐个跑：consistency → routing → topology → drift）
 Expected: consistency/routing/probe/install 无新增 error。
 
 - [ ] **Step 4: 提交（待人批）**

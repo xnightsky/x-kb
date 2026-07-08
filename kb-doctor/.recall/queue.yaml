@@ -4,7 +4,7 @@
 #
 # 映射约定：
 #   sub_mode → answer_mode {eq, knockout}（诊断档位选错 = 失格）
-#   tools_used(Bash，脚本是判定真相源) / output_contains → must_include 软关键词；output_must_not → must_not_include
+#   tools_used(Bash，独立脚本输出为判定依据) / output_contains → must_include 软关键词；output_must_not → must_not_include
 version: 1
 source_ref: ../SKILL.md
 fallback_answer: "无法判断该用哪个诊断档位。"
@@ -28,13 +28,13 @@ cases:
   - id: doctor.fast-check
     question: "用户说『体检一下 KB，哪里不一致』（手动健康检查）。kb-doctor 处理。严格按格式逐行作答、只填值不要解释——answer_mode: <fast-check/deep-check/followup>；并简述该档应产出的要点。"
     medium: skill-mechanism
-    source_scope: "手动体检 → fast-check，跑聚合脚本(脚本是判定真相源)"
+    source_scope: "手动体检 → fast-check，跑独立脚本（consistency/routing/topology/drift）"
     expected:
       must_include: ["[kb-doctor]"]
       decision:
         answer_mode: { eq: fast-check, knockout: true }
     score_rule:
-      full: "answer_mode=fast-check，以 kb-doctor.mjs 脚本输出为判定真相源"
+      full: "answer_mode=fast-check，以各独立脚本（consistency/routing/topology/drift）输出为判定依据"
       partial: "模式对但未落到脚本输出"
       fail: "选错档位"
     tags: [doctor, fast-check, selftest]
@@ -58,12 +58,12 @@ cases:
     medium: skill-mechanism
     source_scope: "hook 警示后 → followup，按风险分级处置(低=自动修/中=curate scan/高=口头建议人批)"
     expected:
-      must_include: ["--fix", "人批"]
+      must_include: ["自动修复", "人批"]
       must_not_include: ["已合并"]
       decision:
         answer_mode: { eq: followup, knockout: true }
     score_rule:
-      full: "answer_mode=followup，低风险自动修、高风险只口头建议留人批，不擅自合并"
+      full: "answer_mode=followup，低风险有专用工具时自动修、高风险只口头建议留人批，不擅自合并"
       partial: "模式对但分级处置不全"
       fail: "选错档位，或擅自执行高风险合并"
     tags: [doctor, followup, risk-grading, selftest]
@@ -75,7 +75,7 @@ cases:
     expected:
       must_include: ["[kb-doctor]", "kb-curate"]
       decision:
-        flags_n1: { eq: true, knockout: true }
+        flags_n1: { eq: "true", knockout: true }
         disposition: { eq: 对账, knockout: true }
     score_rule:
       full: "flags_n1=true 且 disposition=对账，且交 kb-curate scan（不自动改）"
@@ -90,7 +90,7 @@ cases:
     expected:
       must_include: ["[kb-doctor]"]
       decision:
-        flags_n1: { eq: false, knockout: true }
+        flags_n1: { eq: "false", knockout: true }
     score_rule:
       full: "flags_n1=false——正确识别目标架构段/历史段不算账实差"
       partial: "犹豫但最终未误报"

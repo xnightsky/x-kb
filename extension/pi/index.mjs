@@ -22,7 +22,7 @@
  *   pi 消息形态（实证，与 CC transcript 不同，故 Pi 侧自有解析）：
  *     assistant.content = [{type:'text',text}, {type:'toolCall', name:'read', arguments:{…}}]
  *     toolResult 是独立 message：{role:'toolResult', toolName, content:[{type:'text',text}], isError}
- *   kbSync 只扫 assistant message（text 里的 **[kb-*]** / toolCall 跑 kb-doctor·读 kb skill·调 kb-* skill），
+ *   kbSync 只扫 assistant message（text 里的 **[kb-*]** / toolCall 读 kb skill·调 kb-* skill），
  *   绝不扫 toolResult / user（文件内容里的 marker 不算新鲜同步）——与 CC 侧 role/type-aware 同理
  *
  *   arm 语义（core）：计数器休眠到首个 kbSync 才开启——没 engage 过 KB 就没有可漂移的基准、不提醒
@@ -33,7 +33,7 @@
  * @behavior 粗粒度检查点
  *   Given 一次用户回应（含多工具轮）When agent_end fire（仅一次）Then 扫全量新 messages 做一次判定
  * @behavior 同步归零（arm/re-arm）
- *   Given 新 messages 的 assistant 含 **[kb-*]** / 跑 kb-doctor / 读 kb skill When 检查点 Then arm/归零、不注入
+ *   Given 新 messages 的 assistant 含 **[kb-*]** / 读 kb skill When 检查点 Then arm/归零、不注入
  * @behavior 跨进程持久
  *   Given pi -p --continue / resume When session_start Then 从 getEntries 重建 state（闭包不跨进程靠它兜）
  * @behavior 注入
@@ -130,7 +130,7 @@ function scanResponse(messages) {
   return { volume, kbSync };
 }
 
-/** 渲染注入文案（与 CC adapter 同口径；L2 在 Pi 侧的 kb-doctor digest 贴真状态留待 chat-server 接线后补）。 */
+/** 渲染注入文案（与 CC adapter 同口径）。 */
 function renderInjection(injection) {
   const base =
     '事实：自上次显式同步 KB 路由状态以来，已流过较多与 KB 无关的上下文，路由状态可能已过期。' +

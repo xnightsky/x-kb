@@ -130,7 +130,7 @@ try {
 try {
   assert.equal(KB_MARKER_RE.test('一行 **[kb-routing]** L0'), true, '宣告头命中');
   assert.equal(KB_MARKER_RE.test('plain kb-routing 文本'), false, '裸文本不命中');
-  assert.equal(isKbDoctorCommand('node skills-def/kb/cli/kb-doctor.mjs --digest'), true, 'kb-doctor 命中');
+  assert.equal(isKbDoctorCommand('node cli/kb-resolve.mjs plans'), true, 'kb-resolve 命中');
   assert.equal(isKbDoctorCommand('ls -la'), false, '普通命令不命中');
   assert.equal(isKbSkillPath('skills-def/kb/kb-recall/SKILL.md'), true, 'kb-* skill 路径命中');
   assert.equal(isKbSkillPath('skills-def/kb/docs/plans/x.md'), false, 'kb 文档（非 skill）不命中');

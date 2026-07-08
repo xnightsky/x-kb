@@ -57,7 +57,7 @@ stateDiagram-v2
 ```
 
 - **累加（+，相关性无关）**：每检查点 `kbDebt += 体量权重`。**绝不按「是不是 KB 动作」gate 累加**——遗忘恰恰发生在「跑去做别的事」那段中间上下文。
-- **升级=换杠杆不是加音量**：L1 建议再读（弱，与被稀释的原提示同通道、会被同样忽略）→ **L2 直接贴真状态**（kb-doctor digest 摆到眼前，去掉「模型得选择去读」一步）→ L3 硬闸（破留白，仅极端债/opt-in）→ L4 出环。主工作量压在 L2。
+- **升级=换杠杆不是加音量**：L1 建议再读（弱，与被稀释的原提示同通道、会被同样忽略）→ **L2 直接贴真状态**（诊断发现摆到眼前，去掉「模型得选择去读」一步）→ L3 硬闸（破留白，仅极端债/opt-in）→ L4 出环。主工作量压在 L2。
 
 ---
 
@@ -83,7 +83,7 @@ flowchart TB
   T -->|"是"| I["stdout additionalContext · reminderLevel++"]
   I --> LV{"档位"}
   LV -->|"L1"| L1["陈述句：状态可能过期、建议再入 kb-routing"]
-  LV -->|"L2"| L2["贴 kb-doctor 真状态摘要（去字面 marker）"]
+  LV -->|"L2"| L2["贴诊断发现摘要（去字面 marker）"]
 ```
 
 **归零（→0）只认增量里这三类确定性信号**（解析 jsonl 条目、按 role/type 判，**不做裸文本扫描**，杜绝文件内容/注入回显误判）：
@@ -91,7 +91,7 @@ flowchart TB
 | 信号 | 怎么认（确定性） |
 |---|---|
 | 模型自己新发的宣告头 | `message.role==="assistant"` 的 text 块含 `**[kb-*]**`（排除 tool_result/文件内容/system 注入回显） |
-| 跑了 kb-doctor / kb-resolve | `tool_use` name=`Bash` 且 command 含 `kb-doctor.mjs`/`kb-resolve.mjs` |
+| 跑了 KB 诊断/解析脚本 | `tool_use` name=`Bash` 且 command 含 `kb-check-*`/`kb-resolve.mjs` |
 | 读了某 kb-* skill | `tool_use` name=`Read` 且 path 含 `skills-def/kb/kb-*` |
 | （未来兼容）Skill 工具调用 kb-* | `tool_use` name=`Skill` 且入参 kb-*——本套暂不出现，留着不碍事 |
 
@@ -152,8 +152,8 @@ sequenceDiagram
 - 正式项目级 CC 插件：`extension/.claude-plugin/{plugin,marketplace}.json` + `extension/claude/hooks/hooks.json` + `extension/claude/kb-debt-hook.mjs`。
 - 观测 seam：每次注入追加一行到 `<stateDir>/inject.log`（走查 tail 它看「何时/何档触发」）。
 - 文案硬约束（实读 CC hooks 文档）：≤10,000 字符；必须陈述句不可命令式（命令式触发 prompt-injection 防御被弹给用户）；mid-session resume 会 replay 旧文本 → 不放会过期的 tick/timestamp。
-- 跨缓存稳健：插件根 = `extension/`，使 `core/` 随插件入 `~/.claude/plugins/cache/`（已验证）；L2 的 kb-doctor 按 `payload.cwd` 定位（在插件根外）。
-- **待改（§二落地）**：hooks.json 从 `PostToolUse:*` 改为 **`Stop`**（按你「不是所有工具后触发」）；hook 解析 transcript jsonl（按 role/type 认 KB 同步，记 lastOffset 算增量体量）；core 事件简化为 `{volume,kbSync}`；注入文案里 kb-doctor digest 去字面 marker 防自反馈误归零。
+- 跨缓存稳健：插件根 = `extension/`，使 `core/` 随插件入 `~/.claude/plugins/cache/`（已验证）；L2 的诊断发现按 `payload.cwd` 定位（在插件根外）。
+- **待改（§二落地）**：hooks.json 从 `PostToolUse:*` 改为 **`Stop`**（按你「不是所有工具后触发」）；hook 解析 transcript jsonl（按 role/type 认 KB 同步，记 lastOffset 算增量体量）；core 事件简化为 `{volume,kbSync}`；注入文案去字面 marker 防自反馈误归零。
 
 ### B) Pi adapter（进程内 extension）—— 已建 · pi -p 真测通过（pi CLI dev 工具，pi install -l 交付）
 
@@ -201,8 +201,8 @@ flowchart LR
 - **Stop hook 可见**：CC UI 显示「Ran 1 stop hook ⎿ Stop hook feedback: 事实：自上次显式同步…」。
 - **实时 dogfood**：编写本文档时，旧版 hook 在一次 `Edit` 后注入了一条 L1 system-reminder 到当前会话——再次证明端到端通，也佐证「不是所有工具后触发」之必要（旧版每工具都 nag）。
 - **暴露并修正 false-zero**：transcript 仅 1 处 `**[kb-doctor]**` 就触发一次误归零 → §二 重做（role/type-aware 解析，已落地）。
-- **arm 模型走查（2026-06-17 交互真会话）**：① 跑 kb-doctor → arm；② 读 7202 行 lockfile 漂移 → 回合末 **L1**；③ 未消解 → **L2**；模型两条原文都贴得出（注入到达），且**正确未盲目重路由**（「无需求重路由=为消红而消红」）——留白成立。模型同时抓出「L2 在 kb-doctor 自检无异常时 digest 为空、悬空冒号」bug，已修（空 digest 走完整句分支 + 集成测试回归断言）。
-- **`claude -p` headless 自验（2026-06-17）**：自驱真模型会话，inject.log 见 `session=69bbc08d L1 tick=3 / L2 tick=4`——**证实 headless `-p` 下 Stop hook 真 fire**（此前未知点）；arm 经 kb-doctor 的 Bash tool_use 入 transcript 成立（headless 权限拦执行但意图已记 → 仍武装）。
+- **arm 模型走查（2026-06-17 交互真会话）**：① 模型触发 kb-doctor 诊断 → arm；② 读 7202 行 lockfile 漂移 → 回合末 **L1**；③ 未消解 → **L2**；模型两条原文都贴得出（注入到达），且**正确未盲目重路由**（「无需求重路由=为消红而消红」）——留白成立。模型同时抓出「L2 在无发现时诊断为空白」bug，已修（空发现走完整句分支 + 集成测试回归断言）。
+- **`claude -p` headless 自验（2026-06-17）**：自驱真模型会话，inject.log 见 `session=69bbc08d L1 tick=3 / L2 tick=4`——**证实 headless `-p` 下 Stop hook 真 fire**（此前未知点）；arm 经 kb 相关脚本的 Bash tool_use 入 transcript 成立（headless 权限拦执行但意图已记 → 仍武装）。
 - 纯核心单测 + 集成测试（合成 transcript）+ 聚合 `check` 全绿；`claude` CLI 双清单 validate + 项目级 install + `details` 识别 Stop hook + 缓存含 core。
 
 ---
@@ -213,7 +213,7 @@ flowchart LR
 
 **调优（Phase 5，behavior-replay A/B 标定）**：
 - 体量单位 / 权重曲线 / 高低阈值（现 8KB/24KB）/ 冷却窗：真模型回放标定。
-- L2「贴真状态」只在 `kb-doctor` 有发现时有料；KB 健康时 digest 为空、L2≈强化版 L1——可补一份「KB 现状快照（路由拓扑 / 最近同步）」当健康态真状态。
+- L2「贴真状态」只在有诊断发现时有料；KB 健康时发现为空、L2≈强化版 L1——可补一份「KB 现状快照（路由拓扑 / 最近同步）」当健康态真状态。
 - self-paced 自报预算（搭车进宣告头 `budget=N` + clamp 兜底），可选增强，默认不先做。
 
 **杀死条件**：注入致误路由率/噪声超收益（A/B 掉分）→ 退 L1-only 或纯 SessionStart；注入风暴 → 收紧节流/降权重。

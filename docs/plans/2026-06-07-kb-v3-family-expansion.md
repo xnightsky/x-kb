@@ -50,9 +50,9 @@ status: active
 - [x] B4 安装目录同步（`.claude/skills/` / `.agents/skills/` 按 INSTALL 既有流程重装）
 
 ### C：kb-doctor 机制
-- [x] C1 `skills-def/kb/helper/kb-doctor.mjs`：聚合诊断（kb-check-consistency + kb-check-routing + cli probe 探测 + manifest schema 校验 + 账实漂移基础项），`--json` 输出 + `--fix` 仅低风险分级表内项；输出人类可读摘要
+- [x] C1 （历史·后重构为纯 skill 协议）原 `skills-def/kb/helper/kb-doctor.mjs` 聚合诊断已移除，职责由独立脚本（consistency/routing/topology/drift） + kb-doctor SKILL.md 分担
 - [x] C2 风险分级表（写进 doctor SKILL.md + curate 硬边界改写）：低=自动 fix（链接/INDEX/status）；中=自动 curate scan 出候选清单停下；高=口头建议 propose（人批不变）
-- [x] C3 `.claude/settings.json` 加 SessionStart hook：跑 `kb-doctor.mjs --digest`，有问题注入警示（输出头统一 `**[kb-doctor]**`，替代旧 `**[冲突提示]**` 口径——kb-recall 冲突播报头同步更名）
+- [x] C3 （历史·后重构）原 `kb-doctor.mjs --digest` SessionStart hook 已移除；警示统一用 `**[kb-doctor]**` 头替代旧 `**[冲突提示]**` 口径——kb-recall 冲突播报头同步更名
 - [x] C4 `kb-curate/SKILL.md`：拨 `auto-scan`（manifest）+ 删 `disable-model-invocation`（frontmatter）+ Trigger Policy/硬边界按 D5 改写
 - [x] C5 新建 `kb-doctor/SKILL.md`（深诊断/人工全检入口，经 kb-routing 调度）
 - [x] C6 `package.json` 加 `kb:doctor` script
@@ -63,7 +63,7 @@ status: active
 - [x] D3 `kb-check-routing.mjs` 适配：成员清单含 kb-routing/kb-doctor，触发词互斥校验纳入宽网入口
 
 ## Verify
-- `node skills-def/kb/helper/kb-doctor.mjs` 全绿（自举：doctor 检自己改完的账）
+- （历史·后移除）原 `kb-doctor.mjs` 聚合 CLI 已删除，职责由独立脚本 + skill 协议承接
 - `node skills-def/kb/helper/kb-check-consistency.mjs` 0 error
 - `node skills-def/kb/helper/kb-check-routing.mjs` 通过（新结构）
 - `kb-resolve external_sources.notion.enabled` 在有/无根 manifest 时分别回 true/false（默认回退验证）
@@ -76,7 +76,7 @@ status: active
 - 2026-06-07（全批收口）：
   - A：`parseManifestExternalSources` + `EXTERNAL_SOURCE_DEFAULTS`（kb-manifest.mjs）、kb-resolve `external_sources[.*]` 查询实测（本地 notion=true / 无 manifest 回退 false / 未知源 exit 1）；kb-external 重写为公共层（Source Registry/Probe/Skip/Dispatch Output/External Depth E0–E3/research-first）
   - B：kb-routing SKILL.md 新建（宽网 description+决策表+L0 短路+宣告收口）；五成员 description 收窄 + 宣告段瘦身为一行调用宣告；AGENTS.ai.md 收为「只知路由+三铁律」（D12）；junction 安装直链即时生效
-  - C：kb-doctor.mjs（fast：consistency/routing/probe/install；deep：bloat/naming；--fix 仅补链接；--digest hook 档）；SessionStart hook 落 .claude/settings.json（管道实测：干净态零输出 exit 0）；curate 拨 auto-scan + 删 disable-model-invocation + 硬边界风险分级；kb-doctor SKILL.md + pnpm kb:doctor[:deep]
+  - C：（历史·后重构）原 kb-doctor.mjs 聚合 CLI 已删除；独立脚本 + kb-doctor SKILL.md + risk grading + curate auto-scan 保留
   - D11：薄皮源 skill kb-ext-deepwiki/docs/notion 落地（web 回归标准能力）；
   - D：9 个新 fixture（routing×2/curate×3/doctor×3/external-skip×1）lint 23/23；kb-check-routing 扩容六成员 18/18；run-replay 加 kb-routing 零读取豁免（正触发改判宣告头）；behavior-test.md 账面更新
   - 验证汇总：kb:doctor fast 7/7 绿、deep 仅 1 项真实发现（AGENTS.md 179 行/18.4KB 超阈值→curate scan 待办）、policy.test 5/5、13 skill 安装链接齐全

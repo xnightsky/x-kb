@@ -54,7 +54,7 @@ sub_modes: [scan, propose, execute]
 | propose | 仅人工触发 | 仅人工触发 |
 | execute | 人批提案后 | 人批提案后 |
 
-> 历史注：曾用 frontmatter `disable-model-invocation: true` 硬开关（与 auto-scan 互斥），2026-06-07 随拨档移除；机制调研留痕 `${skills}/kb/docs/research/manual-invocation-control.md`。纯机械低风险修复（安装链接补装）不经本 skill，由 `kb-doctor.mjs --fix` 直接执行——本 skill 的人批闸门只管文档内容。
+> 历史注：曾用 frontmatter `disable-model-invocation: true` 硬开关（与 auto-scan 互斥），2026-06-07 随拨档移除；机制调研留痕 `${skills}/kb/docs/research/manual-invocation-control.md`。纯机械低风险修复（安装链接补装）不经本 skill，由专用工具直接执行——本 skill 的人批闸门只管文档内容。
 
 **硬边界（职责语义，不随档位变）**：
 

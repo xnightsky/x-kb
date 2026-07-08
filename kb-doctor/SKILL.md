@@ -1,6 +1,6 @@
 ---
 name: kb-doctor
-description: "DIAGNOSE KB health — run aggregated deterministic checks (consistency/routing/probe/install via kb-doctor.mjs), grade findings by risk (low=auto-fix links, mid=dispatch kb-curate scan, high=verbal advice only), and follow up on SessionStart hook alerts. Normal entry is kb-routing or a **[kb-doctor]** hook alert — go there FIRST if no chain is announced this turn; direct invocation is the exception and must carry its own announcement. Do NOT use for cleaning docs (kb-curate executes), writing plans (kb-plan), or external research (route via kb-routing to external source skills)."
+description: "DIAGNOSE KB health — run dedicated deterministic checks (consistency via kb-check-consistency.mjs, routing via kb-check-routing.mjs, topology via kb-check-topology.mjs, drift via kb-scan-drift.mjs), grade findings by risk (low=auto-fix via dedicated tool if exists, mid=dispatch kb-curate scan, high=verbal advice only), and forward actionable findings to the right handler. Normal entry is kb-routing or a **[kb-doctor]** manual request — go there FIRST if no chain is announced this turn; direct invocation is the exception and must carry its own announcement. Do NOT use for cleaning docs (kb-curate executes), writing plans (kb-plan), or external research (route via kb-routing to external source skills)."
 sub_modes: [fast-check, deep-check, followup]
 ---
 
@@ -8,26 +8,25 @@ sub_modes: [fast-check, deep-check, followup]
 
 ## Overview
 
-KB 体系的诊断与警示者。**只诊断、分级、转交，不动文档内容**——确定性检查跑 `cli/kb-doctor.mjs`（脚本是事实判定的真相源），语义级判断走 Agent 侧深诊断清单，处置按风险分级表分发（低=自动修，中=联动 kb-curate scan，高=口头建议人批）。
+KB 体系的诊断与警示者。**只诊断、分级、转交，不动文档内容**——确定性检查跑各专用独立脚本（`kb-check-consistency.mjs`、`kb-check-routing.mjs`、`kb-check-topology.mjs`、`kb-scan-drift.mjs` 等），语义级判断走 Agent 侧深诊断清单，处置按风险分级表分发（低=有专用工具时可自动修，中=联动 kb-curate scan，高=口头建议人批）。
 
-警示载体：SessionStart hook 跑 `kb-doctor.mjs --digest`，有问题以 `**[kb-doctor]**` 头注入会话——警示头是统一口径（kb-recall 的冲突播报同用此头）。
+警示载体：Agent 在诊断过程中以 `**[kb-doctor]**` 头输出问题摘要——警示头是统一口径（kb-recall 的冲突播报同用此头）。
 
 ## Invocation Announcement（调用宣告 · 第一动作）
 
 > 触发链路宣告由 kb-routing 维护（强提示词机制见其 SKILL.md）；本 skill 进入后第一动作输出**一行调用宣告**——在跑任何脚本之前。AI 自主直调时在宣告里自带信号语境即可。
 
 ```text
-**[kb-doctor]** followup · 信号"hook 警示低级项" → ①复跑 --digest 核对 ②--fix 补链接 ③复检报告
+**[kb-doctor]** deep-check · 按需调独立脚本: consistency → routing → topology → drift → Agent 侧深诊断
 ```
 
-格式：`**[kb-doctor]** 子模式 · 命中信号 → 接下来按序做哪几步`。
+格式：`**[kb-doctor]** 子模式 · 接下来按序做哪几步`。
 
 ## When to Use
 
-- SessionStart hook 出现 `**[kb-doctor]**` 警示后的跟进处置。
 - 用户问"KB 哪里不一致""体检一下 KB""账实有没有漂移"。
 - 其他 kb skill 报出 `**[kb-doctor]**` 冲突后需要系统性核查。
-- 阶段收口/每周维护时的低频深检（`--deep`）。
+- 阶段收口/每周维护时的低频深检。
 
 ## When NOT to Use
 
@@ -39,21 +38,21 @@ KB 体系的诊断与警示者。**只诊断、分级、转交，不动文档内
 
 | 子模式 | 触发信号 | 动作 | 频率 |
 | --- | --- | --- | --- |
-| fast-check | "体检 KB""哪里不一致"；hook 警示 | 跑 `kb-doctor.mjs`（consistency/routing/probe/install + C2 状态倒挂/C3 废弃未标核心冲突传感） | 每 session（hook 自动）|
-| deep-check | "深检""收口体检" | 跑 `kb-doctor.mjs --deep`（+bloat/naming）+ Agent 侧深诊断清单 | 低频：阶段收口或每周 |
-| followup | hook/脚本已有发现 | 按风险分级表逐项处置 | 随警示 |
+| fast-check | "体检 KB""哪里不一致" | 按需调独立检查脚本：`kb-check-consistency.mjs`（链接/status/superseded/manifest 路径）、`kb-check-routing.mjs`（触发词互斥/子模式覆盖/级联闭合）、`kb-check-topology.mjs`（拓扑对账）、`kb-scan-drift.mjs`（死路径侦察）+ Agent 侧 C2/C3 结构传感（TODO active ↔ plans status / superseded 未收口） | 按需 |
+| deep-check | "深检""收口体检" | fast-check 全部 + bloat/naming 检查 + Agent 侧深诊断清单 | 低频：阶段收口或每周 |
+| followup | 独立脚本已有发现 | 按风险分级表逐项处置 | 随发现 |
 
 ## 风险分级表（处置协议 · 与 kb-curate 联动）
 
 | 级别 | 判定 | 处置 | 谁执行 |
 | --- | --- | --- | --- |
-| **低** | 纯机械、确定性、可逆（当前仅：skill 安装链接缺失） | `kb-doctor.mjs --fix` 直接修，修完报告 | 脚本自动，无需人批 |
+| **低** | 纯机械、确定性、可逆（例如：skill 安装链接缺失） | 有专用修复工具时自动修，修完报告；doctor 本身不写文件，只转交 | 专用工具执行，doctor 不直接写盘 |
 | **中** | 账面问题需语义甄别（一致性 fail、路由结构 fail、源探测不过、AGENTS 臃肿、命名不规范、**C2 状态倒挂、C3 废弃未标**） | 联动 kb-curate **scan**（只读出候选清单后停下）；源探测类则提示装回或本地关源 | Agent 自动调 scan（`curate_initiation: auto-scan` 档） |
 | **高** | 改/删文档内容、改名、合并、归档 | 仅口头建议跑 kb-curate propose；**propose 人发起、execute 人批，闸门不变** | 人 |
 
 三档与噪点处置三分同构（理论依据见 `${skills}/kb/docs/research/noise-taxonomy.md`）：**低≈减法**（确定性可删/可修，自动）、**中≈对账**（失真/倒挂，须语义甄别现实再纠正）、**高≈重建**（改结构/合并/归档，人判断）。
 
-升降级铁律：`--fix` 一旦出现误修（改了不该改的）→ 立即降档为全口头建议并回炉分级表（杀死条件，见 `${skills}/kb/docs/plans/2026-06-07-kb-v3-family-expansion.md`）。
+升降级铁律：低级自动修一旦出现误修（改了不该改的）→ 立即降档为全口头建议并回炉分级表。
 
 C2 状态倒挂 / C3 废弃未标是「后置可达性 GC 压缩电路」的核心冲突自动触发判据（确定性结构传感，doc↔doc 对账；doc↔代码语义差归 N1、「该废而无人声明」归 N3，均非核心、脚本不判）。设计真相源：`${skills}/kb/docs/design/2026-06-09-kb-gc-compaction-circuit.md`。
 
@@ -80,14 +79,14 @@ C2 状态倒挂 / C3 废弃未标是「后置可达性 GC 压缩电路」的核�
 
 ## Boundaries
 
-- 不写、不删、不改任何文档内容；`--fix` 仅限低级清单（当前=补安装链接）。
-- 脚本是确定性判定的唯一真相源；Agent 不得在脚本绿灯时口头宣布红灯（反之亦然），有分歧先修脚本。
+- 不写、不删、不改任何文档内容；低级自动修只在对应专用工具存在时才可做；doctor 本身不写文件，只转交。
+- 确定性检查以各独立脚本（`kb-check-consistency.mjs` 等）的输出为判定依据；Agent 不绕过专用工具结果自行断言。
 - 不绕过 kb-curate 的 propose 人发起/execute 人批闸门。
-- deep-check 是低频动作，不进每 session hook（频率控制，2026-06-07 用户拍板）。
+- deep-check 是低频动作，不自动触发。
 
 ## Verification Protocol
 
-验收协议见 `skills-def/kb/docs/subagent-replay-protocol.md`；doctor 场景 fixture 随 D 阶段补齐。
+验收协议见 `skills-def/kb/docs/subagent-replay-protocol.md`。
 
 ---
 

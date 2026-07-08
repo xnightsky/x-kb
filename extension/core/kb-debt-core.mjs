@@ -18,7 +18,7 @@
  *      kbSync=false 且 已 armed ─► kbDebt += volume（自上次同步以来流过的上下文体量）
  *                                   └─ 债越当前档阈值 且 过冷却 且 未封顶？
  *                                        └─ 是 ─► 注入 L(reminderLevel+1)、reminderLevel++
- *                                                   L1 = 建议再读 KB（弱）  L2 = 贴真状态（kb-doctor digest）
+ *                                                   L1 = 建议再读 KB（弱）  L2 = 贴真状态（诊断发现，由 hook/doctor skill 提供）
  *                                                   封顶 L2；L3 硬闸 / L4 出环属 adapter
  *
  * @behavior 休眠（未 arm 不提醒）
@@ -127,14 +127,14 @@ export function evaluateFlowStall(prevSeen, instances, config = {}) {
 
 /** 模型自己新发的宣告头 marker（adapter 须限定 assistant 角色，排除文件内容/注入回显）。 */
 export const KB_MARKER_RE = /\*\*\[kb-[a-z-]+\]\*\*/;
-/** 命令是否在跑 kb-doctor / kb-resolve。 @param {string} cmd @returns {boolean} */
-export const isKbDoctorCommand = (cmd) => /kb-(?:doctor|resolve)\.mjs/.test(String(cmd || ''));
+/** 命令是否在跑 kb-resolve。 @param {string} cmd @returns {boolean} */
+export const isKbDoctorCommand = (cmd) => /kb-resolve\.mjs/.test(String(cmd || ''));
 /** 路径是否在读某个 kb-* skill。 @param {string} p @returns {boolean} */
 export const isKbSkillPath = (p) => /skills-def[/\\]kb[/\\]kb-[a-z-]+/.test(String(p || ''));
 
 /**
  * @typedef {Object} KbDebtInjection
- * @property {1|2} level - 注入档位：1=建议再读 KB / 2=贴真状态（kb-doctor digest）。
+ * @property {1|2} level - 注入档位：1=建议再读 KB / 2=贴真状态（强提醒）。
  * @property {number} kbDebt - 触发时的债值（字节）。
  * @property {number} tick - 触发时的检查点序号。
  * @property {number} ticksSinceSync - 距上次同步的检查点数。

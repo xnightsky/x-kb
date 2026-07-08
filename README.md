@@ -55,7 +55,7 @@
 | **kb-plan** | 写 TODO.md、`${plans}/`、Decision Log、Evidence、`${roadmap}/` | 写(建设性) | 存储策略 | 落地计划、阶段总结、复盘、路线图 |
 | **kb-curate** | 清理/合并/去冗余既有文档,扫描账实差 | 写(破坏性,人批后) | 审批闸门 | 收口后维护、合并重复调研、修剪膨胀规则 |
 | **kb-routing** | KB 族唯一入口:零读取路由判断+触发链路宣告+分发 | 不读不写 | 决策表(含 L0 短路) | 任何涉及仓库知识的任务第一站 |
-| **kb-doctor** | 聚合诊断+风险分级警示(脚本 kb-doctor.mjs 为判定真相源) | 只读(--fix 仅补安装链接) | 风险分级表 | SessionStart 警示跟进、收口深检 |
+| **kb-doctor** | 诊断与风险分级警示（调独立检查脚本：consistency / routing / topology / drift）| 只读（低级自动修转交专用工具，doctor 不直接写盘）| 风险分级表 | 收口深检、体系健康疑问跟进 |
 
 > **互斥原则**:内部状态用 recall,外部信息用对应源 skill(广域 websearch / 锁定仓库 deepwiki / 已知库 context7 / 私库 notion),落笔新计划用 plan,清理旧文档用 curate(plan 建设性写 vs curate 破坏性写)。
 > 一个边界陷阱:方向类元问题(“以后做什么”“下一步”“优先级”)归 **kb-plan 的 roadmap 子模式**,不归 recall;纯“当前状态/做到哪了”才归 recall。
@@ -237,7 +237,6 @@ node skills-def/kb/cli/kb-resolve.mjs plans
 | `kb-resolve.mjs` | `cli/` | CLI 工具,按 key 输出 manifest 对应路径(缺失时回退默认值) |
 | `kb-check-consistency.mjs` | `cli/` | 一致性检测:TODO.md 归档链接、plans/ status、superseded_by 指向、manifest 路径 |
 | `kb-check-routing.mjs` | `cli/` | 路由结构静态校验:触发词互斥、子模式 fixture 覆盖、级联引用闭合 |
-| `kb-doctor.mjs` | `cli/` | 聚合诊断:consistency+routing 委托、cli 源探测、安装链接齐全性(--fix 可补)、--deep 档 bloat/naming |
 | `kb-cli.mjs` | `cli/` | KB 路由 CLI 总入口:`validate/render/resolve/chains/flow/chain add|edit|rm`;`kb-flow` 已收编为内部 reducer 库,不再直调 |
 | `kb-topology-chains.mjs` | `cli/commands/` | 构建 `kb-cli chains` 运行时目录（链谱模板、成员、L0、活跃实例、命中建议） |
 | `kb-topology-config.mjs` | `cli/commands/` | `kb-cli chain add/edit/rm` 配置动词:写 topology.yaml→自动 validate→自动 render |
@@ -303,10 +302,9 @@ skills-def/kb/
 ├── kb-ext-context7/        #   …源↔skill 一比一,公共协议在 docs/
 ├── kb-ext-notion/          #   …提交默认关闭
 ├── kb-curate/SKILL.md      # 文档园丁(清理/合并,人批后写)  子模式 ×3
-├── kb-doctor/SKILL.md      # 聚合诊断+风险分级警示        子模式 ×3
+├── kb-doctor/SKILL.md      # 诊断与风险分级警示（调独立检查脚本）        子模式 ×3
 ├── cli/                         # 共享脚本与路由 CLI 入口（原 helper/ 已分层迁入）
 │   ├── kb-cli.mjs               # 入口/分发器（薄壳）：validate / render / resolve / chains / flow / chain add|edit|rm
-│   ├── kb-doctor.mjs            # 独立诊断 CLI（聚合一致性 / 路由 / 源探测 / 安装链接）
 │   ├── kb-resolve.mjs           # 独立解析 CLI：manifest 路径与 policy 档位
 │   ├── kb-scan-drift.mjs        # 死路径侦察（kb-curate scan 的确定性子步骤）
 │   ├── kb-check-consistency.mjs # 一致性检查 CLI

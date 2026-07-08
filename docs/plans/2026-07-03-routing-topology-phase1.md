@@ -14,7 +14,7 @@ status: completed
 | 编排真相源 | `topology.yaml` | 9 成员 + 边/handoff + 12 链谱 + L0 判据 + 13 场景 + 人批闸门 |
 | 解析入口 | `helper/kb-topology.mjs` | 唯一 loader + schema 校验 |
 | 对账检查 | `helper/kb-check-topology.mjs` | topology ↔ kb-routing/README/链谱附录 |
-| doctor 接入 | `helper/kb-doctor.mjs` | fast 档委托 `topology` 检查 |
+| doctor 接入 | kb-doctor skill | fast 档委托 topology 检查 |
 | 确定性测试 | `tests/topology.test.mjs` | schema / 对账 / 缺失畸形回退 |
 | 聚合 check | `package.json` | `test:topology` 接入 `pnpm run check` |
 
