@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * @file kb-topology-run-node.mjs — 执行族节点执行器（run-node）
- * @module skills-def/kb/cli/commands/kb-topology-run-node
+ * @module cli/commands/kb-topology-run-node
  *
  * 取 topology.nodes[id]（须 kind===script），以 shell 跑其 run 命令，捕获
  * stdout/stderr 与退出码。gate:true 且失败时强披露「闸未过，别往下」并以非零码退出。

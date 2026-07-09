@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * @file kb-check-topology.mjs — `.kb-topology.example.yaml` ↔ README 单向对账（无 LLM）
- * @module skills-def/kb/cli/kb-check-topology
+ * @module cli/kb-check-topology
  *
  * 对账真相源为 `.kb-topology.example.yaml`（提交模板），非 `.kb-topology.yaml`（运行时实体）：
  * 模板不符即报错，防止提交物漂移。

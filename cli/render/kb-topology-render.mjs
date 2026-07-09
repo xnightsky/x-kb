@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * @file kb-topology-render.mjs — 拓扑文件 → Mermaid 生成物（单向导出）
- * @module skills-def/kb/cli/render/kb-topology-render
+ * @module cli/render/kb-topology-render
  */
 
 import { MEMBER_IDS } from '../lib/kb-topology.mjs';

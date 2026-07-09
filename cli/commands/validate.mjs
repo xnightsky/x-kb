@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * @file validate.mjs — 拓扑校验（validate 动词）
- * @module skills-def/kb/cli/commands/validate
+ * @module cli/commands/validate
  *
  * 从拓扑文件加载拓扑，执行 schema + 结构约束校验，
  * 输出人类可读或 JSON 格式结果。

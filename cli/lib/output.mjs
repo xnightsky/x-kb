@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * @file output.mjs — shared ✓/✗/⚠ output helpers
- * @module skills-def/kb/cli/lib/output
+ * @module cli/lib/output
  */
 
 /** 打印通过标记。 @param {string} msg */

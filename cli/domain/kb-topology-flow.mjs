@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * @file kb-topology-flow.mjs — topology.chains → kb-flow 链字符串实例化
- * @module skills-def/kb/cli/domain/kb-topology-flow
+ * @module cli/domain/kb-topology-flow
  */
 
 import { HOP_TO_FLOW_NODE, hopToFlowNode } from '../lib/skill-map.mjs';

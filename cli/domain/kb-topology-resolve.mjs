@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * @file kb-topology-resolve.mjs — 场景特征确定性匹配（规则快路径，无 LLM）
- * @module skills-def/kb/cli/domain/kb-topology-resolve
+ * @module cli/domain/kb-topology-resolve
  */
 
 import { loadTopology } from '../lib/kb-topology.mjs';

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * @file artifacts.mjs — shared topology artifact writer
- * @module skills-def/kb/cli/lib/artifacts
+ * @module cli/lib/artifacts
  */
 
 import { mkdirSync, writeFileSync } from 'node:fs';

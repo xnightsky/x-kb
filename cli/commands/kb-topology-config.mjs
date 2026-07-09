@@ -1,6 +1,6 @@
 /**
  * @file kb-topology-config.mjs — `.kb-topology.yaml` 链谱配置动词族（add / edit / rm）
- * @module skills-def/kb/cli/commands/kb-topology-config
+ * @module cli/commands/kb-topology-config
  *
  * 使用 yaml.parseDocument 做文档级编辑，保留 `.kb-topology.yaml` 中的全部注释与格式。
  * 本模块只导出库函数，不直接调用 process.exit。

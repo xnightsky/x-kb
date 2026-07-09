@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * @file kb-topology-attention.mjs — hook 载荷决策入口（attention 动词）
- * @module skills-def/kb/cli/commands/kb-topology-attention
+ * @module cli/commands/kb-topology-attention
  *
  * 三态：
  *   1) 载入当前会话活跃 flow 实例

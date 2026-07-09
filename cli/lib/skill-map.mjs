@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * @file skill-map.mjs — KB skill 全名 ↔ kb-flow 节点短名 双向映射
- * @module skills-def/kb/cli/lib/skill-map
+ * @module cli/lib/skill-map
  *
  * 本文件为唯一权威来源：kb-topology-flow、kb-flow、kb-topology-chains 三处共享。
  */

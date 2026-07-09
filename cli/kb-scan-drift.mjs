@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
  * @file kb-scan-drift.mjs — KB 文档死路径侦察（kb-curate scan 子模式的确定性入口）。
- * @module skills-def/kb/cli/kb-scan-drift
+ * @module cli/kb-scan-drift
  *
- * 用法: node skills-def/kb/cli/kb-scan-drift.mjs [--json]
+ * 用法: node cli/kb-scan-drift.mjs [--json]
  *
  * 定位：scan 子模式的「跑确定性侦察」一步。只做**一件能证伪的死事实**——
  * 结构文档正文引用的仓内路径是否存在（脏链 / 挂已删包）。只读、不判语义、不判启发式。

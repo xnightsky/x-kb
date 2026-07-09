@@ -308,7 +308,6 @@ skills-def/kb/
 │   ├── kb-check-consistency.mjs # 一致性检查 CLI
 │   ├── kb-check-routing.mjs     # 路由结构静态校验 CLI
 │   ├── kb-check-topology.mjs    # topology.yaml ↔ README 单向对账 CLI
-│   ├── kb-trigger-rate.mjs      # 路由自发率粗测（观察件，手动跑）
 │   ├── lib/                     # 共享内核 + 持久化
 │   │   ├── kb-paths.mjs         # 路径默认值与仓库根工具
 │   │   ├── kb-topology.mjs      # topology.yaml 唯一解析入口

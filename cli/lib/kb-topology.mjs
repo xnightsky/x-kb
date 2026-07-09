@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * @file kb-topology.mjs — `.kb-topology.yaml` 的唯一解析入口
- * @module skills-def/kb/cli/lib/kb-topology
+ * @module cli/lib/kb-topology
  *
  * 作为 topology 的唯一解析入口：其余消费方（doctor / check / 测试）共享此模块，不重复实现解析。
  * Phase 1 只做加载 + schema 校验；resolve/render/flow 属 Phase 2。
