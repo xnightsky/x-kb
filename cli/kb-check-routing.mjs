@@ -26,7 +26,7 @@ import { parse as parseYaml } from 'yaml';
 import { ok as okPrint, fail as failPrint } from './lib/output.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const kbRoot = resolve(__dirname, '..');                 // skills-def/kb
+const kbRoot = resolve(__dirname, '..');                 // 仓库根 (x-kb)
 const SKILLS = ['kb-recall', 'kb-plan', 'kb-websearch', 'kb-curate', 'kb-doctor', 'kb-routing', 'kb-memory'];
 
 /**
@@ -103,7 +103,7 @@ const globalSubModes = new Set(Object.values(defs).flatMap(d => d.subModes));
 // answer_mode.eq=none 是「L0 短路/不触发」对照项，不计入子模式覆盖。
 const coverage = {};
 for (const s of SKILLS) {
-  const dir = join(kbRoot, s, '.recall');
+  const dir = join(kbRoot, 'skills-def', s, '.recall');
   let files;
   try { files = readdirSync(dir).filter(f => f.endsWith('.yaml')); } catch { continue; }
   for (const f of files) {
