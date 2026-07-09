@@ -9,7 +9,7 @@ description: "External KB source — personal/project Notion knowledge via ntn C
 
 ## 可用性
 
-**提交默认 `enabled:false`**（个人工作流源，不是所有人都用）；probe=cli:ntn：PATH 探测（`ntn --version`），kb-doctor 可脚本化代探。
+**提交默认 `enabled:false`**（个人工作流源，不是所有人都用）；probe=cli:ntn：PATH 探测（`ntn --version`），kb-doctor 可代探（会话态探测）。
 
 ## 调用宣告（第一动作）
 

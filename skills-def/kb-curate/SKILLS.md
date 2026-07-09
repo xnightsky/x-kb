@@ -1,6 +1,6 @@
 ---
 name: kb-curate
-description: "CLEAN the knowledge base — merge duplicate research, mark superseded plans, archive stale docs, prune bloated rules, scan doc-repo drift. Normal entry is kb-routing or a kb-doctor alert — go there FIRST if no chain is announced this turn; invoking scan directly is the exception and must carry its own announcement. Hard gates unchanged: propose stays human-initiated, execute requires a human-approved proposal. Do NOT use for writing new plans (use kb-plan), reading state (use kb-recall), or external research (route via kb-routing to external source skills)."
+description: "CLEAN the knowledge base — merge duplicate research, mark superseded plans, archive stale docs, prune bloated rules, scan doc-repo drift. Deterministic recon (dead-path / consistency) runs via CLI-driven mode when a caller provides an executor, else degrades to Agent-side approximation. Normal entry is kb-routing or a kb-doctor alert — go there FIRST if no chain is announced this turn; invoking scan directly is the exception and must carry its own announcement. Hard gates unchanged: propose stays human-initiated, execute requires a human-approved proposal. Do NOT use for writing new plans (use kb-plan), reading state (use kb-recall), or external research (route via kb-routing to external source skills)."
 sub_modes: [scan, propose, execute]
 ---
 
@@ -10,14 +10,14 @@ sub_modes: [scan, propose, execute]
 
 文档园丁：清理、合并、去冗余、账实校准。四段式 **scan → propose → 人批 → execute**——Agent 只产提案，写入目标文档永远发生在人批之后。默认人工触发，不进任何主流程级联。
 
-设计依据：`${skills}/kb/docs/research/`（consolidation-mechanism / document-curation / drift-detection）；计划：`${skills}/kb/docs/plans/2026-06-05-kb-curate-document-gardener.md`。
+设计依据：文档整合 / 园丁 / 漂移检测三项调研（consolidation-mechanism / document-curation / drift-detection）与文档园丁计划。
 
 ## Invocation Announcement（调用宣告 · 第一动作）
 
-> 触发链路宣告由 kb-routing 维护（强提示词机制见其 SKILL.md）；本 skill 进入后第一动作输出**一行调用宣告**——在跑任何侦察脚本、读任何文件之前。AI 自主直调 scan 时在宣告里自带信号语境即可（propose/execute 人批闸门与调用方式无关，始终生效）。子代理/无人值守同样适用，最终输出开头必须带宣告行。
+> 触发链路宣告由 kb-routing 维护（强提示词机制见其 SKILLS.md）；本 skill 进入后第一动作输出**一行调用宣告**——在跑任何确定性侦察、读任何文件之前。AI 自主直调 scan 时在宣告里自带信号语境即可（propose/execute 人批闸门与调用方式无关，始终生效）。子代理/无人值守同样适用，最终输出开头必须带宣告行。
 
 ```text
-**[kb-curate]** scan → propose（停在人批） · 信号"清理文档" → ①侦察脚本 ②轻语义抽查 ③提案(≤10项) ④等人批
+**[kb-curate]** scan → propose（停在人批） · 信号"清理文档" → ①确定性侦察 ②轻语义抽查 ③提案(≤10项) ④等人批
 ```
 
 格式：`**[kb-curate]** 四段式段位 · 命中信号 → 接下来按序做哪几步`；execute 须在宣告中注明引用的已批准提案。
@@ -54,7 +54,7 @@ sub_modes: [scan, propose, execute]
 | propose | 仅人工触发 | 仅人工触发 |
 | execute | 人批提案后 | 人批提案后 |
 
-> 历史注：曾用 frontmatter `disable-model-invocation: true` 硬开关（与 auto-scan 互斥），2026-06-07 随拨档移除；机制调研留痕 `${skills}/kb/docs/research/manual-invocation-control.md`。纯机械低风险修复（安装链接补装）不经本 skill，由专用工具直接执行——本 skill 的人批闸门只管文档内容。
+> 历史注：曾用 frontmatter `disable-model-invocation: true` 硬开关（与 auto-scan 互斥），2026-06-07 随拨档移除（机制调研另有留痕）。纯机械低风险修复（安装链接补装）不经本 skill，由专用工具直接执行——本 skill 的人批闸门只管文档内容。
 
 **硬边界（职责语义，不随档位变）**：
 
@@ -66,7 +66,7 @@ sub_modes: [scan, propose, execute]
 
 | 子模式 | 触发信号 | 动作 | 写入权限 |
 | --- | --- | --- | --- |
-| scan | "体检""扫一下""哪些文档烂了" | 跑侦察脚本 + 轻语义抽查 | **只读**，输出候选清单 |
+| scan | "体检""扫一下""哪些文档烂了" | 确定性侦察 + 轻语义抽查 | **只读**，输出候选清单 |
 | propose | "清理""瘦身""合并""去冗余" | 按分型协议生成清理提案 | 只写提案本身，不动目标文档 |
 | execute | 用户批准提案（逐项编号或"全批"） | 按已批准项执行 + 后置校验 | 写入目标文档 |
 
@@ -94,7 +94,7 @@ sub_modes: [scan, propose, execute]
 | `${research}/` 调研 | 合并（限五理由，见下）+ 源文件标 `superseded_by` | 合并后单文超长（不合并理由①） | Wikipedia:Merging |
 | `${panel}/TODO.md`、`${roadmap}/` | 原地更新、完成项移出进 `${plans}/` | 留长期历史 | Cline 滚动面板 |
 | `${rules}/AGENTS*.md` | 逐行问"删了会犯错吗？不会就提案删" | 未经**逐项**人批的任何改动 | CLAUDE.md 修剪标准 |
-| `${skills}/**/SKILL.md` 技能描述面 | 同款 description→标合并候选；正文胖→下沉 `references/`（只搬不删、可逆） | 动 description frontmatter 做"扩"（常驻面零新增）；未经**逐项**人批的拆/合 | 渐进式披露 + 拆/堆 post-hoc |
+| `${skills}/**/SKILLS.md` 技能描述面 | 同款 description→标合并候选；正文胖→下沉 `references/`（只搬不删、可逆） | 动 description frontmatter 做"扩"（常驻面零新增）；未经**逐项**人批的拆/合 | 渐进式披露 + 拆/堆 post-hoc |
 | 架构/`${guides}/` | 标 stale、校准结构段落、**与 `packages/`+`src/` 实际树做 N1 对账**（漏写/挂已删/计数失真，安全阀同 kb-doctor 深诊断清单第 2 项）| 沉默腐烂（要么改要么显式标废+指路）；确定性 diff 猜漏写（06-10 ADR 已砍）| Google 铁律 + drift-detection |
 | session / auto-memory | —— | 不管 | 边界 |
 
@@ -113,7 +113,7 @@ sub_modes: [scan, propose, execute]
 
 ## 处置三分（减法 / 对账 / 重建 · 与噪点类型学对齐）
 
-每条提案除「内容类型」（分型协议表）外，再打一个**处置三分**标，决定它能走多自动——来源 `${skills}/kb/docs/research/noise-taxonomy.md`：
+每条提案除「内容类型」（分型协议表）外，再打一个**处置三分**标，决定它能走多自动——来源噪点类型学（noise-taxonomy）：
 
 - **减法**：多余 / 死 / 明确冗余（死链、纯重复项）→ 沿删除梯度走合并/归档（硬删仍单项人批），确定性高、可偏自动。
 - **对账**：失真 / 账实倒挂（事实晚于现实）→ **先判断"现实是什么"再修复/标记/校准，不可盲删**；这是 curate 的前沿。
@@ -123,7 +123,7 @@ sub_modes: [scan, propose, execute]
 
 ## GC 压缩（手动 · 慢电路执行端）
 
-「后置可达性 GC 压缩电路」的执行端落在本 skill。人发起的重冗余压缩由**通用 subagent 承载**（off 主线、研究建议便宜模型，避免干扰正在开发的事）；**机制不支持 subagent 时降级为当前主 agent 内联处理（"主处理"）**。流程仍走 scan→propose→人批→execute，动作落「删除梯度」的**无损降级**档；语义冗余（N3）的发现由 kb-doctor deep-check 喂入（脚本不判语义，量大易误判）。核心原则：**不预判"包装"**——哪些内容已变冗余/过细是回收时的判决，不是写入时的标签。**同理，skill「拆 vs 堆」也是回收时的判决**：默认堆（零写时预判），描述面同款/正文虚胖到该拆该合由本 skill 事后判，不在动笔造 skill 时预先裁（写时分类已被 GC 电路 ADR-2 否决）。设计真相源：`${skills}/kb/docs/design/2026-06-09-kb-gc-compaction-circuit.md`。
+「后置可达性 GC 压缩电路」的执行端落在本 skill。人发起的重冗余压缩由**通用 subagent 承载**（off 主线、研究建议便宜模型，避免干扰正在开发的事）；**机制不支持 subagent 时降级为当前主 agent 内联处理（"主处理"）**。流程仍走 scan→propose→人批→execute，动作落「删除梯度」的**无损降级**档；语义冗余（N3）的发现由 kb-doctor deep-check 喂入（脚本不判语义，量大易误判）。核心原则：**不预判"包装"**——哪些内容已变冗余/过细是回收时的判决，不是写入时的标签。**同理，skill「拆 vs 堆」也是回收时的判决**：默认堆（零写时预判），描述面同款/正文虚胖到该拆该合由本 skill 事后判，不在动笔造 skill 时预先裁（写时分类已被 GC 电路 ADR-2 否决）。设计真相源：GC 压缩电路设计（2026-06-09）。
 
 ## 提案格式（execute 的输入契约）
 
@@ -138,9 +138,9 @@ sub_modes: [scan, propose, execute]
 
 ## Scan Workflow
 
-0. **调用宣告（必做第一步）**：按 Invocation Announcement 段输出一行调用宣告；未宣告不得跑侦察脚本。
-1. 运行确定性侦察：`node skills-def/kb/cli/kb-scan-drift.mjs --json`（只查死路径/脏链这一件能证伪的死事实；只读、退出码恒 0）。孤儿/陈旧/漏写/语义冗余等判断不在脚本内——走本步第 2 项的轻语义抽查与 kb-doctor deep-check。脚本异常时退化为 `kb-check-consistency.mjs` + 定向 rg 近似。
-2. 轻语义抽查（≤L2：≤10 文件）：对候选项读 frontmatter/首段，确认分型与疑似问题。**另：对"对代码做账实断言的结构文档"（architecture/`${plans}`-INDEX/specs 等）主动做 doc↔code 对账（N1）——不依赖 scan-drift 先报**（scan-drift 只查死路径、漏写型查不到）；安全阀同 kb-doctor 深诊断清单第 2 项（只判当前实现段、历史段宽容、反合理化、拿不准圈候选）。
+0. **调用宣告（必做第一步）**：按 Invocation Announcement 段输出一行调用宣告；未宣告不得跑确定性侦察。
+1. 确定性侦察（只查死路径/脏链这一件能证伪的死事实；只读）→ 候选清单。孤儿/陈旧/漏写/语义冗余等判断本就不在确定性侦察内——走本步第 2 项的轻语义抽查与 kb-doctor deep-check。
+2. 轻语义抽查（≤L2：≤10 文件）：对候选项读 frontmatter/首段，确认分型与疑似问题。**另：对"对代码做账实断言的结构文档"（architecture/`${plans}`-INDEX/specs 等）主动做 doc↔code 对账（N1）——不依赖确定性侦察先报**（确定性侦察只查死路径、漏写型查不到）；安全阀同 kb-doctor 深诊断清单第 2 项（只判当前实现段、历史段宽容、反合理化、拿不准圈候选）。
 3. 输出候选清单：`对象 / 分型 / 疑似问题 / 证据`；不做任何写入。
 
 ## Propose Workflow
@@ -157,7 +157,7 @@ sub_modes: [scan, propose, execute]
 1. 校验输入：提案存在 + 含用户批准记录（会话内逐项编号/"全批"）。缺任一 → 拒绝，退回 propose。
 2. 仅执行被批准项。合并动作三步走：内容并入目标 → 二次整理去重 → 源文件标 `status: superseded` + `superseded_by`（保留入口，不删文件）。
 3. 同步 `${plans}/INDEX.md` 与相关链接；归档遵循 `${plans}/_archive/` 既有约定。
-4. 后置校验：`node skills-def/kb/cli/kb-check-consistency.mjs` 必须 0 error，链接完整性不得变差。
+4. 后置校验：一致性（链接/status）不得变差（须 0 error），链接完整性不得回退。
 5. 输出执行报告：已执行 / 跳过 / 失败原因。
 
 ## Handoff
@@ -194,8 +194,8 @@ sub_modes: [scan, propose, execute]
 
 ## Verification Protocol
 
-验收协议见 `skills-def/kb/docs/subagent-replay-protocol.md`。curate 场景行为评测在 `kb-curate/.recall/queue.yaml`（scan / propose / execute 三子模式 + 硬边界，decision 具名裁决；见 `docs/design/2026-06-09-recall-eval-migration.md`）。
+验收协议见子代理重放协议（subagent-replay-protocol）。curate 场景行为评测在本 skill 的 `.recall/queue.yaml`（scan / propose / execute 三子模式 + 硬边界，decision 具名裁决）。
 
 ---
 
-⚠️ **现在的第一动作**：先输出 `**[kb-curate]**` 一行调用宣告，然后才允许跑第一个侦察脚本。
+⚠️ **现在的第一动作**：先输出 `**[kb-curate]**` 一行调用宣告，然后才允许跑第一个确定性侦察。

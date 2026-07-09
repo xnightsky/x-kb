@@ -12,7 +12,7 @@ sub_modes: [plan-write, roadmap, stage-summary, retrospective]
 
 ## Invocation Announcement（调用宣告 · 第一动作）
 
-> 触发链路宣告由 kb-routing 维护（强提示词机制见其 SKILL.md）；本 skill 进入后第一动作输出**一行调用宣告**——在读任何文件、写任何内容之前。AI 自主直调时在宣告里自带信号语境即可。子代理/无人值守同样适用，最终输出开头必须带宣告行。多子模式命中时宣告中必须列出执行顺序（即 Sub-mode 消歧规则的"显式告知"在此完成）。
+> 触发链路宣告由 kb-routing 维护（强提示词机制见其 SKILLS.md）；本 skill 进入后第一动作输出**一行调用宣告**——在读任何文件、写任何内容之前。AI 自主直调时在宣告里自带信号语境即可。子代理/无人值守同样适用，最终输出开头必须带宣告行。多子模式命中时宣告中必须列出执行顺序（即 Sub-mode 消歧规则的"显式告知"在此完成）。
 
 ```text
 **[kb-plan]** stage-summary → plan-write · 信号"总结并写新计划" → ①读 TODO+计划 Verify 段 ②输出阶段总结 ③落新计划

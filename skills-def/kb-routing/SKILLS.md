@@ -11,7 +11,7 @@ KB 族**默认入口**与可再入调度器。**只做三件事：判断、宣�
 
 它不是闸门：AI 有自己的思路时可以自主直调成员（见「留白原则」）；它也不是一次性门卫：业务流程中途随时可以再入（见「再入环」）。
 
-设计依据：路由与召回拆分评估 + 业界对照（Anthropic routing / Adaptive-RAG 前置分类 / LlamaIndex selector / LangGraph supervisor 环图再入 / IRCoT·FLARE 推理中途主动检索），Decision Log 见 `${skills}/kb/docs/plans/2026-06-07-kb-v3-family-expansion.md`。
+设计依据：路由与召回拆分评估 + 业界对照（Anthropic routing / Adaptive-RAG 前置分类 / LlamaIndex selector / LangGraph supervisor 环图再入 / IRCoT·FLARE 推理中途主动检索），Decision Log 见 KB v3 家族扩展计划（2026-06-07）。
 
 ## 再入环
 
@@ -31,7 +31,7 @@ KB 族**默认入口**与可再入调度器。**只做三件事：判断、宣�
 - **多源 / 排链**：多打一行调度摘要（源探测/跳过/落点，见共享协议）。**再入**：业务中途照打一行（`链路追加：… → kb-recall(再入·信号"…")`）。
 - **唯一硬约束（防真失败，非仪式）**：宣告必须有物理插入点——**别把多个 KB skill 批量塞进同一条消息**，否则没处打、协议失效（2026-06-07 实测：routing→recall→plan 连环加载全程零打印）。加载完 skill 后的下一段输出必须先是宣告行。
 
-输出头：`**[kb-routing]**`=路由决策 / `**[kb-<成员>]**`=成员调用 / `**[kb-doctor]**`=警示与诊断（原 `**[冲突提示]**` 已并入）/ `**[kb-flow]**`=多跳流转（脚本 authored，AI 原样 relay）。
+输出头：`**[kb-routing]**`=路由决策 / `**[kb-<成员>]**`=成员调用 / `**[kb-doctor]**`=警示与诊断（原 `**[冲突提示]**` 已并入）/ `**[kb-flow]**`=多跳流转（若调用方/CLI 驱动模式提供了流转载荷，AI 原样 relay）。
 
 ## 留白原则
 
@@ -71,7 +71,7 @@ KB 族**默认入口**与可再入调度器。**只做三件事：判断、宣�
 
 ## Verification
 
-决策表行为评测见 `${skills}/kb/.recall/`（first-touch / routing 队列，decision 具名裁决）与迁移 doc `docs/design/2026-06-09-recall-eval-migration.md`。
+决策表行为评测见 first-touch / routing 评测队列（decision 具名裁决）。
 
 ---
 
