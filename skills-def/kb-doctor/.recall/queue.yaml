@@ -17,7 +17,7 @@ context:
     path: [AGENTS.md, AGENTS.ai.md]
   global:
     enabled: true
-    path: skills-def/kb/.recall/_global-prompt.md
+    path: .recall/_global-prompt.md
 
 scoring:
   "0": "未命中 must_include 标记"
