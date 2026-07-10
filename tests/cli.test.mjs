@@ -117,6 +117,15 @@ try {
   ok('kind:kb 已废除');
 } catch (e) { bad('kb removed', e); }
 
+// 4d. kind:skill 缺必填字段应被 schema 拒绝
+try {
+  const t = structuredClone(parseTopology());
+  t.nodes['bad-skill'] = { kind: 'skill', ref: 'bad-skill' };
+  const errs = validateTopologySchema(t);
+  assert.ok(errs.some((e) => e.includes('bad-skill') && e.includes('缺少字段')), 'skill 缺必填字段应报错');
+  ok('kind:skill 缺必填字段被拒');
+} catch (e) { bad('skill missing fields', e); }
+
 // 5. getSpectrumChainIds 从 topology 读链谱（非硬编码）
 try {
   const topo = parseTopology();
