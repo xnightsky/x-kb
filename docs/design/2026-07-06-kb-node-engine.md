@@ -172,4 +172,4 @@ Stop 检查点 → hook 泵按体量算漂移 → 越阈 → 调 kb-cli attentio
 ## ⑧ 剩余闭环
 
 - **宿主无关的通用性验证**：上游只保留合成或通用示例，用 `prompt` / `script` 的最小链证明引擎不依赖 KB 路由；真实消费者场景及其名称、路径、外部锚点留在各消费者仓库。
-- **hook 闭环已完成并通过真实宿主走查**：确定性测试覆盖 `SessionStart` / `UserPromptSubmit` 菜单注入、`PreToolUse` 标准 flow-next 硬闸、会话隔离与 CLI 缺失降级；另以 Claude Code `2.1.206` + `claude -p --plugin-dir ./extension --include-hook-events` 验证菜单事件到达、未通过 gate 时 deny、`run-node --on` 写凭据及通过后放行。已安装插件缓存的更新/重载流程未纳入本次走查。
+- **hook 闭环已完成并通过两级真实宿主走查**：确定性测试覆盖 `SessionStart` / `UserPromptSubmit` 菜单注入、`PreToolUse` 标准 flow-next 硬闸、会话隔离与 CLI 缺失降级；Claude Code `2.1.206` 先以 `--plugin-dir` 直载工作树，再以独立临时本地 marketplace 完成安装/启用后的交互走查，均验证菜单事件到达、未通过 gate 时 deny、`run-node --on` 写凭据及通过后放行。严格反证同时确认：删除本地 marketplace 源目录后，插件不会从 installPath cache 独立启动；远端/打包 marketplace 的缓存独立加载仍待分支可获取后验证。临时安装与 live topology 已清理。

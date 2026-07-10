@@ -305,5 +305,5 @@ Run: `git diff --check`，并检查新增内容不含任何消费者项目名、
 - `pnpm run check`：topology 18/18、CLI 51/51、paths 3/3、flow 21/21、debt 10/10、hook-events 3/3、debt-hook 7/7、debt-pi 5/5。
 - TDD 记录：凭据 API、run-node/attention、hook 纯逻辑、进程事件接线、hooks 注册、会话键传递和多实例误拦均先观察到预期 RED，再实现 GREEN。
 - 真实宿主：Claude Code `2.1.206` 使用 `claude -p --plugin-dir ./extension --output-format stream-json --include-hook-events` 验证通过；SessionStart/UserPromptSubmit 均返回候选菜单，未通过的 `health-check` gate 拒绝 `flow next`，`run-node --on live-gate` 记录凭据后成功推进到 `kb-plan`。
-- 未验证：已安装 `kb@x-kb` 缓存版本的 update/reload 流程；本次通过 `--plugin-dir` 直接加载工作树，避免缓存干扰。
+- 安装态走查：使用独立临时本地 marketplace 将插件安装到当前项目，不带 `--plugin-dir` 运行 `claude -p`；SessionStart/UserPromptSubmit、未通过 gate 的 deny、凭据记录与通过后推进全部通过。随后删除 marketplace 源目录做严格缓存测试，init 插件列表中不再出现该插件，证明本地目录 marketplace 运行时依赖源目录，不能作为 cache 独立加载证据。远端/打包 marketplace 缓存验证待分支可获取后补；临时插件、marketplace、live topology 与 flow 状态均已清理。
 - 既有 warning：`2026-06-19-kb-memory.md`、`2026-06-23-n1-doc-code-reconciliation.md` 缺 `status` frontmatter；本次未扩大范围处理。
