@@ -11,13 +11,19 @@ import {
   BASELINE, CANDIDATES, TIMING_FIELDS, NON_TIMING_SKIP, makeCandidate, diffParams,
 } from './config.mjs';
 import { synthScenarios } from './synth.mjs';
+import { fileURLToPath } from 'node:url';
 
-/** weightCurve 体量整形（保持字节单位，无阈值耦合）。 */
+// 整形拐点/封顶：语义为「前 8KB 按原速、64KB 封顶」，是 weightCurve 的固定语义值，
+// 独立于 l1Threshold，首期刻意不与阈值联动（若将来加同改 l1+weightCurve 的候选须一并处理）。
+const PIECEWISE_KNEE = 8192;
+const VOLUME_CAP = 65536;
+
+/** weightCurve 体量整形（保持字节单位，拐点/封顶为固定语义值，不随阈值走）。 */
 export function shapeVolume(volume, weightCurve) {
   const v = Math.max(0, Number(volume) || 0);
   switch (weightCurve) {
-    case 'piecewise-1.5x': return v <= 8192 ? v : 8192 + (v - 8192) * 1.5;
-    case 'cap-64KB': return Math.min(v, 65536);
+    case 'piecewise-1.5x': return v <= PIECEWISE_KNEE ? v : PIECEWISE_KNEE + (v - PIECEWISE_KNEE) * 1.5;
+    case 'cap-64KB': return Math.min(v, VOLUME_CAP);
     case 'linear':
     default: return v;
   }
@@ -30,6 +36,9 @@ export function paramsToConfig(params) {
 
 /** 重放单个场景，返回注入序列 [{tick, level}]。 */
 export function replayScenario(events, params) {
+  if (params.volumeUnit && params.volumeUnit !== 'bytes') {
+    throw new Error(`replayScenario 不建模 volumeUnit=${params.volumeUnit}：单位变换需阈值配套缩放，此类候选应经 classifyCandidate 跳过`);
+  }
   const cfg = paramsToConfig(params);
   let state = null;
   const injections = [];
@@ -127,5 +136,4 @@ function main() {
 }
 
 // 仅在直接执行时跑 main（被 import 时不跑）。
-import { fileURLToPath } from 'node:url';
 if (process.argv[1] === fileURLToPath(import.meta.url)) main();
