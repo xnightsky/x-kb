@@ -47,6 +47,42 @@ x-kb validate        # ✓ 拓扑文件校验通过 (...)
 x-kb chains          # 打印路由目录
 ```
 
+## extension 安装（Claude 插件 + Pi 扩展 · 仅项目级）
+
+extension 是自包含可抽离单元（core + Claude 插件 + Pi 扩展），与 CLI 分开安装，只支持项目级、每台机各自执行（幂等）。因 `.claude` 的 settings 均被 `.gitignore` 忽略，安装态不入库。
+
+### Claude Code 插件
+
+在仓库根目录执行：
+
+```bash
+claude plugin marketplace add ./extension --scope project
+claude plugin install kb@x-kb --scope project
+```
+
+卸载：
+
+```bash
+claude plugin uninstall kb@x-kb --scope project
+claude plugin marketplace remove x-kb --scope project
+```
+
+### Pi 扩展
+
+在仓库根目录执行：
+
+```bash
+pi install ./extension -l
+```
+
+卸载：
+
+```bash
+pi uninstall ./extension -l
+```
+
+两者装好后，Claude Code 会话即获得候选场景注入/flow hook gate/Stop 路由债提醒，pi 会话获得 agent_end 路由债再同步注入。
+
 ## 卸载
 
 ```bash

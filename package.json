@@ -17,6 +17,7 @@
     "test:cli": "node tests/cli.test.mjs",
     "flow": "node cli/kb-cli.mjs flow",
     "cli": "node cli/kb-cli.mjs",
+    "setup:extension": "claude plugin marketplace add ./extension --scope project && claude plugin install kb@x-kb --scope project && pi install ./extension -l",
     "check:routing": "node cli/kb-check-routing.mjs",
     "check:consistency": "node cli/kb-check-consistency.mjs",
     "scan:drift": "node cli/kb-scan-drift.mjs",

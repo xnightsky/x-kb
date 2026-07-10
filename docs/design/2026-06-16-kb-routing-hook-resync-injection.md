@@ -1,6 +1,6 @@
 ---
 title: KB 路由 Hook —— 注意力偏差下的状态再同步强制注入（设计文档）
-status: building（M1 Claude adapter 已真测；触发模型按 transcript 实证重做中）
+status: building（运行时已完成：core + Claude/Pi 两 adapter 均已建·三重真测，§二触发模型重做 2026-06-17 已落地；收尾中：Phase 4 调研文档 / Phase 5 标定框架 / Phase 6 extension 安装链路文档）
 date: 2026-06-16
 ---
 
@@ -127,7 +127,7 @@ flowchart LR
 
 ## 四、两 harness 实现
 
-### A) Claude Code adapter（进程外 hook + 状态落盘）—— 已建·真测，按 §二 重做中
+### A) Claude Code adapter（进程外 hook + 状态落盘）—— 已建·真测（§二 重做 2026-06-17 已落地）
 
 ```mermaid
 sequenceDiagram
@@ -153,7 +153,7 @@ sequenceDiagram
 - 观测 seam：每次注入追加一行到 `<stateDir>/inject.log`（走查 tail 它看「何时/何档触发」）。
 - 文案硬约束（实读 CC hooks 文档）：≤10,000 字符；必须陈述句不可命令式（命令式触发 prompt-injection 防御被弹给用户）；mid-session resume 会 replay 旧文本 → 不放会过期的 tick/timestamp。
 - 跨缓存稳健：插件根 = `extension/`，使 `core/` 随插件入 `~/.claude/plugins/cache/`（已验证）；L2 的诊断发现按 `payload.cwd` 定位（在插件根外）。
-- **待改（§二落地）**：hooks.json 从 `PostToolUse:*` 改为 **`Stop`**（按你「不是所有工具后触发」）；hook 解析 transcript jsonl（按 role/type 认 KB 同步，记 lastOffset 算增量体量）；core 事件简化为 `{volume,kbSync}`；注入文案去字面 marker 防自反馈误归零。
+- **已改（§二落地·2026-06-17）**：hooks.json 从 `PostToolUse:*` 改为 **`Stop`**（按你「不是所有工具后触发」）；hook 解析 transcript jsonl（按 role/type 认 KB 同步，记 lastOffset 算增量体量）；core 事件简化为 `{volume,kbSync}`；注入文案去字面 marker 防自反馈误归零。
 
 ### B) Pi adapter（进程内 extension）—— 已建 · pi -p 真测通过（pi CLI dev 工具，pi install -l 交付）
 
@@ -224,6 +224,7 @@ flowchart LR
 
 | 状态 | 文件 |
 |---|---|
-| 已建 · Claude 侧三重真测 | `extension/core/kb-debt-core.mjs`、`extension/claude/{.claude-plugin/{plugin,marketplace}.json, claude/hooks/hooks.json(Stop-only), claude/kb-debt-hook.mjs}`、`tests/{debt,debt-hook}.test.mjs`、`bin/setup-skills.{sh,ps1}` + `skills-def/INSTALL.md`（Phase 6 安装链路）、本设计文档 |
+| 已建 · Claude 侧三重真测 | `extension/core/kb-debt-core.mjs`、`extension/claude/{.claude-plugin/{plugin,marketplace}.json, claude/hooks/hooks.json(Stop-only), claude/kb-debt-hook.mjs}`、`tests/{debt,debt-hook}.test.mjs`、本设计文档 |
 | 已建 · Pi 侧 pi -p 真测 | `extension/pi/index.mjs`、`extension/package.json`(pi.extensions)、`tests/debt-pi.test.mjs`、`package.json`(test:debt/debt-hook/debt-pi 入 check) |
-| 待建 | `bin/setup-skills.*` 加 `pi install ./skills-def/kb/extension -l` 步；`skills-def/kb/README.md` + `docs/README.md` 索引（Phase 6 余项）；`docs/research/routing-hook-resync.md`（Phase 4 调研）；behavior-replay 标定（Phase 5）。**不接 chat-server**（本能力是 dev 工具） |
+| 已建 · Phase 4/6 + Phase 5 框架（2026-07-10） | `docs/research/routing-hook-resync.md`（Phase 4 调研，根因 research-first 复用 instruction-decay）；`docs/guide/cli/install.md` extension 安装章节 + `package.json`(`setup:extension` 一键包装)（Phase 6 安装链路）；`docs/design/2026-07-10-resync-behavior-replay-calibration.md` + `tools/resync-calibration/plan.mjs`（Phase 5 标定框架·dry-run 可跑） |
+| 待建 | behavior-replay **真跑**出参数（Phase 5：现为 framework-only，待独立 gate 启动）；可选补 `docs/README.md` 顶层索引指向 extension。**不接 chat-server**（本能力是 dev 工具） |

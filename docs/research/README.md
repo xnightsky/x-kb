@@ -21,6 +21,7 @@
 | 业界对标刷新 | [industry-refresh-2026-06.md](industry-refresh-2026-06.md) | 2026-06 全网调研：32 项尚未吸收的优化点（写入协议/治理/评估/路由）+ recall-eval S0 对照 |
 | 路由拓扑动态化 | [routing-topology-dynamization.md](routing-topology-dynamization.md) | v2 方向调研：MD 路由→拓扑数据+CLI+per-repo 链模板的业界成熟度（组件成熟/组合前沿）、技法盘点与设计建议 |
 | 指令衰减与再注入 | [instruction-decay-reinjection.md](instruction-decay-reinjection.md) | 长上下文指令遵从衰减（U 形位置偏置/指令稀释/注意力预算）的论文级根因 + 再注入有效形态（决策点·最大 recency·单一用途）+ 反方；KB 强制机制 phase-1/phase-2 设计依据 |
+| 路由 Hook 再同步 | [routing-hook-resync.md](routing-hook-resync.md) | resync 债机制特有调研：债累加(volume staleness)作漂移代理 + 漂移=可控均衡的控制律(Drift No More) + L1→L2 换杠杆非加音量的信源；2026-06-16 resync 设计的配套调研，根因 research-first 复用 instruction-decay 不重复 |
 
 ## 设计
 
@@ -90,6 +91,7 @@ manifest-harness  冲突检测 ──→ 效果验证
 
 ## 更新时间
 
+- 2026-07-10（新增 routing-hook-resync：resync 债机制特有调研——漂移=可控均衡(Drift No More 2510.07777)/体量作漂移代理/换杠杆非加音量；根因 research-first 复用 instruction-decay 不重复，补 resync 真测 S0，并补实设计文档 2026-06-16 的 dead link）
 - 2026-07-03（新增 routing-topology-dynamization：v2 路由动态化方向的 deep-research 调研——成熟度评级、graph-as-code vs graph-as-data 空档、规则级联匹配与 extends 继承先例、分期落地建议）
 - 2026-06-15（新增 instruction-decay-reinjection：长上下文指令衰减论文级根因 + 再注入有效形态 + 反方；起因 kb-flow 零采纳，为 KB 强制机制两阶段设计提供依据）
 - 2026-06-10（新增 noise-taxonomy：噪点/技术债完整类型学总图——10 类 TD 骨架 + 架构侵蚀四症状 + 减法/对账/重建三分法，垫在 consolidation/document-curation/drift-detection 三篇清理专文底下）
