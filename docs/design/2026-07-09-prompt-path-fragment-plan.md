@@ -1,3 +1,8 @@
+---
+status: completed
+date: 2026-07-09
+---
+
 # prompt 支持 `path` 引用 + 废除 `kind: kb` — 实现计划
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
@@ -44,7 +49,7 @@
   - CLI：`node add --kind prompt --path <p>`；`--payload` 与 `--path` 互斥。`node edit ... --path <p>`。
   - example 新增节点 `fragment-recall`（`kind:prompt` + `path`）与 scenario `fragment-consume`。
 
-- [ ] **Step 1: 写失败的 schema 三态测试**
+- [x] **Step 1: 写失败的 schema 三态测试**
 
 在 `tests/cli.test.mjs` 第 15 行 import 改为：
 
@@ -69,12 +74,12 @@ try {
 } catch (e) { bad('prompt path schema', e); }
 ```
 
-- [ ] **Step 2: 跑测试确认新块失败**
+- [x] **Step 2: 跑测试确认新块失败**
 
 Run: `node tests/cli.test.mjs`
 Expected: 出现 `FAIL prompt path schema: ...`（当前 schema 只认 payload，`都缺应报错` 断言命中的是旧文案 `缺少或为空: payload`，不含 `payload 或 path`，故失败）。
 
-- [ ] **Step 3: 改 schema 的 prompt 分支 + 删 kb 分支**
+- [x] **Step 3: 改 schema 的 prompt 分支 + 删 kb 分支**
 
 `cli/lib/kb-topology.mjs`，将（122-129 行）：
 
@@ -110,12 +115,12 @@ Expected: 出现 `FAIL prompt path schema: ...`（当前 schema 只认 payload�
     const knownKinds = ['skill', 'prompt', 'script'];
 ```
 
-- [ ] **Step 4: 跑测试确认 schema 三态通过**
+- [x] **Step 4: 跑测试确认 schema 三态通过**
 
 Run: `node tests/cli.test.mjs`
 Expected: `OK   prompt payload/path 互斥 schema 三态`；此时旧的第 42 号 `node add kinds (kb+script)` 会 `FAIL`（kb 已非法），Step 6 修复它，暂时忽略。
 
-- [ ] **Step 5: 改 example yaml —— 加 `path` 演示节点与 scenario**
+- [x] **Step 5: 改 example yaml —— 加 `path` 演示节点与 scenario**
 
 `.kb-topology.example.yaml`，在 `health-check` 节点之后（约 152 行后、`edges:` 之前）追加：
 
@@ -144,7 +149,7 @@ Expected: `OK   prompt payload/path 互斥 schema 三态`；此时旧的第 42 �
     default_depth: L1
 ```
 
-- [ ] **Step 6: 改写第 42 号 CLI 用例为 prompt-path 用例族**
+- [x] **Step 6: 改写第 42 号 CLI 用例为 prompt-path 用例族**
 
 `tests/cli.test.mjs`，将第 812-851 行整块（注释 `// 42) node add kb/script 类型...` 到该块 `} catch (e) { bad(testName, e); }`）替换为：
 
@@ -196,12 +201,12 @@ Expected: `OK   prompt payload/path 互斥 schema 三态`；此时旧的第 42 �
 }
 ```
 
-- [ ] **Step 7: 跑测试确认 CLI 用例失败（--path 未实现）**
+- [x] **Step 7: 跑测试确认 CLI 用例失败（--path 未实现）**
 
 Run: `node tests/cli.test.mjs`
 Expected: `FAIL node add kinds (prompt-path+script): ...`（`node add --kind prompt --path` 当前无 `--path` 处理，缺 `--payload` 直接报错退出 → `codePath !== 0`，断言 `codePath===0` 失败）。
 
-- [ ] **Step 8: 实现 `node add` 的 `--path` 互斥 + 删 kb 分支**
+- [x] **Step 8: 实现 `node add` 的 `--path` 互斥 + 删 kb 分支**
 
 `cli/commands/kb-topology-config.mjs`，将（249-262 行）：
 
@@ -247,7 +252,7 @@ Expected: `FAIL node add kinds (prompt-path+script): ...`（`node add --kind pro
     const knownKinds = ['skill', 'prompt', 'script'];
 ```
 
-- [ ] **Step 9: 实现 `node edit` 的 `--path` + 删死掉的 `--source`**
+- [x] **Step 9: 实现 `node edit` 的 `--path` + 删死掉的 `--source`**
 
 `cli/commands/kb-topology-config.mjs`，`node edit` 块（290-316 行）：
 
@@ -280,17 +285,17 @@ Expected: `FAIL node add kinds (prompt-path+script): ...`（`node add --kind pro
     if (path !== undefined) node.set('path', path);
 ```
 
-- [ ] **Step 10: 跑全量测试确认绿**
+- [x] **Step 10: 跑全量测试确认绿**
 
 Run: `node tests/cli.test.mjs`
 Expected: 全部 `OK`，无 `FAIL`（含 `OK node add kinds (prompt-path+script)`、`OK prompt payload/path 互斥 schema 三态`）。
 
-- [ ] **Step 11: 校验 example yaml + 无漂移**
+- [x] **Step 11: 校验 example yaml + 无漂移**
 
 Run: `node cli/kb-cli.mjs validate && node cli/kb-check-topology.mjs`
 Expected: 两条均 exit 0（validate 通过、无账实漂移）。
 
-- [ ] **Step 12: Commit**
+- [x] **Step 12: Commit**
 
 ```bash
 git add cli/lib/kb-topology.mjs cli/commands/kb-topology-config.mjs .kb-topology.example.yaml tests/cli.test.mjs
@@ -310,7 +315,7 @@ git commit -m "feat(topology): kind:prompt 支持 path 引用（片段化消费�
 - Consumes: Task 1 已从 `knownKinds`（schema 与 CLI 两处）删除 `kb`、删除 `kind==='kb'` 分支。本任务只清「文档/注释残留」并加回归测试锁死。
 - Produces: `kind:kb` 在 schema 层报 `kind 非法`；文档不再出现 `kind: kb`。
 
-- [ ] **Step 1: 写失败的「kb 已废」测试**
+- [x] **Step 1: 写失败的「kb 已废」测试**
 
 `tests/cli.test.mjs`，在 Task 1 新增的 `// 4b.` 块之后插入：
 
@@ -325,14 +330,14 @@ try {
 } catch (e) { bad('kb removed', e); }
 ```
 
-- [ ] **Step 2: 跑测试确认通过（Task 1 已删 kb）**
+- [x] **Step 2: 跑测试确认通过（Task 1 已删 kb）**
 
 Run: `node tests/cli.test.mjs`
 Expected: `OK   kind:kb 已废除`（Task 1 已把 `kb` 移出 `knownKinds`，此测试直接绿，作为防回归锁）。
 
 > 说明：本步是「防回归锁」而非红→绿。若此步意外 `FAIL`，说明 Task 1 的 `knownKinds` 清理遗漏，回 Task 1 Step 3 核对。
 
-- [ ] **Step 3: 改 example yaml 演示区注释**
+- [x] **Step 3: 改 example yaml 演示区注释**
 
 `.kb-topology.example.yaml` 第 142-143 行：
 
@@ -349,7 +354,7 @@ Expected: `OK   kind:kb 已废除`（Task 1 已把 `kb` 移出 `knownKinds`，�
   # 供消费者参考扩展；可删除或替换，不含宿主专属信息。
 ```
 
-- [ ] **Step 4: 同步旧设计文档的 schema 示例**
+- [x] **Step 4: 同步旧设计文档的 schema 示例**
 
 `docs/design/2026-07-06-kb-node-engine.md`：
 
@@ -375,17 +380,17 @@ Expected: `OK   kind:kb 已废除`（Task 1 已把 `kb` 移出 `knownKinds`，�
     ref: <skillId>               # kind: skill  —— 露/触发某 skill（legacy kb-* 成员即此类）
 ```
 
-- [ ] **Step 5: 跑全量测试 + 校验 + 漂移确认绿**
+- [x] **Step 5: 跑全量测试 + 校验 + 漂移确认绿**
 
 Run: `node tests/cli.test.mjs && node cli/kb-cli.mjs validate && node cli/kb-check-topology.mjs`
 Expected: 三条均绿（无 `FAIL`、validate/check exit 0）。
 
-- [ ] **Step 6: 跑仓库总闸**
+- [x] **Step 6: 跑仓库总闸**
 
 Run: `pnpm run check`
 Expected: 全链路通过（consistency / routing / topology / cli / paths / flow / debt* 全绿）。
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add .kb-topology.example.yaml docs/design/2026-07-06-kb-node-engine.md tests/cli.test.mjs

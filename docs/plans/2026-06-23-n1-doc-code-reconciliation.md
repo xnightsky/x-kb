@@ -1,3 +1,8 @@
+---
+status: completed（三处机制落点已就位：kb-doctor 深诊断清单第2项 doc↔code N1 对账、kb-curate 分型协议+scan N1 指针、.recall 的 n1-green/red 验收夹具、drift-detection.md 2026-06-23 落地校准；Task 5-7 的 dogfood 减法/死包上报属一次性人批动作，不留持久制品）
+date: 2026-06-23
+---
+
 # N1 文档↔代码账实对账 实施计划
 
 > **For agentic workers:** REQUIRED SUB-SKILL —— 用 `superpowers:subagent-driven-development`（推荐）或 `superpowers:executing-plans` 逐任务执行。`Concrete Steps` 用复选框（`- [ ]`）跟踪。本仓铁律：**AI 默认不自行 `git commit`**，每步的 `git commit` 表示「准备好该提交点的 diff + message，**待人类落锤确认**」（见 `AGENTS.md`「工具使用边界」）。

@@ -24,7 +24,7 @@ flowchart LR
   subgraph EXT["skills-def/kb/extension/（自包含·可抽离单元）"]
     CORE["core/kb-debt-core.mjs<br/>纯函数 evaluateKbDebt<br/>只做债的数学·零 I/O·两侧同款"]
     HOOK["claude/kb-debt-hook.mjs<br/>解析 transcript → 调 core → 注入"]
-    PIX["pi/index.ts（待建）<br/>pi.on → 调 core → 改 messages 注入"]
+    PIX["pi/index.mjs（已建·真测通过）<br/>pi.on → 调 core → 改 messages 注入"]
   end
   CC["Claude Code<br/>Stop / Skill 事件 (stdin JSON)"] --> HOOK
   CHAT["chat-server Pi runtime<br/>turn_end / context 事件"] --> PIX
