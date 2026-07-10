@@ -25,6 +25,7 @@ flowchart TD
   intent --> ___["感知型"]
   ___ --> boundary_sense["进入新模块 / 边界<br/>→ kb-recall<br/>子模式 boundary-sense · 深度 L1"]
   ___ --> confidence_check["出现「可能/大概」<br/>→ kb-recall<br/>子模式 confidence-check · 深度 L1"]
+  ___ --> fragment_consume["片段化消费（示例）<br/>→ fragment-recall<br/>子模式 — · 深度 L1"]
   intent --> ___["方向型"]
   ___ --> roadmap["方向类元问题<br/>→ kb-plan<br/>子模式 roadmap · 深度 —"]
   intent --> ___["维护型"]

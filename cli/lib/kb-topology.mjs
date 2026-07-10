@@ -91,7 +91,7 @@ export function validateTopologySchema(data) {
 
   const nodes = root.nodes;
   if (nodes && typeof nodes === 'object') {
-    const knownKinds = ['skill', 'prompt', 'kb', 'script'];
+    const knownKinds = ['skill', 'prompt', 'script'];
     /** @type {Record<string, unknown>} */
     const nodeMap = /** @type {Record<string, unknown>} */ (nodes);
     for (const id of MEMBER_IDS) {
@@ -120,12 +120,12 @@ export function validateTopologySchema(data) {
           if (!(field in entry)) errors.push(`nodes.${id} 缺少字段: ${field}`);
         }
       } else if (kind === 'prompt') {
-        if (!entry.payload || String(entry.payload).trim() === '') {
-          errors.push(`nodes.${id} kind:prompt 缺少或为空: payload`);
-        }
-      } else if (kind === 'kb') {
-        if (!entry.source || String(entry.source).trim() === '') {
-          errors.push(`nodes.${id} kind:kb 缺少或为空: source`);
+        const hasPayload = entry.payload !== undefined && String(entry.payload).trim() !== '';
+        const hasPath = entry.path !== undefined && String(entry.path).trim() !== '';
+        if (!hasPayload && !hasPath) {
+          errors.push(`nodes.${id} kind:prompt 需 payload 或 path 其一非空`);
+        } else if (hasPayload && hasPath) {
+          errors.push(`nodes.${id} kind:prompt 的 payload 与 path 不可同时给出`);
         }
       } else if (kind === 'script') {
         if (!entry.run || String(entry.run).trim() === '') {

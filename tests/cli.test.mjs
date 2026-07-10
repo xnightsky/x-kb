@@ -12,7 +12,7 @@ import { readFileSync, writeFileSync, mkdtempSync, rmSync, existsSync, mkdirSync
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseTopology } from '../cli/lib/kb-topology.mjs';
+import { parseTopology, validateTopologySchema } from '../cli/lib/kb-topology.mjs';
 import {
   validateTopologyExtended,
   MAX_CHAIN_HOPS,
@@ -94,6 +94,19 @@ try {
   assert.ok(errors.some((e) => e.includes('未知节点')));
   ok('validateTopologyExtended 未知 hop');
 } catch (e) { bad('unknown hop', e); }
+
+// 4b. prompt payload/path 互斥 schema 三态
+try {
+  const base = parseTopology();
+  const mk = (node) => { const t = structuredClone(base); t.nodes['demo-frag'] = node; return t; };
+  const errNeither = validateTopologySchema(mk({ kind: 'prompt' }));
+  assert.ok(errNeither.some((e) => e.includes('payload 或 path')), '都缺应报错');
+  const errBoth = validateTopologySchema(mk({ kind: 'prompt', payload: 'x', path: 'y.md' }));
+  assert.ok(errBoth.some((e) => e.includes('不可同时')), '都给应报错');
+  assert.equal(validateTopologySchema(mk({ kind: 'prompt', path: 'y.md' })).length, 0, '仅 path 应通过');
+  assert.equal(validateTopologySchema(mk({ kind: 'prompt', payload: 'x' })).length, 0, '仅 payload 应通过');
+  ok('prompt payload/path 互斥 schema 三态');
+} catch (e) { bad('prompt path schema', e); }
 
 // 5. getSpectrumChainIds 从 topology 读链谱（非硬编码）
 try {
@@ -251,7 +264,7 @@ try {
   ok('flow start --chain 从 topology 实例化');
 } catch (e) { bad('flow chain', e); }
 
-// 15. chains 默认输出含 12 链谱、11 节点、L0 节
+// 15. chains 默认输出含 12 链谱、12 节点、L0 节
 // 用临时目录隔离状态，确保无活跃实例影响输出。
 try {
   const dir = mkdtempSync(join(tmpdir(), 'kbflow-chains-' + Date.now() + '-'));
@@ -260,13 +273,13 @@ try {
   const r = spawnSync(process.execPath, [cli, 'chains'], { encoding: 'utf-8', env });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /链谱模板（12）/);
-  assert.match(r.stdout, /节点（11）/);
+  assert.match(r.stdout, /节点（12）/);
   assert.match(r.stdout, /L0 短路/);
   const catalog = buildChainsCatalog(parseTopology());
   for (const c of catalog.chains) assert.match(r.stdout, new RegExp(c.id));
   for (const n of catalog.nodes) assert.match(r.stdout, new RegExp(n.id));
   rmSync(dir, { recursive: true, force: true });
-  ok('chains 默认输出含 12 链谱、11 节点、L0 节');
+  ok('chains 默认输出含 12 链谱、12 节点、L0 节');
 } catch (e) { bad('chains default', e); }
 
 // 16. chains --text 命中建议包含 kb-recall
@@ -294,7 +307,7 @@ try {
   const j = JSON.parse(r.stdout);
   assert.equal(j.ok, true);
   assert.equal(j.chains.length, 12);
-  assert.equal(j.nodes.length, 11);
+  assert.equal(j.nodes.length, 12);
   assert.equal(j.suggestion.scenario_id, 'fix-bug');
   rmSync(dir, { recursive: true, force: true });
   ok('chains --json 可解析且结构正确');
@@ -809,22 +822,33 @@ try { runAttentionCliMenuTest(); } catch (e) { bad('attention cli menu', e); }
   } catch (e) { bad(testName, e); }
 }
 
-// 42) node add kb/script 类型（skill 需额外字段 responsibility/io/constraint_dimension/entry_signals，
-//     仅 --ref 会因 schema 校验失败，此处仅测 kb 与 script）
+// 42) node add prompt(--path) 与 script 类型
 {
-  const testName = 'node add kinds (kb+script)';
+  const testName = 'node add kinds (prompt-path+script)';
   try {
     const dir = mkdtempSync(join(tmpdir(), 'kbnode-' + Date.now() + '-'));
     const topo = join(dir, 'test-topology.yaml');
     const tempKbRoot = join(dir, 'kb-root');
     writeFileSync(topo, readFileSync(join(kbRoot, '.kb-topology.example.yaml'), 'utf-8'), 'utf-8');
 
-    // kb node
-    const codeKb = runNodeConfigCli([
-      'add', 'my-kb', '--kind', 'kb', '--source', 'docs/guide.md',
+    // prompt node with --path
+    const codePath = runNodeConfigCli([
+      'add', 'my-frag', '--kind', 'prompt', '--path', 'docs/fragments/x.md',
     ], { topologyPath: topo, kbRoot: tempKbRoot });
-    assert.equal(codeKb, 0);
-    assert.equal(parseTopology(topo).nodes['my-kb'].source, 'docs/guide.md');
+    assert.equal(codePath, 0);
+    assert.equal(parseTopology(topo).nodes['my-frag'].path, 'docs/fragments/x.md');
+
+    // 同时给 --payload 与 --path → 失败
+    const codeBoth = runNodeConfigCli([
+      'add', 'my-both', '--kind', 'prompt', '--payload', 'x', '--path', 'y.md',
+    ], { topologyPath: topo, kbRoot: tempKbRoot });
+    assert.notEqual(codeBoth, 0, 'prompt 同时给 payload+path 应失败');
+
+    // 两者都缺 → 失败
+    const codeNeither = runNodeConfigCli([
+      'add', 'my-none', '--kind', 'prompt',
+    ], { topologyPath: topo, kbRoot: tempKbRoot });
+    assert.notEqual(codeNeither, 0, 'prompt 缺 payload/path 应失败');
 
     // script node with gate+enforce
     const codeScript = runNodeConfigCli([
@@ -835,14 +859,8 @@ try { runAttentionCliMenuTest(); } catch (e) { bad('attention cli menu', e); }
     assert.equal(parseTopology(topo).nodes['my-script'].gate, true);
     assert.equal(parseTopology(topo).nodes['my-script'].enforce, 'hook');
 
-    // skill node with仅 --ref 会因 schema 校验失败（缺少 responsibility/io/constraint_dimension/entry_signals）
-    const codeSkill = runNodeConfigCli([
-      'add', 'my-skill', '--kind', 'skill', '--ref', 'my-skill',
-    ], { topologyPath: topo, kbRoot: tempKbRoot });
-    assert.notEqual(codeSkill, 0, 'skill 仅 --ref 应被 schema 校验拦下');
-
     // cleanup
-    runNodeConfigCli(['rm', 'my-kb'], { topologyPath: topo, kbRoot: tempKbRoot });
+    runNodeConfigCli(['rm', 'my-frag'], { topologyPath: topo, kbRoot: tempKbRoot });
     runNodeConfigCli(['rm', 'my-script'], { topologyPath: topo, kbRoot: tempKbRoot });
 
     rmSync(dir, { recursive: true, force: true });

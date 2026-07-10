@@ -151,6 +151,10 @@ nodes:
     gate: true
     enforce: soft
 
+  fragment-recall:
+    kind: prompt
+    path: docs/fragments/recall-cheatsheet.md   # 片段化消费：按路径引用整篇正文，与内联 payload 二选一
+
 edges:
   - from: kb-recall
     to: external-sources
@@ -573,6 +577,19 @@ scenarios:
     chain:
       - doc-review
       - health-check
+    sub_mode: null
+    default_depth: L1
+
+  - id: fragment-consume
+    label: 片段化消费（示例）
+    category: 感知型
+    signal: 用户说「片段召回/正文片段」
+    signals:
+      - 片段召回
+      - 正文片段
+    route_to: fragment-recall
+    chain:
+      - fragment-recall
     sub_mode: null
     default_depth: L1
 

@@ -234,10 +234,10 @@ export function runNodeConfigCli(args, opts = {}) {
     }
     const kind = parseOption(args, '--kind');
     if (!kind) {
-      console.error('[kb-cli node add] 需要 --kind <skill|prompt|kb|script>');
+      console.error('[kb-cli node add] 需要 --kind <skill|prompt|script>');
       return 1;
     }
-    const knownKinds = ['skill', 'prompt', 'kb', 'script'];
+    const knownKinds = ['skill', 'prompt', 'script'];
     if (!knownKinds.includes(kind)) {
       console.error(`[kb-cli node add] kind 非法: ${kind}（合法值: ${knownKinds.join(', ')}）`);
       return 1;
@@ -248,18 +248,13 @@ export function runNodeConfigCli(args, opts = {}) {
 
     if (kind === 'prompt') {
       const payload = parseOption(args, '--payload');
-      if (!payload) {
-        console.error('[kb-cli node add] kind:prompt 需要 --payload "<文本>"');
+      const path = parseOption(args, '--path');
+      if ((payload === undefined) === (path === undefined)) {
+        console.error('[kb-cli node add] kind:prompt 需 --payload 或 --path 其一（不可同时给）');
         return 1;
       }
-      entry.payload = payload;
-    } else if (kind === 'kb') {
-      const source = parseOption(args, '--source');
-      if (!source) {
-        console.error('[kb-cli node add] kind:kb 需要 --source "<..>"');
-        return 1;
-      }
-      entry.source = source;
+      if (payload !== undefined) entry.payload = payload;
+      else entry.path = path;
     } else if (kind === 'script') {
       const run = parseOption(args, '--run');
       if (!run) {
@@ -289,7 +284,7 @@ export function runNodeConfigCli(args, opts = {}) {
     }
     const kind = parseOption(args, '--kind');
     const payload = parseOption(args, '--payload');
-    const source = parseOption(args, '--source');
+    const path = parseOption(args, '--path');
     const run = parseOption(args, '--run');
     const ref = parseOption(args, '--ref');
     const enforce = parseOption(args, '--enforce');
@@ -298,20 +293,20 @@ export function runNodeConfigCli(args, opts = {}) {
     if (
       kind === undefined &&
       payload === undefined &&
-      source === undefined &&
+      path === undefined &&
       run === undefined &&
       ref === undefined &&
       !hasGate &&
       enforce === undefined
     ) {
-      console.error('[kb-cli node edit] 至少需要 --kind / --payload / --source / --run / --ref / --gate / --enforce 之一');
+      console.error('[kb-cli node edit] 至少需要 --kind / --payload / --path / --run / --ref / --gate / --enforce 之一');
       return 1;
     }
 
     const node = nodes.get(id);
     if (kind !== undefined) node.set('kind', kind);
     if (payload !== undefined) node.set('payload', payload);
-    if (source !== undefined) node.set('source', source);
+    if (path !== undefined) node.set('path', path);
     if (run !== undefined) node.set('run', run);
     if (ref !== undefined) node.set('ref', ref);
     if (hasGate) {
