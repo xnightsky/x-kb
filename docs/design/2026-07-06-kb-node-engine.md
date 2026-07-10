@@ -85,11 +85,11 @@ version: 2
 
 nodes:
   <id>:
-    kind: prompt | skill | kb | script
+    kind: prompt | skill | script
     # —— 披露族 ——
-    payload: "<prompt 文本>"      # kind: prompt —— 直接注入
+    payload: "<prompt 文本>"      # kind: prompt —— 内联注入
+    path: "<MD 文件路径>"         # kind: prompt —— 按路径引用（与 payload 二选一）
     ref: <skillId>               # kind: skill  —— 露/触发某 skill（legacy kb-* 成员即此类）
-    source: "<kb 查询 / 路径>"    # kind: kb     —— 披露仓库知识
     # —— 执行族 ——
     run: "<命令>"                # kind: script
     gate: true | false           # 执行结果是否作闸

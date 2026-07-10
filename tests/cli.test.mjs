@@ -108,6 +108,15 @@ try {
   ok('prompt payload/path 互斥 schema 三态');
 } catch (e) { bad('prompt path schema', e); }
 
+// 4c. kind:kb 已废除，schema 应判非法
+try {
+  const t = structuredClone(parseTopology());
+  t.nodes['dead-kb'] = { kind: 'kb', source: 'x' };
+  const errs = validateTopologySchema(t);
+  assert.ok(errs.some((e) => e.includes('kind 非法')), 'kb 应为非法 kind');
+  ok('kind:kb 已废除');
+} catch (e) { bad('kb removed', e); }
+
 // 5. getSpectrumChainIds 从 topology 读链谱（非硬编码）
 try {
   const topo = parseTopology();

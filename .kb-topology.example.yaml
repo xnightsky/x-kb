@@ -140,7 +140,8 @@ nodes:
       - calibrate
 
   # —— 以下为 schema v2 演示节点 ——
-  # 展示三种新 kind，供消费者参考扩展；可删除或替换，不含宿主专属信息。
+  # 展示两种新 kind（prompt / script）；prompt 可内联 payload 或按 path 引用文件。
+  # 供消费者参考扩展；可删除或替换，不含宿主专属信息。
   doc-review:
     kind: prompt
     payload: "请根据项目规范审查以下文档：检查一致性、术语统一性、格式规范。"
