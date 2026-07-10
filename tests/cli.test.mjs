@@ -580,6 +580,90 @@ try {
   ok('run-node gate 失败含强披露「闸未过」');
 } catch (e) { bad('run-node gate fail', e); }
 
+// 32b) run-node：hook gate 成功后给当前 flow 节点写通过凭据；失败不写
+try {
+  const dir = mkdtempSync(join(tmpdir(), 'kbrunnode-hook-' + Date.now() + '-'));
+  const topoPath = join(dir, 'topo.yaml');
+  const flowDir = join(dir, 'flow');
+  const session = 'hook-gate-session';
+  const instanceDir = join(flowDir, session);
+  const statePath = join(instanceDir, 'main.json');
+  mkdirSync(instanceDir, { recursive: true });
+  const base = parseTopology();
+  const modified = structuredClone(base);
+  modified.nodes = {
+    ...modified.nodes,
+    'test-hook-pass': { kind: 'script', run: 'node -e "process.exit(0)"', gate: true, enforce: 'hook' },
+    'test-hook-fail': { kind: 'script', run: 'node -e "process.exit(1)"', gate: true, enforce: 'hook' },
+  };
+  writeFileSync(topoPath, stringifyYaml(modified), 'utf-8');
+  const oldFlowDir = process.env.KB_FLOW_DIR;
+  const oldSession = process.env.KB_FLOW_SESSION;
+  const oldLog = console.log;
+  const oldErr = console.error;
+  process.env.KB_FLOW_DIR = flowDir;
+  process.env.KB_FLOW_SESSION = session;
+  console.log = () => {};
+  console.error = () => {};
+  try {
+    writeFileSync(statePath, JSON.stringify({ chain: [{ node: 'test-hook-pass', status: 'current' }], cursor: 0 }), 'utf-8');
+    assert.equal(runNodeCli(['test-hook-pass', '--on', 'main'], { topologyPath: topoPath, cwd: dir }), 0);
+    assert.equal(JSON.parse(readFileSync(statePath, 'utf-8')).chain[0].gatePassed, true, '成功 gate 应写凭据');
+
+    writeFileSync(statePath, JSON.stringify({ chain: [{ node: 'test-hook-fail', status: 'current' }], cursor: 0 }), 'utf-8');
+    assert.notEqual(runNodeCli(['test-hook-fail', '--on', 'main'], { topologyPath: topoPath, cwd: dir }), 0);
+    assert.equal(JSON.parse(readFileSync(statePath, 'utf-8')).chain[0].gatePassed, undefined, '失败 gate 不得写凭据');
+  } finally {
+    console.log = oldLog;
+    console.error = oldErr;
+    if (oldFlowDir === undefined) delete process.env.KB_FLOW_DIR; else process.env.KB_FLOW_DIR = oldFlowDir;
+    if (oldSession === undefined) delete process.env.KB_FLOW_SESSION; else process.env.KB_FLOW_SESSION = oldSession;
+  }
+  rmSync(dir, { recursive: true, force: true });
+  ok('run-node hook gate 成功写凭据、失败不写');
+} catch (e) { bad('run-node hook gate credential', e); }
+
+// 32c) attention：未通过 hook gate 优先返回 gate，写凭据后退回其它模式
+try {
+  const dir = mkdtempSync(join(tmpdir(), 'kbattention-gate-' + Date.now() + '-'));
+  const topoPath = join(dir, 'topo.yaml');
+  const flowDir = join(dir, 'flow');
+  const session = 'gate-attention-session';
+  const instanceDir = join(flowDir, session);
+  const statePath = join(instanceDir, 'main.json');
+  mkdirSync(instanceDir, { recursive: true });
+  const modified = structuredClone(parseTopology());
+  modified.nodes = {
+    ...modified.nodes,
+    'test-hook-gate': { kind: 'script', run: 'node -e "process.exit(0)"', gate: true, enforce: 'hook' },
+  };
+  writeFileSync(topoPath, stringifyYaml(modified), 'utf-8');
+  writeFileSync(statePath, JSON.stringify({ chain: [{ node: 'test-hook-gate', status: 'current' }], cursor: 0 }), 'utf-8');
+  const oldFlowDir = process.env.KB_FLOW_DIR;
+  const oldSession = process.env.KB_FLOW_SESSION;
+  const oldLog = console.log;
+  process.env.KB_FLOW_DIR = flowDir;
+  process.env.KB_FLOW_SESSION = session;
+  try {
+    const outputs = [];
+    console.log = (...a) => outputs.push(a.join(' '));
+    assert.equal(runAttentionCli([], { wantJson: true, topologyPath: topoPath }), 0);
+    assert.deepEqual(JSON.parse(outputs.pop()), {
+      mode: 'gate', instance: 'main', node: 'test-hook-gate', passed: false,
+    });
+
+    writeFileSync(statePath, JSON.stringify({ chain: [{ node: 'test-hook-gate', status: 'current', gatePassed: true }], cursor: 0 }), 'utf-8');
+    assert.equal(runAttentionCli([], { wantJson: true, topologyPath: topoPath }), 0);
+    assert.notEqual(JSON.parse(outputs.pop()).mode, 'gate', '凭据存在后不应继续 gate 模式');
+  } finally {
+    console.log = oldLog;
+    if (oldFlowDir === undefined) delete process.env.KB_FLOW_DIR; else process.env.KB_FLOW_DIR = oldFlowDir;
+    if (oldSession === undefined) delete process.env.KB_FLOW_SESSION; else process.env.KB_FLOW_SESSION = oldSession;
+  }
+  rmSync(dir, { recursive: true, force: true });
+  ok('attention hook gate 优先级与通过退场');
+} catch (e) { bad('attention hook gate', e); }
+
 // 33) attention --json 空闲→menu 模式
 // 空 KB_FLOW_DIR 下无实例 -> menu 模式
 const runAttentionMenuTest = () => {

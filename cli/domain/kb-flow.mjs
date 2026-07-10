@@ -99,6 +99,25 @@ const writeStateFile = (p, s) => { mkdirSync(dirname(p), { recursive: true }); w
 const clearStateFile = (p) => { if (existsSync(p)) rmSync(p); };
 
 /**
+ * 给指定 flow 实例的当前节点记录一次 gate 通过凭据。
+ * 仅节点 id 精确匹配时写入，避免把一次成功误授予其它节点或后续节点。
+ *
+ * @param {string} instanceName - flow 实例名。
+ * @param {string} nodeId - 已通过的 gate 节点 id。
+ * @returns {boolean} 是否成功写入凭据。
+ */
+export function recordGatePass(instanceName, nodeId) {
+  const file = stateFile(instanceName);
+  const state = readStateFile(file);
+  const current = state?.chain?.[state.cursor];
+  if (!current || current.node !== nodeId) return false;
+  current.gatePassed = true;
+  current.gatePassedNode = nodeId;
+  writeStateFile(file, state);
+  return true;
+}
+
+/**
  * 跨会话扫描所有活跃实例。
  * @returns {{session:string, name:string, state:object, mine:boolean, mtimeMs:number}[]}
  */

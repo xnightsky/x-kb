@@ -1,15 +1,17 @@
 ---
-title: KB CLI 动态化 —— 通用 node 引擎 + 强披露弱执行 + hook 注意力泵/硬闸（设计草案）
-status: draft（2026-07-06 起草，待评审）
+title: KB CLI 动态化 —— 通用 node 引擎 + 强披露弱执行 + hook 注意力泵/硬闸（历史设计草案）
+status: historical-draft（2026-07-10 已按现行职责边界校准；CLI/node、hook 静态闭环与 Claude Code headless 走查均已验证）
 date: 2026-07-06
 ---
 
 > 承接并升维：[`2026-07-04-routing-cli-runtime-skill-shell.md`](2026-07-04-routing-cli-runtime-skill-shell.md)（skill 薄壳 + CLI 运行时化 + hook 深绑）。
 > 该设计埋的两条伏笔——「内卷物理下限 = frontmatter 是 harness 触发 skill 的唯一机制」与「去 skill 化时把 hook 升级即可，CLI 不改」——本设计正式兑现。
+>
+> **现行边界说明（2026-07-10）**：本文保留 node schema、执行器与 hook 的历史设计依据；职责口径以 [`2026-07-08-skill-ai-cli-topology-boundary.md`](2026-07-08-skill-ai-cli-topology-boundary.md) 为准：Skill 是能力包，AI/调用方是选择者，CLI 是确定性执行器，topology 是外侧配置数据。本文不再把 CLI 描述为路由大脑，也不要求任何 skill 以 CLI 为前置入口。
 
 ## 一句话
 
-把 **kb-routing 承担的「路由职能」**从「SKILL.md 散文 + 固定 kb-* 成员枚举」**彻底动态化**成「**CLI 驱动的通用 node 引擎**」：节点多态（`prompt` / `skill` / `kb` / `script`），**披露与执行都只是节点**，设计立场**强披露弱执行**；hook 从「催再入 kb-routing」泛化成**注意力泵 + 硬闸执行器**；四象限（`skill` / `cli` × 独立 / 配 `hook`）各自可用。**`kb-routing/SKILL.md` 一个字不改**——它只调 `kb-cli`，被自然沉为兼容态（上一代玩法）。
+把固定的 KB 成员图泛化为一个**由 AI/调用方维护 topology、由 CLI 确定性执行的通用 node 引擎**：节点支持 `prompt` / `skill` / `script`，披露与执行都可建模为节点；hook 从「催再入 kb-routing」泛化成可选的注意力泵与硬闸执行器。Skill、CLI、hook 可独立组合，但彼此不构成前置依赖；`kb-routing` 仍可按自身决策表独立分发，CLI 驱动只是可选增强。
 
 ## 背景与差距
 
@@ -23,10 +25,12 @@ date: 2026-07-06
 
 ## 核心决策
 
-1. **三层各归其位（`skill` / `cli` / `hook` 是三层，不是一体）**
-   - **cli = 大脑 / 编排器**：拥有 node 图，做 resolve + 驱动 + **强披露 + 确定性计算**。对 AI 自助（AI 当普通工具敲），对人自助（人在终端敲）。**不反向依赖 skill**——依赖的是图；某节点可*引用*一个 skill，那是数据不是代码依赖。
-   - **hook = 注意力泵 + 硬闸执行器**：注入场景菜单当入口 + 按上下文漂移维持注意力；并承接 CLI 交不了的**物理强制**（`PreToolUse` deny）。
-   - **skill = 能力单元 + node 的一种 kind**：仍可 frontmatter 独立触发（`skill` 单独用不废），但在新玩法里降格成 `kind: skill` 的一种节点，入口不再靠它。
+1. **四层各归其位（`skill` / AI·调用方 / `cli` / topology；hook 是可选宿主增强）**
+   - **skill = 能力包**：维护自身语义、输入输出、默认值与降级规则；可由 frontmatter 或其他调用方独立发现，不知道 CLI、hook、flow、topology 的存在。
+   - **AI / 调用方 = 选择者**：识别场景、选择节点或 skill、组织调用顺序并提供上下文；可以使用 CLI，但不把选择职责交给 CLI。
+   - **cli = 确定性执行器**：读取外侧 topology，执行 resolve、状态推进、脚本运行、校验与渲染；不内建 skill 语义真相，也不是 skill 的前置入口。
+   - **topology = 外侧配置数据**：由 AI/用户维护，描述节点、场景与链路；可以引用 skill，但不拥有 skill。
+   - **hook = 可选宿主增强**：负责菜单注入、注意力维持和宿主控制流上的物理强制；不改变上述四层职责。
 
 2. **节点多态，强披露弱执行——且这是物理必然而非偏好**
    - **披露族**（多数）：`prompt` / `skill`——往 AI 上下文露内容。
@@ -35,22 +39,23 @@ date: 2026-07-06
 
 3. **`gate` 是跨层能力：CLI 算，hook 拦（两级 `enforce`）**
    - **软闸 `enforce: soft`**（CLI 能做）：CLI 确定性跑 gate 脚本 → 真 pass/fail（退出码是硬的，不是 vibes）→ **强披露失败**（「闸未过，别往下」）。拦不住硬闯，靠留白合作。与全系统软约束哲学一致。
-   - **硬闸 `enforce: hook`**（只有 hook 能做）：真正物理不可绕过，靠 hook 在 harness 控制流位置 deny/强制续。要真闸就把节点绑 hook，不绑 CLI。
+   - **硬闸 `enforce: hook`**（只有 hook 能做）：`run-node <gate> --on <instance>` 成功后给当前 flow 节点写一次通过凭据；Claude `PreToolUse(Bash)` 仅在调用方试图执行 `flow next` 且当前 gate 无凭据时 deny。诊断、修复、重跑 gate 与 abort 不受阻，避免全局封锁造成死锁。
+   - **硬闸边界**：它保证不能经标准 flow 命令越过未通过节点，不承诺拦截任意宿主工具或恶意绕过内部状态文件；CLI 仍负责确定性计算与凭据记录，hook 只执行宿主控制流上的 deny。
    - 现有 `human_gates`（curate propose/execute、memory calibrate）据此**显式标注 `enforce`**——想真硬就升 `hook`，否则诚实承认是 `soft`。
 
 4. **hook 保留机制、换新载荷、不做 v1 兼容模式（选 A）**
    - **泵机制留且泛化**：`evaluateKbDebt` 纯函数核本就非 KB 专属（arm → 按体量累加漂移 → 越阈注入 → 检出同步归零再武装），照留当新玩法注意力主干。
-   - **载荷全权委托 CLI**：hook 变纯泵，`kb-cli` 决定此刻注入啥（空闲→场景菜单 / 僵链→催办 pump / 越阈→重注菜单）。v1 那句「再入 kb-routing」只是 CLI *可以* 返回的一种载荷，既然 kb-routing 沉为 legacy，默认新载荷是场景菜单。
-   - **新增职责**：hook 把**场景菜单作为入口注入**（`SessionStart` / `UserPromptSubmit`）——去 skill 化后没了 frontmatter 入口，靠 hook 送到 AI 面前。
-   - **不做 v1 兼容开关**：老 kb-routing SKILL 单独用靠自己 frontmatter 降级（本就 OK），不再吃 hook backup。避免双码路 / 双载荷维护。
+   - **载荷由外侧 topology 与运行态共同决定**：hook 负责触发，CLI 只按调用方给定的 topology 和状态确定性计算载荷（空闲→场景菜单 / 僵链→催办 pump / 越阈→重注菜单）。`kb-routing` 仍可独立工作，不因新载荷而降级为 legacy。
+   - **新增职责**：hook 可在 `SessionStart` / `UserPromptSubmit` 注入候选场景菜单，作为 frontmatter 等既有发现入口之外的增强通道。
+   - **不做 v1 兼容开关**：`kb-routing` 仍可依靠自身 frontmatter 与决策表独立工作，不再复用旧 hook backup 载荷，避免双码路 / 双载荷维护。
 
-5. **不碰 kb-routing SKILL；「彻底动态化」发生在图与 CLI，不在散文**
-   - `kb-routing/SKILL.md`、成员 SKILL 全部原地不动——它们只调 `kb-cli`，改的是 CLI 内部读的图，不是散文。
-   - 「彻底动态化」= 图升维（`members` 变 `kind:skill` 节点、新增 `prompt`/`script`/`gate`/`enforce`）+ CLI 学会按 kind 披露/执行。老玩法自然沉为「引擎能表达的一个特例」。
+5. **Skill 语义不由 CLI/topology 接管**
+   - `kb-routing` 与成员 skill 保持独立能力包；它们不要求先运行 `kb-cli`，也不把参数真相源交给 topology。
+   - 图的动态化只发生在外侧 wiring 数据与 CLI 执行能力：`members` 泛化为 `kind:skill` 节点，并新增 `prompt` / `script` / `gate` / `enforce`。Skill 直调与 CLI 驱动是两种并存入口。
 
-6. **文件收敛成两对 dotfile（各带 example），同一套「模板提交 + 实体 gitignore + 缺失回退」机制**
-   - `topology.yaml` → `.kb-topology.yaml`（+ `.kb-topology.example.yaml`），与 `.kb-manifest.yaml` 同约定。
-   - 图从**上游冻结**变**消费者可扩展**：上游给默认（example），下游 copy 后加业务节点（live，gitignored）。
+6. **Topology 收敛成一对 dotfile，采用「模板提交 + 实体 gitignore + 缺失回退」机制**
+   - `topology.yaml` → `.kb-topology.yaml`（+ `.kb-topology.example.yaml`）。`.kb-manifest.yaml` 已退出现行机制，不再作为类比或运行时依赖。
+   - 上游只提交宿主无关的 example；消费者若需要专属业务节点，只在自己的仓库根维护 live topology，任何消费者名称、路径约定或专属锚点都不得回写 x-kb。
 
 ## 四象限矩阵（原始诉求：各自可用）
 
@@ -59,7 +64,7 @@ date: 2026-07-06
 | `skill` 单独 | frontmatter 触发 | 无（一次性） | 兼容态（legacy kb-routing 走这，无 CLI 时降级 frontmatter 直觉分发） |
 | `skill` + `hook` | frontmatter 触发 | hook 泵 | 兼容态 |
 | `cli` 单独 | 人敲 / AI 当工具敲 | 无（一次性） | 工具态；无场景注入、无再入纪律，AI 拿原始目录凭自身判断 |
-| **`cli` + `hook`** | **hook 注入场景菜单** | **hook 泵 + 委托 CLI 载荷** | **主玩法**：场景注入 + 编排 + 注意力维持闭环 |
+| **`cli` + `hook`** | **hook 注入候选场景，AI/调用方选择** | **hook 泵 + CLI 确定性计算载荷** | **增强玩法**：场景注入 + 执行 + 注意力维持闭环 |
 
 每格独立可用；相邻格叠加即增强，无格互为前置硬依赖。
 
@@ -69,7 +74,7 @@ date: 2026-07-06
 | --- | --- |
 | `.kb-topology.yaml`（图·schema v2） | `members` 泛化为 `nodes`（多态 kind）；新增 `prompt`/`script` kind、`gate`/`enforce` 字段；`scenarios` 升级为「`signal`(进菜单) + `chain`(call 才吐)」；`chains`/`edges`/`l0_short_circuit` 沿用；`human_gates` 加 `enforce` |
 | `kb-cli scenarios`（新动词） | 吐场景菜单（仅 `id + signal`，省 token）；`--json` 程序读（hook 注入用） |
-| `kb-cli <场景>` / `resolve --scenario`（升级） | 拿场景 id → 吐**编排后的链路**（node 序列，按 kind 标注披露/执行）；`--print` steer 模式 |
+| `kb-cli <场景>` / `resolve --scenario`（升级） | 接收 AI/调用方选定的场景 id → 按 topology 吐链路（node 序列，按 kind 标注披露/执行）；`--print` steer 模式 |
 | `kb-cli run-node <id>`（新动词） | 执行族节点：CLI 侧真跑 `run` 脚本，返回 stdout + pass/fail；`gate` 节点失败强披露「别往下」 |
 | `kb-cli flow`（沿用 + 扩展） | 多实例驱动沿用；逐跳按 node kind 分派（披露→返回注入文本；执行→调 run-node） |
 | `kb-cli node/chain add/edit/rm`（配置动词族） | 配置阶段收口：写 `.kb-topology.yaml` → 自动 validate → 自动 render；AI/人不手搓 YAML |
@@ -112,14 +117,14 @@ human_gates:           # 升级：显式 enforce
 
 现有 9 个 kb-* 成员 = 9 个 `kind: skill` 节点（`ref: kb-recall` …），零语义损失地迁入 v2。
 
-## ③ 运行时数据流（cli + hook 主玩法一次典型触发）
+## ③ 运行时数据流（cli + hook 增强玩法的一次典型触发）
 
 ```text
-SessionStart → hook 调 kb-cli scenarios --json → 注入场景菜单（轻）
+SessionStart → hook 调 kb-cli scenarios --json → 注入候选场景菜单（轻）
    ↓
-AI 干活中自认落入某场景 → 主动 kb-cli <场景> --print
+AI/调用方结合用户意图选择场景 → 主动 kb-cli <场景> --print
    ↓
-CLI 吐编排链（node 序列，标注披露/执行）→ AI 逐跳：
+CLI 按选定场景与 topology 确定性展开链路（node 序列，标注披露/执行）→ AI/调用方逐跳：
    · 披露节点 → CLI 返回文本 → AI 注入上下文
    · 执行节点 → AI 调 kb-cli run-node <id> → CLI 真跑 → pass/fail
         └ gate 且 enforce:soft 且 fail → CLI 强披露「别往下」（软拦，靠合作）
@@ -134,17 +139,17 @@ Stop 检查点 → hook 泵按体量算漂移 → 越阈 → 调 kb-cli attentio
 ## ④ 文件布局与迁移
 
 - `topology.yaml` 内容整体搬进 **`.kb-topology.example.yaml`**（提交），并升级 schema v2。
-- `.kb-topology.yaml`（运行时实体）加入 `.gitignore`——与 `.kb-manifest.yaml` 同待遇，每消费者一份、可加业务节点。
-- x-kb 本仓：只提交两个 `.example.yaml`；两个 live dotfile gitignored。
+- `.kb-topology.yaml`（运行时实体）加入 `.gitignore`；消费者需要专属业务节点时，仅在各自仓库根维护，不进入 x-kb 上游提交。
+- x-kb 本仓只提交 `.kb-topology.example.yaml`；live `.kb-topology.yaml` 保持 gitignored。
 - 缺失回退链：`.kb-topology.yaml` 缺 → 回退 `.kb-topology.example.yaml`（内置默认图）。
 - **迁移无损**：老 `kb-cli chains/flow/resolve` 走 CLI，文件改名与 schema 升级对 SKILL 散文透明。
 
 ## ⑤ 错误处理与降级
 
-- **CLI 不可用 / 图损坏**：`skill` 侧维持既有降级（宣告「目录不可用，凭 frontmatter 直觉分发」）；`cli+hook` 侧 hook 注入退化为「无菜单」，AI 凭自身判断，业务不阻塞。
+- **CLI 不可用 / 图损坏**：skill 仍按自身规则独立工作；`cli+hook` 侧退化为无菜单，AI/调用方凭可见能力自行选择，业务不阻塞。
 - **hook 卸载**：`cli` 全功能，仅失去场景注入与注意力维持——回落到 `cli` 单独态。
 - **执行节点 run 失败（非 gate）**：CLI 报错但不断链，披露警告续跑。
-- **`enforce:hook` 但 hook 未装**：CLI 侧 `run-node` 检测到「需硬闸却无 hook」→ 降级软披露 + 显式警示「硬闸未生效（hook 未装）」，宁可提醒不静默放行。
+- **`enforce:hook` 但调用方未提供 hook 可用性**：不得假定物理硬闸存在；CLI 降级为软披露并显式警示「硬闸未生效」，宁可提醒不静默放行。
 - **sync 标记写失败**：静默忽略，hook 侧表现为不归零——宁可多提醒不误归零（沿用）。
 
 ## ⑥ 测试与对账
@@ -159,11 +164,12 @@ Stop 检查点 → hook 泵按体量算漂移 → 越阈 → 调 kb-cli attentio
 
 ## ⑦ 范围外（明确不做）
 
-- **不碰 `kb-routing/SKILL.md` 与成员 SKILL**：本期只动图与 CLI 与 hook。
+- **不改 `kb-routing` 与成员 skill 的能力语义**：本期只动外侧图、CLI 与 hook；历史路径名 `SKILL.md` 已迁移为当前的 `skills-def/*/SKILLS.md`。
 - **不做业务节点建模**：引擎给 `kind:script`/`prompt` 的位置，具体业务节点由消费者在自己 `.kb-topology.yaml` 填。
 - **不做 v1 hook 兼容开关**（决策 4A）。
 - **Pi adapter 硬闸**：`enforce:hook` 本期只做 Claude 侧 `PreToolUse`；`core/kb-debt-core.mjs` 保持纯函数不动，Pi 侧硬闸留缝后续。
 
-## ⑧ 待补（阻塞前的最后一块）
+## ⑧ 剩余闭环
 
-- **一条真实首发业务链**：本稿 schema/动词已定，但缺一条「非 KB 路由」的真实链验证引擎通用性（避免拿 kb-routing 自证）。下一步请补一条你**最近手动重复做、想自动唤起**的场景（`场景名 / signal / chain`），替换 §② 的占位样例，再进 writing-plans。
+- **宿主无关的通用性验证**：上游只保留合成或通用示例，用 `prompt` / `script` 的最小链证明引擎不依赖 KB 路由；真实消费者场景及其名称、路径、外部锚点留在各消费者仓库。
+- **hook 闭环已完成并通过真实宿主走查**：确定性测试覆盖 `SessionStart` / `UserPromptSubmit` 菜单注入、`PreToolUse` 标准 flow-next 硬闸、会话隔离与 CLI 缺失降级；另以 Claude Code `2.1.206` + `claude -p --plugin-dir ./extension --include-hook-events` 验证菜单事件到达、未通过 gate 时 deny、`run-node --on` 写凭据及通过后放行。已安装插件缓存的更新/重载流程未纳入本次走查。

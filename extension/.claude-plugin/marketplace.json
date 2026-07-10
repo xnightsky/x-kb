@@ -8,7 +8,7 @@
     {
       "name": "kb",
       "source": "./",
-      "description": "KB skill 族 CC 插件：/kb:* 斜杠命令 + KB 路由债再同步注入 Stop 钩子。"
+      "description": "x-kb Claude Code 插件：候选场景注入、flow hook gate、/kb:* 命令与 Stop 路由债提醒。"
     }
   ]
 }

@@ -10,6 +10,7 @@
 import { spawnSync } from 'node:child_process';
 import { loadTopology } from '../lib/kb-topology.mjs';
 import { repoRoot } from '../lib/kb-paths.mjs';
+import { recordGatePass } from '../domain/kb-flow.mjs';
 
 /**
  * run-node 子命令 CLI 入口。
@@ -20,6 +21,10 @@ import { repoRoot } from '../lib/kb-paths.mjs';
  */
 export function runNodeCli(args, opts = {}) {
   const nodeId = args.find((a) => !a.startsWith('--'));
+  const onIndex = args.indexOf('--on');
+  const instanceName = onIndex >= 0 && args[onIndex + 1] && !args[onIndex + 1].startsWith('--')
+    ? args[onIndex + 1]
+    : null;
   if (!nodeId) {
     console.error('✗ 用法: kb-cli run-node <id>');
     return 1;
@@ -67,9 +72,14 @@ export function runNodeCli(args, opts = {}) {
   console.log(`退出码: ${result.status}`);
   console.log(passed ? '✓ PASS' : '✗ FAIL');
 
-  // enforce:hook 附加提示
+  // enforce:hook：成功时尝试把通过凭据绑定到指定 flow 实例的当前节点。
   if (node.enforce === 'hook') {
-    console.log('⚠ 硬闸物理拦截需 hook(PreToolUse)，本命令只做确定性计算');
+    if (passed && instanceName && recordGatePass(instanceName, nodeId)) {
+      console.log(`✓ 已记录 hook gate 通过凭据（instance=${instanceName} node=${nodeId}）`);
+    } else if (passed) {
+      console.warn('⚠ gate 已通过，但未写入 flow 凭据；enforce:hook 未形成闭环');
+    }
+    console.log('⚠ 硬闸物理拦截需 hook(PreToolUse)，本命令只做确定性计算与凭据记录');
   }
 
   // gate:true 且失败 → 强披露

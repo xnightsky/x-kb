@@ -1,17 +1,18 @@
 #!/usr/bin/env node
 /*
- * kb-debt-hook.mjs — KB 路由债 hook（Claude Code adapter：回合末 Stop 检查点 + 状态落盘）
- * @module skills-def/kb/extension/claude/kb-debt-hook
+ * kb-debt-hook.mjs — Claude Code adapter：菜单注入、flow 硬闸与 Stop 路由债检查。
+ * @module extension/claude/kb-debt-hook
  *
  * ── 它在 Claude Code 里怎么接进交互流程 ──────────────────────────────────
  *
- *   只挂 Stop（回合末），不在每个工具后跑——漂移注入本来也只在回合边界落，且少打断工具链
- *   每个回合结束 CC 起一个新子进程跑本脚本、喂 stdin JSON（含 transcript_path）
+ *   SessionStart / UserPromptSubmit 注入候选场景菜单；AI/调用方仍负责选择。
+ *   PreToolUse(Bash) 只在未通过 hook gate 时阻止标准 flow next，不拦诊断、修复或其它工具。
+ *   Stop 在回合末检查路由债与停滞实例，延续既有状态落盘协议。
  *
- *     CC 回合末
+ *     CC hook 事件
  *          │  stdin JSON: {session_id, transcript_path, cwd, ...}
  *          ▼
- *     kb-debt-hook（本脚本，新子进程）
+ *     kb-debt-hook（本脚本，新子进程，按 hook_event_name 分发）
  *          │  ① 读状态（上次的债 + 已处理行数 lastLines + 上次 sync marker mtime）
  *          │  ② 解析 transcript 自 lastLines 起的增量条目：只量 volume
  *          │  ③ 读 CLI 同步标记（<KB_FLOW_DIR 或 tmpdir()/kb-flow>/<会话键>.sync）的 mtime 作为 kbSync 信号
@@ -60,6 +61,11 @@ import { tmpdir } from 'node:os';
 import { resolve, dirname, basename } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { evaluateKbDebt, evaluateFlowStall } from '../core/kb-debt-core.mjs';
+import {
+  buildContextOutput,
+  buildPreToolDecision,
+  isFlowNextCommand,
+} from './kb-hook-events.mjs';
 
 const DEBUG = !!process.env.KB_DEBT_DEBUG;     // 置任意值 → 把内部决策/异常打到 stderr（不影响 stdout 注入契约）
 const STATE_TTL_MS = 24 * 60 * 60 * 1000;      // 24h 未改动即惰性淘汰（仿 kb-flow）
@@ -74,6 +80,26 @@ function main() {
   try {
     const payload = readStdinJson();            // CC 回合末喂的 stdin JSON：{session_id, transcript_path, cwd, ...}
     if (!payload) return done();                // 无 stdin / 坏 JSON → 静默 exit 0（健壮性：永不阻塞会话）
+    const eventName = payload.hook_event_name || 'Stop';
+
+    if (eventName === 'SessionStart' || eventName === 'UserPromptSubmit') {
+      const menu = runKbCliJson(payload.cwd, ['scenarios', '--json'], payload.session_id);
+      if (Array.isArray(menu) && menu.length > 0) {
+        process.stdout.write(JSON.stringify(buildContextOutput(eventName, menu)));
+      }
+      return done();
+    }
+
+    if (eventName === 'PreToolUse') {
+      if (payload.tool_name === 'Bash' && isFlowNextCommand(payload.tool_input?.command)) {
+        const attention = runKbCliJson(payload.cwd, ['attention', '--status', '--json'], payload.session_id);
+        const decision = buildPreToolDecision(payload, attention);
+        if (decision) process.stdout.write(JSON.stringify(decision));
+      }
+      return done();
+    }
+
+    if (eventName !== 'Stop') return done();
 
     const sessionId = payload.session_id || process.env.KB_DEBT_SESSION || 'default'; // 会话隔离键：真实跑用 CC 的 session_id；测试用 env 覆盖
     const stateFile = resolveStateFile(sessionId); // ① 该会话的债状态落盘路径（<tmpdir>/kb-debt/<sid>.json）
@@ -276,6 +302,43 @@ function runChainsStatus(cwd) {
     const r = spawnSync(process.execPath, [cli, 'chains', '--status'], { cwd: base, encoding: 'utf-8', timeout: 8000, env: process.env }); // 8s 超时兜底，绝不卡回合
     return (r.stdout || '').trim();
   } catch { return ''; }                       // 任何 spawn 异常 → 空摘要（不抛）
+}
+
+/**
+ * 定位 x-kb CLI 并读取 JSON 输出。显式 KB_CLI_PATH 优先，便于测试与宿主覆盖。
+ *
+ * @param {string|undefined} cwd - hook payload 中的仓库工作目录。
+ * @param {string[]} args - CLI 参数。
+ * @param {string|undefined} sessionId - Claude 会话 id，用于定位对应 flow 实例。
+ * @returns {unknown|null} 可解析 JSON；不可用或失败时返回 null。
+ */
+function runKbCliJson(cwd, args, sessionId) {
+  try {
+    const base = cwd || process.cwd();
+    const env = sessionId ? { ...process.env, KB_FLOW_SESSION: sessionId } : process.env;
+    const override = process.env.KB_CLI_PATH;
+    if (override) {
+      if (!existsSync(override)) return null;
+      const result = spawnSync(process.execPath, [override, ...args], {
+        cwd: base, encoding: 'utf-8', timeout: 8000, env,
+      });
+      if (result.status !== 0 || !result.stdout?.trim()) return null;
+      return JSON.parse(result.stdout);
+    }
+
+    const candidates = [
+      resolve(base, 'cli', 'kb-cli.mjs'),
+      resolve(base, 'skills-def', 'kb', 'cli', 'kb-cli.mjs'),
+    ];
+    const localCli = candidates.find((candidate) => existsSync(candidate));
+    const result = localCli
+      ? spawnSync(process.execPath, [localCli, ...args], { cwd: base, encoding: 'utf-8', timeout: 8000, env })
+      : spawnSync('x-kb', args, { cwd: base, encoding: 'utf-8', timeout: 8000, env, shell: process.platform === 'win32' });
+    if (result.status !== 0 || !result.stdout?.trim()) return null;
+    return JSON.parse(result.stdout);
+  } catch {
+    return null;
+  }
 }
 
 /**

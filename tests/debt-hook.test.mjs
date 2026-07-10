@@ -21,6 +21,7 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const hook = resolve(__dirname, '..', 'extension', 'claude', 'kb-debt-hook.mjs');
+const hooksConfig = resolve(__dirname, '..', 'extension', 'claude', 'hooks', 'hooks.json');
 const repoRoot = resolve(__dirname, '..', '..', '..'); // tests → kb → skills-def → repo 根
 
 const workDir = mkdtempSync(join(tmpdir(), 'kbdebt-hook-'));
@@ -29,6 +30,22 @@ const flowDir = join(workDir, 'flow');
 mkdirSync(flowDir, { recursive: true });
 const transcript = join(workDir, 't.jsonl');
 writeFileSync(transcript, '');
+const fakeCli = join(workDir, 'fake-kb-cli.mjs');
+writeFileSync(fakeCli, `
+const command = process.argv[2];
+if (command === 'scenarios') {
+  console.log(JSON.stringify([
+    { id: 'write-plan', signal: '用户要求写计划' },
+    { id: 'fix-bug', signal: '用户报告 bug' },
+  ]));
+} else if (command === 'attention') {
+  const mode = process.env.FAKE_ATTENTION_MODE || 'menu';
+  if (mode === 'gate' && process.env.KB_FLOW_SESSION === 'event-session') console.log(JSON.stringify({ mode: 'gate', instance: 'main', node: 'health-check', passed: false }));
+  else console.log(JSON.stringify({ mode: 'menu', menu: [] }));
+} else {
+  process.exit(1);
+}
+`, 'utf-8');
 
 let pass = 0;
 let fail = 0;
@@ -68,6 +85,17 @@ const ctxOf = (r) => r?.hookSpecificOutput?.additionalContext || '';
 const readSt = (session = 's') => JSON.parse(readFileSync(join(stateDir, `${session}.json`), 'utf-8'));
 const markerPath = (session = 's') => join(flowDir, `${session}.sync`);
 const instancePath = (session = 's', name = 'main') => join(flowDir, session, `${name}.json`);
+const runEvent = (hookEventName, eventPayload = {}, extraEnv = {}) => {
+  const out = execFileSync(process.execPath, [hook], {
+    input: JSON.stringify({
+      session_id: 'event-session', transcript_path: transcript, cwd: repoRoot,
+      hook_event_name: hookEventName, ...eventPayload,
+    }),
+    encoding: 'utf-8',
+    env: { ...process.env, KB_CLI_PATH: fakeCli, ...extraEnv },
+  });
+  return out.trim() ? JSON.parse(out) : null;
+};
 
 try {
   // 1. 无 marker + 大体量 transcript → 休眠不 arm、不注入
@@ -139,6 +167,46 @@ try {
   assert.equal(execFileSync(process.execPath, [hook], { input: 'not json', encoding: 'utf-8' }).trim(), '', '坏 JSON → 无输出');
   ok('健壮性（空/坏 stdin 静默 exit 0）');
 } catch (e) { bad('robustness', e); }
+
+try {
+  const session = runEvent('SessionStart', { source: 'startup' });
+  assert.equal(session.hookSpecificOutput.hookEventName, 'SessionStart');
+  assert.match(session.hookSpecificOutput.additionalContext, /write-plan/);
+  const prompt = runEvent('UserPromptSubmit', { prompt: '继续' });
+  assert.equal(prompt.hookSpecificOutput.hookEventName, 'UserPromptSubmit');
+  assert.match(prompt.hookSpecificOutput.additionalContext, /fix-bug/);
+  ok('SessionStart 与 UserPromptSubmit 注入候选场景菜单');
+} catch (e) { bad('menu event injection', e); }
+
+try {
+  const denied = runEvent('PreToolUse', {
+    tool_name: 'Bash', tool_input: { command: 'x-kb flow next --on main' },
+  }, { FAKE_ATTENTION_MODE: 'gate' });
+  assert.equal(denied.hookSpecificOutput.hookEventName, 'PreToolUse');
+  assert.equal(denied.hookSpecificOutput.permissionDecision, 'deny');
+  assert.match(denied.hookSpecificOutput.permissionDecisionReason, /health-check/);
+  assert.equal(runEvent('PreToolUse', {
+    tool_name: 'Bash', tool_input: { command: 'x-kb flow status --on main' },
+  }, { FAKE_ATTENTION_MODE: 'gate' }), null, '非 flow next 不阻断');
+  assert.equal(runEvent('PreToolUse', {
+    tool_name: 'Bash', tool_input: { command: 'x-kb flow next --on main' },
+  }, { FAKE_ATTENTION_MODE: 'menu' }), null, '无 gate 时不阻断');
+  ok('PreToolUse 仅阻断未通过 gate 的 flow next');
+} catch (e) { bad('pre tool gate integration', e); }
+
+try {
+  assert.equal(runEvent('SessionStart', {}, { KB_CLI_PATH: join(workDir, 'missing-cli.mjs') }), null, 'CLI 缺失时静默降级');
+  ok('新 hook 事件在 CLI 不可用时静默降级');
+} catch (e) { bad('hook event degradation', e); }
+
+try {
+  const config = JSON.parse(readFileSync(hooksConfig, 'utf-8')).hooks;
+  for (const eventName of ['Stop', 'SessionStart', 'UserPromptSubmit', 'PreToolUse']) {
+    assert.ok(Array.isArray(config[eventName]) && config[eventName].length > 0, `${eventName} 应已注册`);
+  }
+  assert.equal(config.PreToolUse[0].matcher, 'Bash');
+  ok('Claude hooks 注册 Stop/menu/PreToolUse 四事件');
+} catch (e) { bad('hooks registration', e); }
 
 rmSync(workDir, { recursive: true, force: true });
 console.log(`\ndebt-hook test: ${pass} ok, ${fail} failed`);

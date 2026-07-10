@@ -1,6 +1,6 @@
 {
   "name": "kb",
-  "description": "KB skill 族的 Claude Code 侧插件：承载 /kb:* 斜杠命令（如 /kb:routing-status 查 kb-flow 活跃链）+ KB 路由债（staleness）再同步注入 Stop 钩子。钩子当前默认静默透传——照常挂载/记账，但无真东西要注入即零附加输出、不向模型推任何 KB 提示（机制完整保留，置 KB_DEBT_EMIT=1 可复活按债注入）。",
+  "description": "x-kb 的 Claude Code 插件：提供候选场景注入、标准 flow-next hook gate、/kb:* 命令与 Stop 路由债/停滞提醒。AI/调用方负责选择；CLI 只做确定性计算。",
   "version": "0.4.0",
   "author": { "name": "x-kb" },
   "hooks": "./claude/hooks/hooks.json",

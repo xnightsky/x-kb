@@ -1,6 +1,6 @@
-# kb —— KB skill 族 CC 插件（`/kb:*` 命令 + 路由债再同步注入钩子）
+# x-kb extension —— 候选场景注入、flow 硬闸与路由债提醒
 
-一项**给开发 Agent 的人用的通用 KB 开发工具**：KB 路由是纯提示词层协议，随会话变长被注意力偏差（lost-in-the-middle / context rot）冲淡后没有 runtime 兜底自愈。本件在**两个开发 harness**（Claude Code、pi CLI）里到点注入一条 `<system-reminder>`「KB 状态可能已过期、建议再入 kb-routing 同步」——**留白：只建议、不强制**，你可判断后忽略。
+一项给开发 Agent 使用的宿主扩展。Claude Code 侧提供三类互补能力：会话/提示提交时注入候选场景菜单、在标准 flow 推进点执行 hook gate、回合末检查路由债与停滞实例。AI/调用方仍负责场景选择；CLI 只做确定性计算。Pi 侧继续提供既有路由债提醒。
 
 > 不是 chat-server 端用户的运行时特性，**不接 chat-server**。设计与真测见 `../docs/design/2026-06-16-kb-routing-hook-resync-injection.md`。
 
@@ -9,16 +9,17 @@
 ```
 extension/
 ├── core/kb-debt-core.mjs   # 纯函数 evaluateKbDebt({volume,kbSync})：两 harness 共用的「债的数学」（休眠→arm→漂移→提醒）
-├── claude/                 # Claude Code adapter = 正式项目级 CC 插件（PostToolUse 否、只挂 Stop 检查点）
+├── claude/                 # Claude Code adapter = 项目级插件（菜单事件 + PreToolUse + Stop）
 │   ├── .claude-plugin/plugin.json + ../.claude-plugin/marketplace.json
 │   ├── commands/routing-status.md  # /kb:routing-status（plugin.json 的 commands 字段指到这）
-│   ├── hooks/hooks.json    # Stop hook
-│   └── kb-debt-hook.mjs    # 进程外子进程：读 stdin → 解析 transcript → 调 core → stdout additionalContext
+│   ├── hooks/hooks.json    # SessionStart / UserPromptSubmit / PreToolUse(Bash) / Stop
+│   ├── kb-hook-events.mjs  # 菜单与 deny 决策纯函数
+│   └── kb-debt-hook.mjs    # 进程外 adapter：按 hook_event_name 分发
 ├── pi/index.mjs            # pi CLI adapter = Pi extension（进程内：agent_end 检查点 + context 注入 + appendEntry 持久化）
 └── package.json            # pi.extensions 入口（包根=extension/ 使 core 随包入缓存）
 ```
 
-核心语义：**计数器休眠到 KB 路由首次被触发（arm）才开始量漂移**；之后每检查点按上下文体量累加，越阈注入；检出 KB 同步（打 `**[kb-*]**` 宣告头 / 读 `kb-*` skill / 跑 `kb-doctor`）即归零再武装。**升级换杠杆**：L1 建议再读 → L2 贴 `kb-doctor` 真状态。
+路由债核心语义：计数器休眠到 CLI sync marker 首次出现才 arm；之后每个 Stop 检查点按上下文体量累加，marker mtime 变化即归零再武装。文本中的 `**[kb-*]**`、Skill 调用或文档示例不会触发归零，避免回显误判。staleness 注入默认关闭（`KB_DEBT_EMIT=1` 可开启），停滞 flow 催办默认开启。
 
 ---
 
@@ -30,7 +31,7 @@ extension/
 
 ```bash
 # 装（项目级；setup-skills 已自动做这步）
-claude plugin marketplace add ./skills-def/kb/extension --scope project
+claude plugin marketplace add ./extension --scope project
 claude plugin install kb@x-kb --scope project
 
 # 关 / 开 / 卸
@@ -48,13 +49,13 @@ claude plugin disable kb@x-kb && claude plugin install kb@x-kb --scope project
 
 ```bash
 # 装（项目级 → .pi/settings.json）
-pi install ./skills-def/kb/extension -l
+pi install ./extension -l
 
 # 卸
-pi remove ./skills-def/kb/extension -l
+pi remove ./extension -l
 
 # 临时加载（不安装、单次会话）
-pi -p -e skills-def/kb/extension/pi/index.mjs "你的提示词"
+pi -p -e extension/pi/index.mjs "你的提示词"
 ```
 
 ---
@@ -63,9 +64,11 @@ pi -p -e skills-def/kb/extension/pi/index.mjs "你的提示词"
 
 你照常在 harness 里干活，本件在后台累加「路由债」，到点把再同步提醒注入模型。要点：
 
-1. **先 arm 才会提醒**：本会话里**第一次 engage KB**（打 `**[kb-routing]**` 宣告头 / 读某个 `kb-*` skill / 跑 `kb-doctor`）后才开始计数——纯机械、从不碰 KB 的会话**不会被打扰**（没有可漂移的基准）。
-2. **漂移到点才注入**：arm 后，离开 KB 流过的上下文体量越阈 → 注入 L1（建议再入 kb-routing）；仍不理 → 升级 L2（贴 `kb-doctor` 真状态）。再 engage 一次 KB 即归零。
-3. **留白**：注入是**陈述句建议**，不是命令；你判断当前无需依赖仓库知识时，可以忽略（CC 侧文案受 prompt-injection 防御约束，本就只能陈述不能命令）。
+1. **候选菜单**：`SessionStart` 与 `UserPromptSubmit` 从外侧 topology 读取 `id + signal` 并注入上下文；菜单只供 AI/调用方选择，不由 CLI 自动路由。
+2. **flow 硬闸**：当前节点为 `gate:true + enforce:hook` 时，先运行 `x-kb run-node <node> --on <instance>`。成功后凭据写入当前 flow 节点；未通过时 `PreToolUse(Bash)` deny 标准 `x-kb flow next`。
+3. **有限阻断**：硬闸不拦诊断、修复、重跑 gate、`flow status`、`flow abort` 或其他业务工具，避免全局锁死。它保护标准 flow 推进，不承诺抵御恶意篡改状态文件。
+4. **路由债提醒**：Stop 侧先 arm，再按上下文体量累加；达到阈值或实例停滞时注入陈述句提醒。
+5. **降级**：CLI/topology 不可用或输出损坏时，菜单与硬闸静默退化；skill 仍按自身协议独立工作。
 
 ### 观测与调参（环境变量）
 
@@ -86,7 +89,7 @@ pi -p -e skills-def/kb/extension/pi/index.mjs "你的提示词"
 | | Claude Code | pi CLI |
 |---|---|---|
 | 形态 | 进程外子进程 hook | 进程内 extension |
-| 检查点 | `Stop`（每次回应末） | `agent_end`（每次回应末；**不是** turn_end，那个每 LLM 往返都 fire 太细） |
+| 检查点 | `SessionStart` / `UserPromptSubmit` / `PreToolUse(Bash)` / `Stop` | `agent_end`（每次回应末；**不是** turn_end，那个每 LLM 往返都 fire 太细） |
 | 信号来源 | 解析 `transcript_path`（jsonl，按 role/type） | in-memory messages（pi 的 `toolCall`/`toolResult` 形态） |
 | 状态 | 落盘 `<tmpdir>/kb-debt/<session>.json` | `pi.appendEntry` 持久化 + `session_start` 重建 |
 | 注入 | stdout `additionalContext`（CC 包成 system-reminder） | `context` 事件改 messages 数组塞 `<system-reminder>` |
@@ -96,7 +99,7 @@ pi -p -e skills-def/kb/extension/pi/index.mjs "你的提示词"
 ## 测试
 
 ```bash
-pnpm -F @skill/kb run check     # 含 test:debt（核心）/ test:debt-hook（CC 进程级）/ test:debt-pi（Pi mock）
+pnpm run check     # 含 hook-events 纯逻辑、debt-hook 进程级、flow/CLI 凭据与 gate 状态测试
 ```
 
 三重真测见设计文档 §六：确定性测试 + 交互走查（arm/L1/L2/留白）+ `claude -p` / `pi -p` headless 自验（注入真到达模型）。

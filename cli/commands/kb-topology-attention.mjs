@@ -36,12 +36,41 @@ export const ATTENTION_STALL_MS = 30 * 60 * 1000; // 30 分钟
 export function runAttentionCli(args, opts = {}) {
   const wantJson = opts.wantJson ?? false;
   const now = Date.now();
+  const loaded = loadTopology(opts.topologyPath);
+  const topology = loaded.ok && loaded.data ? loaded.data : null;
 
   // 1) 载入当前会话活跃 flow 实例
   const instances = listActiveInstances().filter((i) => i.mine);
+  const blocked = topology
+    ? instances.find((i) => {
+        const current = i.state?.chain?.[i.state.cursor];
+        const node = current ? topology.nodes?.[current.node] : null;
+        return node?.kind === 'script'
+          && node.gate === true
+          && node.enforce === 'hook'
+          && current.gatePassed !== true;
+      })
+    : null;
+
+  // 2) 当前节点是未通过的 hook gate → gate 模式（优先于 nudge/menu）
+  if (blocked) {
+    const current = blocked.state.chain[blocked.state.cursor];
+    if (wantJson) {
+      console.log(JSON.stringify({
+        mode: 'gate',
+        instance: blocked.name,
+        node: current.node,
+        passed: false,
+      }));
+    } else {
+      console.log(`⚠ flow 实例 ${blocked.name} 当前节点 ${current.node} 是未通过的 hook gate；先运行 run-node ${current.node} --on ${blocked.name}`);
+    }
+    return 0;
+  }
+
   const stalled = instances.filter((i) => now - i.mtimeMs > ATTENTION_STALL_MS);
 
-  // 2) 存在「僵住」实例 → nudge 模式
+  // 3) 存在「僵住」实例 → nudge 模式
   if (stalled.length > 0) {
     if (wantJson) {
       console.log(JSON.stringify({
@@ -61,10 +90,9 @@ export function runAttentionCli(args, opts = {}) {
     return 0;
   }
 
-  // 3) 空闲 → menu 模式（复用 scenarios 菜单构造）
+  // 4) 空闲 → menu 模式（复用 scenarios 菜单构造）
   if (wantJson) {
-    const loaded = loadTopology(opts.topologyPath);
-    const scenarios = loaded.ok && loaded.data ? (loaded.data.scenarios ?? []) : [];
+    const scenarios = topology?.scenarios ?? [];
     console.log(JSON.stringify({
       mode: 'menu',
       menu: scenarios.map((s) => ({ id: s.id, signal: s.signal })),

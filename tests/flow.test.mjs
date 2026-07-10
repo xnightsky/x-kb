@@ -19,6 +19,7 @@ import { existsSync, readFileSync, writeFileSync, rmSync, mkdtempSync, utimesSyn
 import { tmpdir } from 'node:os';
 import { dirname, resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { recordGatePass } from '../cli/domain/kb-flow.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const kbCli = resolve(__dirname, '..', 'cli', 'kb-cli.mjs');
@@ -332,6 +333,48 @@ try {
   rmSync(dir, { recursive: true, force: true });
   ok('任意 kb-cli flow 调用后写 sync 标记');
 } catch (e) { bad('sync marker', e); }
+
+// 14. hook gate 通过凭据只写入匹配的当前节点
+try {
+  const { dir, session, env } = mkEnv();
+  run(['start', 'health-check,plan'], env);
+  const prevDir = process.env.KB_FLOW_DIR;
+  const prevSession = process.env.KB_FLOW_SESSION;
+  process.env.KB_FLOW_DIR = dir;
+  process.env.KB_FLOW_SESSION = session;
+  try {
+    assert.equal(recordGatePass('main', 'health-check'), true, '匹配当前节点应写入凭据');
+    const state = readState(statePath(dir, session));
+    assert.equal(state.chain[0].gatePassed, true);
+    assert.equal(state.chain[0].gatePassedNode, 'health-check');
+  } finally {
+    if (prevDir === undefined) delete process.env.KB_FLOW_DIR; else process.env.KB_FLOW_DIR = prevDir;
+    if (prevSession === undefined) delete process.env.KB_FLOW_SESSION; else process.env.KB_FLOW_SESSION = prevSession;
+  }
+  rmSync(dir, { recursive: true, force: true });
+  ok('gate pass 凭据写入匹配的当前节点');
+} catch (e) { bad('record gate pass', e); }
+
+// 15. hook gate 凭据拒绝节点不匹配和不存在实例
+try {
+  const { dir, session, env } = mkEnv();
+  run(['start', 'health-check,plan'], env);
+  const prevDir = process.env.KB_FLOW_DIR;
+  const prevSession = process.env.KB_FLOW_SESSION;
+  process.env.KB_FLOW_DIR = dir;
+  process.env.KB_FLOW_SESSION = session;
+  try {
+    assert.equal(recordGatePass('main', 'other-node'), false, '节点不匹配应拒绝');
+    assert.equal(recordGatePass('missing', 'health-check'), false, '实例不存在应拒绝');
+    const state = readState(statePath(dir, session));
+    assert.equal(state.chain[0].gatePassed, undefined, '拒绝时不得改状态');
+  } finally {
+    if (prevDir === undefined) delete process.env.KB_FLOW_DIR; else process.env.KB_FLOW_DIR = prevDir;
+    if (prevSession === undefined) delete process.env.KB_FLOW_SESSION; else process.env.KB_FLOW_SESSION = prevSession;
+  }
+  rmSync(dir, { recursive: true, force: true });
+  ok('gate pass 凭据拒绝不匹配节点与实例');
+} catch (e) { bad('reject gate pass', e); }
 
 console.log(`\nflow test: ${pass} ok, ${fail} failed`);
 process.exit(fail > 0 ? 1 : 0);
