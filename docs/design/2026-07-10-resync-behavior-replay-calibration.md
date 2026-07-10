@@ -1,5 +1,5 @@
 ---
-status: framework-only（Phase 5 标定框架已定义；真跑待独立 gate 启动）
+status: static-calibration-landed（静态重放标定已落地：synth+replay 出触发时机分布对比；效果类误路由/掉分仍待真模型抽样，真跑待独立 gate）
 date: 2026-07-10
 ---
 
@@ -116,3 +116,10 @@ node tools/resync-calibration/plan.mjs
 - 输出示例：包含 `A/B run #N`、`baseline`、`candidate`、`gates` 等字段，可用于后续真跑 gate 时批量生成实验任务。
 
 > 真跑接入点：脚本内预留 `runCalibration(combination)` 函数签名位置，但实现留空，待独立 gate 开发时接入隔离回放 runner。
+
+### 静态重放 runner（已落地 2026-07-10）
+
+- `node tools/resync-calibration/replay.mjs`：对基线 + 可静态标定候选（阈值/冷却/weightCurve）跑合成场景（`synth.mjs`），输出注入频率 / 风暴率 / 档位分布 / arm→L1 中位间隔的候选 vs 基线对比；`--json` 输出结构化。
+- 非触发时机候选（volumeUnit 单位耦合 / l2Snapshot 内容型 / selfPacedBudget core 未接入 / stallTicks 催办链）会打印跳过原因，不静默丢弃。
+- 确定性、无真模型；测试见 `tests/calibration.test.mjs`（入 `pnpm run check`）。
+- 效果类指标（误路由 / 掉分）仍属真跑范畴，见 §6 真跑 gate。
