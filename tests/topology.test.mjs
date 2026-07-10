@@ -41,7 +41,7 @@ const bad = (n, e) => { fail++; console.log(`FAIL ${n}: ${e.message}`); };
 try {
   const result = loadTopology();
   assert.equal(result.ok, true, result.errors.join('; '));
-  assert.equal(Object.keys(result.data.nodes).length, 11);
+  assert.equal(Object.keys(result.data.nodes).length, 12);
   ok('loadTopology 默认回退加载 .kb-topology.example.yaml schema 通过');
 } catch (e) { bad('load repo topology', e); }
 
