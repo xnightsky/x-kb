@@ -4,6 +4,10 @@ node_modules/
 npm-debug.log*
 pnpm-debug.log*
 
+# ============ 本机运行时/临时产物（每机一份，永不入 git） ============
+.tmp/
+data/
+
 # ============ KB 行为基准（behavior replay）本地密钥（含真实 API key，永不提交） ============
 # 模板见 tests/.kb-replay.env.example.yaml；用法见 docs/behavior-test.md。
 .kb-replay.env.yaml
