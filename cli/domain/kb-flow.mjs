@@ -21,7 +21,7 @@
  *   会话键 = KB_FLOW_SESSION 或 CLAUDE_CODE_SESSION_ID 或 "default"；测试 seam: KB_FLOW_DIR（基目录）。
  *
  * @behavior 排链播种
- *   Given 多跳链 "recall:L3,websearch:E2,plan"；When start；Then 落状态 cursor=0、首节点 current，返回反向提示含 dispatch 首跳 + 续 pump 指令。
+ *   Given 多跳链 "kb-recall:L3,kb-websearch:E2,kb-plan"；When start；Then 落状态 cursor=0、首节点 current，返回反向提示含 dispatch 首跳 + 续 pump 指令。
  * @behavior 单跳拒绝
  *   Given 单节点链；When start；Then 非零退出、不落状态（单跳无需 flow，kb-routing 直达即可）。
  * @behavior 流转推进
@@ -32,7 +32,7 @@
  *   Given 同会话已存在实例 A；When start --as A；Then 报错列出现有实例名并非零退出；When start --as B；Then 独立落盘、互不影响。
  *
  * @example
- *   node cli/kb-cli.mjs flow start "recall:L3,websearch:E2,plan"
+ *   node cli/kb-cli.mjs flow start "kb-recall:L3,kb-websearch:E2,kb-plan"
  *   node cli/kb-cli.mjs flow next --on main --result "缺外部源"
  */
 
@@ -41,7 +41,6 @@ import { tmpdir } from 'node:os';
 import { resolve, dirname, basename } from 'node:path';
 import { parseTopology } from '../lib/kb-topology.mjs';
 import { instantiateChainFromTopology } from './kb-topology-flow.mjs';
-import { skillName } from '../lib/skill-map.mjs';
 
 const STATE_TTL_MS = 24 * 60 * 60 * 1000; // 24h 未改动即自然淘汰（OS temp 周期清理为二道保险）
 
@@ -241,7 +240,7 @@ function dispatchLine(state, instanceName, print) {
   const arg = cur.arg ? `(${cur.arg})` : '';
   const flag = print ? ' --print' : '';
   return [
-    `下一步：调起 ${skillName(cur.node)}${arg}；出结论后运行`,
+    `下一步：调起 ${cur.node}${arg}；出结论后运行`,
     `  x-kb flow next --on ${instanceName} --result "<一句话>"${flag}`,
   ].join('\n');
 }
@@ -380,7 +379,7 @@ export function runFlowCli(args) {
     for (const { session, name, state } of instances) {
       const mark = session === sanitize(sessionKey()) ? '▸' : ' ';
       const cur = state.chain.find((n) => n.status === 'current');
-      const curNode = cur ? `${skillName(cur.node)}${cur.arg ? `(${cur.arg})` : ''}` : '(无 current)';
+      const curNode = cur ? `${cur.node}${cur.arg ? `(${cur.arg})` : ''}` : '(无 current)';
       out.push('');
       out.push(`${mark} ${session}/${name} · ${state.chain.length} 跳 · 当前节点：${curNode}`);
       out.push(box(state));

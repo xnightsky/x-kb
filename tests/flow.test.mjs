@@ -69,7 +69,7 @@ const readState = (p) => JSON.parse(readFileSync(p, 'utf-8'));
 // 输出含 dispatch kb-recall + 续 pump /flow next/，但不含 [kb-flow▸AI] 包裹。
 try {
   const { dir, session, env } = mkEnv();
-  const { stdout } = run(['start', 'recall:L3,websearch:E2,plan'], env);
+  const { stdout } = run(['start', 'kb-recall:L3,kb-websearch:E2,kb-plan'], env);
   const s = readState(statePath(dir, session));
   assert.equal(s.chain.length, 3, 'chain 应 3 节点');
   assert.equal(s.cursor, 0, 'cursor 应为 0');
@@ -86,7 +86,7 @@ try {
 // Given 同链；When start --print；Then 输出含 [kb-flow▸AI] 包裹 + “原样打印”指令，仍含 dispatch。
 try {
   const { dir, session, env } = mkEnv();
-  const { stdout } = run(['start', 'recall:L3,websearch:E2,plan', '--print'], env);
+  const { stdout } = run(['start', 'kb-recall:L3,kb-websearch:E2,kb-plan', '--print'], env);
   assert.match(stdout, /\[kb-flow▸AI\]/, '--print 应触发反向提示包裹头');
   assert.match(stdout, /原样打印/, '--print 反向提示应指令 AI 原样打印');
   assert.match(stdout, /kb-recall/, '仍含 dispatch 首跳');
@@ -98,7 +98,7 @@ try {
 // Given 单节点链；When start；Then 非零退出且不创建默认状态文件。
 try {
   const { dir, session, env } = mkEnv();
-  const { status } = run(['start', 'recall:L3'], env, { expectFail: true });
+  const { status } = run(['start', 'kb-recall:L3'], env, { expectFail: true });
   assert.ok(status !== 0, '单跳 start 应非零退出');
   assert.ok(!existsSync(statePath(dir, session)), '单跳不应创建默认状态文件');
   rmSync(dir, { recursive: true, force: true });
@@ -110,7 +110,7 @@ try {
 // 输出展示 done「缺外部」+ → websearch + 因 + dispatch kb-websearch。
 try {
   const { dir, session, env } = mkEnv();
-  run(['start', 'recall:L3,websearch:E2,plan'], env);
+  run(['start', 'kb-recall:L3,kb-websearch:E2,kb-plan'], env);
   const { stdout } = run(['next', '--result', '缺外部'], env);
   const s = readState(statePath(dir, session));
   assert.equal(s.cursor, 1);
@@ -128,7 +128,7 @@ try {
 // Given 三跳全走完；When 第三个 next；Then 输出含完成标记、状态文件被删。
 try {
   const { dir, session, env } = mkEnv();
-  run(['start', 'recall:L3,websearch:E2,plan'], env);
+  run(['start', 'kb-recall:L3,kb-websearch:E2,kb-plan'], env);
   run(['next'], env);
   run(['next'], env);
   const { stdout } = run(['next'], env);
@@ -143,12 +143,12 @@ try {
 // 输出 dispatch kb-ext-deepwiki。
 try {
   const { dir, session, env } = mkEnv();
-  run(['start', 'recall:L3,websearch:E2,plan'], env);
+  run(['start', 'kb-recall:L3,kb-websearch:E2,kb-plan'], env);
   run(['next', '--result', '改道'], env);
-  const { stdout } = run(['amend', 'deepwiki:E2,plan'], env);
+  const { stdout } = run(['amend', 'kb-ext-deepwiki:E2,kb-plan'], env);
   const s = readState(statePath(dir, session));
   assert.equal(s.chain[0].status, 'done', '已 done 的应保留');
-  assert.equal(s.chain[1].node, 'deepwiki', '余链首节点应被替换为 deepwiki');
+  assert.equal(s.chain[1].node, 'kb-ext-deepwiki', '余链首节点应被替换为 kb-ext-deepwiki');
   assert.equal(s.chain[1].status, 'current');
   assert.match(stdout, /kb-ext-deepwiki/, 'amend 后应 dispatch kb-ext-deepwiki');
   rmSync(dir, { recursive: true, force: true });
@@ -159,7 +159,7 @@ try {
 // Given 已 start；When status；Then 输出含当前链、cursor 不变。
 try {
   const { dir, session, env } = mkEnv();
-  run(['start', 'recall:L3,websearch:E2,plan'], env);
+  run(['start', 'kb-recall:L3,kb-websearch:E2,kb-plan'], env);
   const { stdout } = run(['status'], env);
   const s = readState(statePath(dir, session));
   assert.equal(s.cursor, 0, 'status 不应改 cursor');
@@ -172,7 +172,7 @@ try {
 // Given 已 start；When abort；Then 状态文件被删、输出含中止。
 try {
   const { dir, session, env } = mkEnv();
-  run(['start', 'recall:L3,websearch:E2,plan'], env);
+  run(['start', 'kb-recall:L3,kb-websearch:E2,kb-plan'], env);
   const { stdout } = run(['abort'], env);
   assert.ok(!existsSync(statePath(dir, session)), 'abort 应删状态文件');
   assert.match(stdout, /中止|终止|abort/i, 'abort 应有中止提示');
@@ -194,8 +194,8 @@ try {
 try {
   const dir = mkdtempSync(join(tmpdir(), 'kbflow-multi-'));
   const envOf = (key) => ({ ...process.env, KB_FLOW_DIR: dir, KB_FLOW_SESSION: key });
-  run(['start', 'recall,plan'], envOf('sessA'));
-  run(['start', 'recall,websearch,plan'], envOf('sessB'));
+  run(['start', 'kb-recall,kb-plan'], envOf('sessA'));
+  run(['start', 'kb-recall,kb-websearch,kb-plan'], envOf('sessB'));
   const a = readState(statePath(dir, 'sessA'));
   const b = readState(statePath(dir, 'sessB'));
   assert.equal(a.chain.length, 2, 'sessA 应独立 2 跳');
@@ -220,7 +220,7 @@ try {
   utimesSync(otherInstance, old, old);
   // 本会话正常实例
   const mine = statePath(dir, session);
-  run(['start', 'recall,plan'], { ...process.env, KB_FLOW_DIR: dir, KB_FLOW_SESSION: session });
+  run(['start', 'kb-recall,kb-plan'], { ...process.env, KB_FLOW_DIR: dir, KB_FLOW_SESSION: session });
   assert.ok(existsSync(mine), '本会话实例应已创建');
   // 再触发一次任意命令以执行 prune
   run(['status'], { ...process.env, KB_FLOW_DIR: dir, KB_FLOW_SESSION: session });
@@ -244,9 +244,9 @@ try {
 try {
   const dir = mkdtempSync(join(tmpdir(), 'kbflow-list-'));
   const envOf = (key) => ({ ...process.env, KB_FLOW_DIR: dir, KB_FLOW_SESSION: key });
-  run(['start', 'recall:L3,websearch:E2,plan'], envOf('sA'));
+  run(['start', 'kb-recall:L3,kb-websearch:E2,kb-plan'], envOf('sA'));
   run(['next', '--result', '缺外部源'], envOf('sA'));
-  run(['start', 'deepwiki:E2,plan'], envOf('sB'));
+  run(['start', 'kb-ext-deepwiki:E2,kb-plan'], envOf('sB'));
   const { stdout } = run(['list'], envOf('sA'));
   assert.match(stdout, /2 条活跃 KB 链路/, 'list 应报 2 条活跃链路');
   assert.match(stdout, /▸/, 'list 应有本会话 ▸ 标记');
@@ -264,10 +264,10 @@ try {
   const { stdout } = run(['start', '--chain', 'spike'], env);
   const s = readState(statePath(dir, session));
   assert.equal(s.chain.length, 2);
-  assert.equal(s.chain[0].node, 'websearch');
-  assert.equal(s.chain[1].node, 'plan');
+  assert.equal(s.chain[0].node, 'kb-websearch');
+  assert.equal(s.chain[1].node, 'kb-plan');
   assert.match(stdout, /2 跳/);
-  assert.match(stdout, /websearch/);
+  assert.match(stdout, /kb-websearch/);
   rmSync(dir, { recursive: true, force: true });
   ok('start --chain spike 实例化 2 跳');
 } catch (e) { bad('start --chain', e); }
@@ -275,8 +275,8 @@ try {
 // 新增 a. 同会话 start --as side 双实例互不干扰
 try {
   const { dir, session, env } = mkEnv();
-  run(['start', 'recall:L3,websearch:E2,plan'], env); // main
-  run(['start', '--as', 'side', 'deepwiki:E2,plan'], env); // side
+  run(['start', 'kb-recall:L3,kb-websearch:E2,kb-plan'], env); // main
+  run(['start', '--as', 'side', 'kb-ext-deepwiki:E2,kb-plan'], env); // side
   const before = readState(statePath(dir, session, 'side'));
   run(['next', '--on', 'main', '--result', 'main 推进'], env);
   const after = readState(statePath(dir, session, 'side'));
@@ -288,8 +288,8 @@ try {
 // 新增 b. 双实例时 next 缺 --on → 非零退出且 stderr 列出现有实例名
 try {
   const { dir, session, env } = mkEnv();
-  run(['start', 'recall:L3,websearch:E2,plan'], env); // main
-  run(['start', '--as', 'side', 'deepwiki:E2,plan'], env); // side
+  run(['start', 'kb-recall:L3,kb-websearch:E2,kb-plan'], env); // main
+  run(['start', '--as', 'side', 'kb-ext-deepwiki:E2,kb-plan'], env); // side
   const { status, stderr } = run(['next', '--result', 'x'], env, { expectFail: true });
   assert.notEqual(status, 0, '缺 --on 应非零退出');
   assert.match(stderr, /main/, 'stderr 应列出 main');
@@ -301,8 +301,8 @@ try {
 // 新增 c. main 已存在再 start → 非零退出、stderr 含「已存在」
 try {
   const { dir, session, env } = mkEnv();
-  run(['start', 'recall:L3,websearch:E2,plan'], env);
-  const { status, stderr } = run(['start', 'deepwiki:E2,plan'], env, { expectFail: true });
+  run(['start', 'kb-recall:L3,kb-websearch:E2,kb-plan'], env);
+  const { status, stderr } = run(['start', 'kb-ext-deepwiki:E2,kb-plan'], env, { expectFail: true });
   assert.notEqual(status, 0, '重复 start main 应非零退出');
   assert.match(stderr, /已存在/, 'stderr 应含「已存在」');
   rmSync(dir, { recursive: true, force: true });
@@ -312,8 +312,8 @@ try {
 // 新增 d. abort --on side 只删 side.json，main.json 仍在
 try {
   const { dir, session, env } = mkEnv();
-  run(['start', 'recall:L3,websearch:E2,plan'], env); // main
-  run(['start', '--as', 'side', 'deepwiki:E2,plan'], env); // side
+  run(['start', 'kb-recall:L3,kb-websearch:E2,kb-plan'], env); // main
+  run(['start', '--as', 'side', 'kb-ext-deepwiki:E2,kb-plan'], env); // side
   const { stdout } = run(['abort', '--on', 'side'], env);
   assert.ok(existsSync(statePath(dir, session)), 'abort --on side 不应删 main.json');
   assert.ok(!existsSync(statePath(dir, session, 'side')), 'abort --on side 应删 side.json');

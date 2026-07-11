@@ -310,7 +310,6 @@ skills-def/kb/
 │   ├── lib/                     # 共享内核 + 持久化
 │   │   ├── kb-paths.mjs         # 路径默认值与仓库根工具
 │   │   ├── kb-topology.mjs      # topology.yaml 唯一解析入口
-│   │   ├── skill-map.mjs        # skill 全名 ↔ kb-flow 短名双向映射
 │   │   ├── output.mjs           # 终端 ✓/✗/⚠ 输出辅助
 │   │   └── artifacts.mjs        # 渲染产物批量写盘
 │   ├── domain/                  # 领域逻辑

@@ -11,8 +11,6 @@ import { loadTopology, getRouterId } from '../lib/kb-topology.mjs';
 import { resolveRouting } from '../domain/kb-topology-resolve.mjs';
 import { listActiveInstances } from '../domain/kb-flow.mjs';
 
-import { skillName } from '../lib/skill-map.mjs';
-
 /**
  * 从命令行参数中提取 --text 后的文本。
  *
@@ -67,7 +65,7 @@ function renderStatus() {
     const done = state.chain.filter((n) => n.status === 'done').length;
     const cur = state.chain.find((n) => n.status === 'current');
     const curText = cur
-      ? `${skillName(cur.node)}${cur.arg ? `(${cur.arg})` : ''}`
+      ? `${cur.node}${cur.arg ? `(${cur.arg})` : ''}`
       : '(无)';
     const marker = mine ? '（本会话）' : '';
     lines.push(`- ${session}/${name}${marker} · ${total} 跳 · 停在 ${curText} · 已完成 ${done} 跳`);
@@ -110,7 +108,7 @@ function renderHuman(topology, args) {
       const done = state.chain.filter((n) => n.status === 'done').length;
       const cur = state.chain.find((n) => n.status === 'current');
       const curText = cur
-        ? `${skillName(cur.node)}${cur.arg ? `(${cur.arg})` : ''}`
+        ? `${cur.node}${cur.arg ? `(${cur.arg})` : ''}`
         : '(无)';
       const marker = mine ? '（本会话）' : '';
       out.push(`- ${session}/${name}${marker} · ${total} 跳 · 停在 ${curText} · 已完成 ${done} 跳`);
@@ -160,7 +158,7 @@ function buildJson(topology, args) {
         hops: state.chain.length,
         cursor: state.cursor,
         current: cur
-          ? `${skillName(cur.node)}${cur.arg ? `(${cur.arg})` : ''}`
+          ? `${cur.node}${cur.arg ? `(${cur.arg})` : ''}`
           : null,
       };
     }),
