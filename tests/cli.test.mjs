@@ -12,7 +12,7 @@ import { readFileSync, writeFileSync, mkdtempSync, rmSync, existsSync, mkdirSync
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseTopology, validateTopologySchema } from '../cli/lib/kb-topology.mjs';
+import { parseTopology, validateTopologySchema, baseTopologyPath } from '../cli/lib/kb-topology.mjs';
 import {
   validateTopologyExtended,
   MAX_CHAIN_HOPS,
@@ -135,9 +135,9 @@ try {
   ok('getSpectrumChainIds 5 条附录链谱');
 } catch (e) { bad('spectrum ids', e); }
 
-// 6. render 生成物与 sync 校验
+// 6. render 生成物与 sync 校验（生成物真相源 = base）
 try {
-  const topo = parseTopology();
+  const topo = parseTopology(baseTopologyPath);
   const issues = checkGeneratedArtifactsSync(topo, kbRoot);
   assert.deepEqual(issues, [], issues.join('\n'));
   ok('checkGeneratedArtifactsSync 当前仓库零漂移');
@@ -149,7 +149,7 @@ try {
   const abs = join(kbRoot, rel);
   const original = readFileSync(abs, 'utf-8');
   writeFileSync(abs, original + '\n<!-- tampered -->\n', 'utf-8');
-  const topo = parseTopology();
+  const topo = parseTopology(baseTopologyPath);
   const issues = checkGeneratedArtifactsSync(topo, kbRoot);
   assert.ok(issues.some((i) => i.includes('生成物漂移')));
   writeFileSync(abs, original, 'utf-8');
@@ -167,9 +167,9 @@ try {
   ok('kb-cli render 写入全部生成物');
 } catch (e) { bad('render cli', e); }
 
-// 9. reconcile 仍全绿（链谱从 topology 读；SKILL.md 成员表已退役，无需对账）
+// 9. reconcile 仍全绿（对账真相源 = base；链谱从 topology 读；SKILL.md 成员表已退役，无需对账）
 try {
-  const topo = parseTopology();
+  const topo = parseTopology(baseTopologyPath);
   const issues = reconcileTopology(topo, {
     readme: readFileSync(join(kbRoot, 'README.md'), 'utf-8'),
     chainsDoc: readFileSync(join(kbRoot, 'skills-def', 'kb-routing', 'references', 'routing-topology-and-chains.md'), 'utf-8'),
@@ -183,7 +183,7 @@ try {
 try {
   const r = spawnSync(process.execPath, [checkTopologyCli], { encoding: 'utf-8' });
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.match(r.stdout, /Mermaid 生成物与 \.kb-topology\.example\.yaml 同步/);
+  assert.match(r.stdout, /Mermaid 生成物与 \.kb-topology\.base\.yaml 同步/);
   ok('kb-check-topology 含生成物 sync 校验');
 } catch (e) { bad('check topology full', e); }
 
@@ -370,7 +370,7 @@ try {
   const dir = mkdtempSync(join(tmpdir(), 'kbchain-' + Date.now() + '-'));
   const topo = join(dir, 'test-topology.yaml');
   const tempKbRoot = join(dir, 'kb-root');
-  writeFileSync(topo, readFileSync(join(kbRoot, '.kb-topology.example.yaml'), 'utf-8'), 'utf-8');
+  writeFileSync(topo, readFileSync(baseTopologyPath, 'utf-8'), 'utf-8');
   const code = runChainConfigCli(['add', 'test-chain', '--name', '测试链', '--hops', 'kb-recall,kb-plan'], { topologyPath: topo, kbRoot: tempKbRoot });
   assert.equal(code, 0);
   const updated = parseTopology(topo);
@@ -387,7 +387,7 @@ try {
   const dir = mkdtempSync(join(tmpdir(), 'kbchain-' + Date.now() + '-'));
   const topo = join(dir, 'test-topology.yaml');
   const tempKbRoot = join(dir, 'kb-root');
-  writeFileSync(topo, readFileSync(join(kbRoot, '.kb-topology.example.yaml'), 'utf-8'), 'utf-8');
+  writeFileSync(topo, readFileSync(baseTopologyPath, 'utf-8'), 'utf-8');
   runChainConfigCli(['add', 'test-chain', '--name', '测试链', '--hops', 'kb-recall,kb-plan'], { topologyPath: topo, kbRoot: tempKbRoot });
   const text = readFileSync(topo, 'utf-8');
   assert.match(text, /scenarios 顺序即匹配优先级/);
@@ -400,7 +400,7 @@ try {
   const dir = mkdtempSync(join(tmpdir(), 'kbchain-' + Date.now() + '-'));
   const topo = join(dir, 'test-topology.yaml');
   const tempKbRoot = join(dir, 'kb-root');
-  writeFileSync(topo, readFileSync(join(kbRoot, '.kb-topology.example.yaml'), 'utf-8'), 'utf-8');
+  writeFileSync(topo, readFileSync(baseTopologyPath, 'utf-8'), 'utf-8');
   runChainConfigCli(['add', 'test-chain', '--name', '测试链', '--hops', 'kb-recall,kb-plan'], { topologyPath: topo, kbRoot: tempKbRoot });
   const code = runChainConfigCli(['rm', 'test-chain'], { topologyPath: topo, kbRoot: tempKbRoot });
   assert.equal(code, 0);
@@ -414,7 +414,7 @@ try {
   const dir = mkdtempSync(join(tmpdir(), 'kbchain-' + Date.now() + '-'));
   const topo = join(dir, 'test-topology.yaml');
   const tempKbRoot = join(dir, 'kb-root');
-  writeFileSync(topo, readFileSync(join(kbRoot, '.kb-topology.example.yaml'), 'utf-8'), 'utf-8');
+  writeFileSync(topo, readFileSync(baseTopologyPath, 'utf-8'), 'utf-8');
   runChainConfigCli(['add', 'test-chain', '--name', '测试链', '--hops', 'kb-recall,kb-plan'], { topologyPath: topo, kbRoot: tempKbRoot });
   const code = runChainConfigCli(['edit', 'test-chain', '--hops', 'kb-recall,kb-websearch,kb-plan'], { topologyPath: topo, kbRoot: tempKbRoot });
   assert.equal(code, 0);
@@ -429,7 +429,7 @@ try {
   const dir = mkdtempSync(join(tmpdir(), 'kbchain-' + Date.now() + '-'));
   const topo = join(dir, 'test-topology.yaml');
   const tempKbRoot = join(dir, 'kb-root');
-  const original = readFileSync(join(kbRoot, '.kb-topology.example.yaml'), 'utf-8');
+  const original = readFileSync(baseTopologyPath, 'utf-8');
   writeFileSync(topo, original, 'utf-8');
   const code = runChainConfigCli(['add', 'test-chain', '--name', '测试链', '--hops', 'kb-recall'], { topologyPath: topo, kbRoot: tempKbRoot });
   assert.equal(code, 1);
@@ -483,7 +483,7 @@ try {
   assert.match(r.stdout, /信号: /);
   assert.match(r.stdout, /编排链/);
   assert.match(r.stdout, /kb-recall/);
-  assert.match(r.stdout, /skill/);
+  assert.match(r.stdout, /prompt/); // 成员退化形态 B：kb-recall 现为 kind:prompt
   assert.match(r.stdout, /披露/);
   ok('scenario <id> 吐编排链含 kind 标注');
 } catch (e) { bad('scenario id chain', e); }
@@ -805,7 +805,7 @@ try { runAttentionCliMenuTest(); } catch (e) { bad('attention cli menu', e); }
     const dir = mkdtempSync(join(tmpdir(), 'kbnode-' + Date.now() + '-'));
     const topo = join(dir, 'test-topology.yaml');
     const tempKbRoot = join(dir, 'kb-root');
-    writeFileSync(topo, readFileSync(join(kbRoot, '.kb-topology.example.yaml'), 'utf-8'), 'utf-8');
+    writeFileSync(topo, readFileSync(baseTopologyPath, 'utf-8'), 'utf-8');
     const originalLen = parseTopology(topo).nodes ? Object.keys(parseTopology(topo).nodes).length : 0;
 
     // add prompt node
@@ -840,7 +840,7 @@ try { runAttentionCliMenuTest(); } catch (e) { bad('attention cli menu', e); }
     const dir = mkdtempSync(join(tmpdir(), 'kbnode-' + Date.now() + '-'));
     const topo = join(dir, 'test-topology.yaml');
     const tempKbRoot = join(dir, 'kb-root');
-    writeFileSync(topo, readFileSync(join(kbRoot, '.kb-topology.example.yaml'), 'utf-8'), 'utf-8');
+    writeFileSync(topo, readFileSync(baseTopologyPath, 'utf-8'), 'utf-8');
 
     const code = runNodeConfigCli(['rm', 'kb-recall'], { topologyPath: topo, kbRoot: tempKbRoot });
     assert.notEqual(code, 0, 'rm 成员应返回非零');
@@ -857,7 +857,7 @@ try { runAttentionCliMenuTest(); } catch (e) { bad('attention cli menu', e); }
     const dir = mkdtempSync(join(tmpdir(), 'kbnode-' + Date.now() + '-'));
     const topo = join(dir, 'test-topology.yaml');
     const tempKbRoot = join(dir, 'kb-root');
-    const original = readFileSync(join(kbRoot, '.kb-topology.example.yaml'), 'utf-8');
+    const original = readFileSync(baseTopologyPath, 'utf-8');
     writeFileSync(topo, original, 'utf-8');
 
     const code = runNodeConfigCli([
@@ -880,7 +880,7 @@ try { runAttentionCliMenuTest(); } catch (e) { bad('attention cli menu', e); }
     const dir = mkdtempSync(join(tmpdir(), 'kbnode-' + Date.now() + '-'));
     const topo = join(dir, 'test-topology.yaml');
     const tempKbRoot = join(dir, 'kb-root');
-    writeFileSync(topo, readFileSync(join(kbRoot, '.kb-topology.example.yaml'), 'utf-8'), 'utf-8');
+    writeFileSync(topo, readFileSync(baseTopologyPath, 'utf-8'), 'utf-8');
 
     const code = runNodeConfigCli([
       'add', 'ok-script', '--kind', 'script', '--run', 'node -e "process.exit(0)"', '--gate', '--enforce', 'soft',
@@ -904,7 +904,7 @@ try { runAttentionCliMenuTest(); } catch (e) { bad('attention cli menu', e); }
     const dir = mkdtempSync(join(tmpdir(), 'kbnode-' + Date.now() + '-'));
     const topo = join(dir, 'test-topology.yaml');
     const tempKbRoot = join(dir, 'kb-root');
-    const original = readFileSync(join(kbRoot, '.kb-topology.example.yaml'), 'utf-8');
+    const original = readFileSync(baseTopologyPath, 'utf-8');
     writeFileSync(topo, original, 'utf-8');
 
     // 添加一个临时节点
@@ -931,7 +931,7 @@ try { runAttentionCliMenuTest(); } catch (e) { bad('attention cli menu', e); }
     const dir = mkdtempSync(join(tmpdir(), 'kbnode-' + Date.now() + '-'));
     const topo = join(dir, 'test-topology.yaml');
     const tempKbRoot = join(dir, 'kb-root');
-    writeFileSync(topo, readFileSync(join(kbRoot, '.kb-topology.example.yaml'), 'utf-8'), 'utf-8');
+    writeFileSync(topo, readFileSync(baseTopologyPath, 'utf-8'), 'utf-8');
 
     // prompt node with --path
     const codePath = runNodeConfigCli([
@@ -977,7 +977,7 @@ try { runAttentionCliMenuTest(); } catch (e) { bad('attention cli menu', e); }
     const dir = mkdtempSync(join(tmpdir(), 'kbnode-' + Date.now() + '-'));
     const topo = join(dir, 'test-topology.yaml');
     const tempKbRoot = join(dir, 'kb-root');
-    writeFileSync(topo, readFileSync(join(kbRoot, '.kb-topology.example.yaml'), 'utf-8'), 'utf-8');
+    writeFileSync(topo, readFileSync(baseTopologyPath, 'utf-8'), 'utf-8');
 
     // add a prompt node
     runNodeConfigCli([
@@ -1005,7 +1005,7 @@ try { runAttentionCliMenuTest(); } catch (e) { bad('attention cli menu', e); }
     const dir = mkdtempSync(join(tmpdir(), 'kbnode-' + Date.now() + '-'));
     const topo = join(dir, 'test-topology.yaml');
     const tempKbRoot = join(dir, 'kb-root');
-    writeFileSync(topo, readFileSync(join(kbRoot, '.kb-topology.example.yaml'), 'utf-8'), 'utf-8');
+    writeFileSync(topo, readFileSync(baseTopologyPath, 'utf-8'), 'utf-8');
 
     const code = runNodeConfigCli([
       'edit', 'does-not-exist', '--payload', 'x',

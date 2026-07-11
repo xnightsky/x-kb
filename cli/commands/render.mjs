@@ -7,7 +7,7 @@
  * 默认写入 skills-def/kb-routing/references/，--stdout 时只打印不写入。
  */
 
-import { loadTopology } from '../lib/kb-topology.mjs';
+import { loadTopology, baseTopologyPath } from '../lib/kb-topology.mjs';
 import { validateTopologyExtended } from '../domain/kb-topology-validate.mjs';
 import { renderTopologyArtifacts } from '../render/kb-topology-render.mjs';
 import { writeArtifacts } from '../lib/artifacts.mjs';
@@ -15,12 +15,15 @@ import { writeArtifacts } from '../lib/artifacts.mjs';
 /**
  * render 子命令 CLI 入口。
  *
+ * 提交态路由文档的真相源 = base：无显式 topologyPath 时默认渲染 .kb-topology.base.yaml
+ * （9 生产 skill，不含 example 的演示节点），与 kb-check-topology 的生成物对账源保持一致。
+ *
  * @param {string[]} args
  * @param {{ topologyPath?: string, kbRoot?: string }} opts
  * @returns {number} 退出码
  */
 export function runRenderCli(args, opts = {}) {
-  const topologyPath = opts.topologyPath;
+  const topologyPath = opts.topologyPath ?? baseTopologyPath;
   const kbRoot = opts.kbRoot;
   const loaded = loadTopology(topologyPath);
   if (!loaded.ok || !loaded.data) {

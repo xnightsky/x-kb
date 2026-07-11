@@ -18,7 +18,7 @@ import {
   validateTopologySchema,
   MEMBER_IDS,
   topologyPath,
-  exampleTopologyPath,
+  baseTopologyPath,
 } from '../cli/lib/kb-topology.mjs';
 import {
   reconcileTopology,
@@ -235,9 +235,9 @@ try {
   ok('validateTopologySchema 新 kind（prompt+script）正例通过');
 } catch (e) { bad('schema new kinds positive', e); }
 
-// 7. 对账逻辑：当前仓库文档镜像应一致
+// 7. 对账逻辑：当前仓库文档镜像应一致（对账真相源 = base）
 try {
-  const topology = parseTopology(exampleTopologyPath);
+  const topology = parseTopology(baseTopologyPath);
   const readme = readFileSync(join(kbRoot, 'README.md'), 'utf-8');
   const chainsDoc = readFileSync(
     join(kbRoot, 'skills-def', 'kb-routing', 'references', 'routing-topology-and-chains.md'),
@@ -254,7 +254,7 @@ try {
 
 // 8. 对账检出：topology 删成员（拓扑缺成员应由 schema/validate 检出，这里只验证对账本身不崩溃）
 try {
-  const topology = parseTopology(exampleTopologyPath);
+  const topology = parseTopology(baseTopologyPath);
   const broken = structuredClone(topology);
   delete broken.nodes['kb-memory'];
   const issues = reconcileTopology(broken, {
@@ -271,7 +271,7 @@ try {
 // 9. 对账检出：README 场景漂移（替换原 SKILL 假成员用例）
 // 成员表已从 SKILL.md 退役，无账可对；README 场景速查表仍与 topology.scenarios 对账。
 try {
-  const topology = parseTopology(exampleTopologyPath);
+  const topology = parseTopology(baseTopologyPath);
   const readme = readFileSync(join(kbRoot, 'README.md'), 'utf-8');
   const fakeReadme = readme.replace(
     '| 实现功能 | 任务型 | kb-plan | — | L2 |',

@@ -11,9 +11,10 @@
  */
 
 import { readFileSync, existsSync } from 'node:fs';
-import { resolve, join } from 'node:path';
+import { resolve, join, dirname } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { findRepoRoot, repoRoot } from './kb-paths.mjs';
+import { expandExtends } from './kb-topology-extends.mjs';
 
 /** 虚拟 hop 节点白名单（与 kb-topology-validate.mjs VIRTUAL_HOP_NODES 同步） */
 const VIRTUAL_HOP_NODES = new Set([
@@ -32,6 +33,9 @@ export const topologyPath = resolve(repoRoot, '.kb-topology.yaml');
 
 /** `.kb-topology.example.yaml`（提交模板，消费方可 copy 为 topologyPath 后扩展） */
 export const exampleTopologyPath = resolve(repoRoot, '.kb-topology.example.yaml');
+
+/** `.kb-topology.base.yaml`（基础生产真相源，被 example 与运行时实体通过 extends 继承） */
+export const baseTopologyPath = resolve(repoRoot, '.kb-topology.base.yaml');
 
 /** 9 个成员 skill 的 canonical id 列表（不含 kb-routing 调度器） */
 export const MEMBER_IDS = [
@@ -234,6 +238,17 @@ export function loadTopology(filePath) {
       ok: false,
       data: null,
       errors: [`拓扑文件 YAML 解析失败: ${/** @type {Error} */ (e).message}`],
+      malformed: true,
+    };
+  }
+  // extends 展开须在 schema 校验之前：派生文件可只写 extends + 扩展，展开后才满足强制段
+  try {
+    data = expandExtends(data, dirname(activePath));
+  } catch (e) {
+    return {
+      ok: false,
+      data: null,
+      errors: [`extends 展开失败: ${/** @type {Error} */ (e).message}`],
       malformed: true,
     };
   }

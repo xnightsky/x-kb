@@ -105,8 +105,6 @@
 | 出现“可能/大概” | 感知型 | kb-recall | confidence-check | L1 |
 | 方向类元问题(“下一步”) | 方向型 | kb-plan | roadmap | — |
 | 清理/瘦身/合并文档 | 维护型 | kb-curate | scan → propose →(人批)→ execute | L2 |
-| 文档健康检查（示例） | 维护型 | health-check | — | L1 |
-| 片段化消费（示例） | 感知型 | fragment-recall | — | L1 |
 
 ---
 

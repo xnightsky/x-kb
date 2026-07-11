@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
- * @file kb-check-topology.mjs — `.kb-topology.example.yaml` ↔ README 单向对账（无 LLM）
+ * @file kb-check-topology.mjs — `.kb-topology.base.yaml` ↔ README 单向对账（无 LLM）
  * @module cli/kb-check-topology
  *
- * 对账真相源为 `.kb-topology.example.yaml`（提交模板），非 `.kb-topology.yaml`（运行时实体）：
- * 模板不符即报错，防止提交物漂移。
+ * 对账真相源 = `.kb-topology.base.yaml`（基础生产真相源，9 生产 skill / 13 场景 / 链谱均在此）；
+ * `.kb-topology.example.yaml` 是 extends 继承演示，不参与生产对账。base 不符即报错，防止提交物漂移。
  *
  * 用法: node cli/kb-check-topology.mjs
  */
@@ -12,7 +12,7 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { loadTopology, exampleTopologyPath, MEMBER_IDS } from './lib/kb-topology.mjs';
+import { loadTopology, baseTopologyPath, MEMBER_IDS } from './lib/kb-topology.mjs';
 import { validateTopologyExtended, getSpectrumChainIds } from './domain/kb-topology-validate.mjs';
 import { renderTopologyArtifacts } from './render/kb-topology-render.mjs';
 import { ok as okPrint, fail as failPrint } from './lib/output.mjs';
@@ -106,8 +106,8 @@ export function reconcileTopology(topology, sources) {
 
   const readmeScenarios = extractScenariosFromReadme(sources.readme);
   const topoScenarios = topology.scenarios ?? [];
-  // 13 路由场景 + 2 schema 演示场景
-  const EXPECTED_SCENARIOS = 15;
+  // base 生产真相源含 13 路由场景（2 个演示场景在 example，不参与生产对账）
+  const EXPECTED_SCENARIOS = 13;
   if (readmeScenarios.length !== EXPECTED_SCENARIOS) {
     issues.push(`README 场景速查表行数异常: ${readmeScenarios.length}（期望 ${EXPECTED_SCENARIOS}）`);
   }
@@ -159,7 +159,7 @@ export function reconcileTopology(topology, sources) {
 }
 
 /**
- * 校验 Mermaid 生成物与 `.kb-topology.example.yaml` 同步（重新 render 后 diff 须为空）。
+ * 校验 Mermaid 生成物与 `.kb-topology.base.yaml` 同步（重新 render 后 diff 须为空）。
  *
  * @param {object} topology
  * @param {string} kbRootPath
@@ -189,10 +189,10 @@ if (isMain) runCheckTopologyCli();
 
 /** check-topology CLI 主流程（对账 + 生成物 sync，错误数决定退出码）。 @returns {void} */
 function runCheckTopologyCli() {
-console.log('KB Topology Reconciliation (.kb-topology.example.yaml ↔ 文档镜像)');
+console.log('KB Topology Reconciliation (.kb-topology.base.yaml ↔ 文档镜像)');
 console.log('='.repeat(50));
 
-const loaded = loadTopology(exampleTopologyPath);
+const loaded = loadTopology(baseTopologyPath);
 if (!loaded.ok) {
   for (const e of loaded.errors) fail(e);
   console.log(`\nChecks: ${checks}, Errors: ${errors}`);
@@ -200,7 +200,7 @@ if (!loaded.ok) {
 }
 const extErrors = validateTopologyExtended(loaded.data);
 if (extErrors.length === 0) {
-  ok('.kb-topology.example.yaml schema + 结构校验通过');
+  ok('.kb-topology.base.yaml schema + 结构校验通过');
 } else {
   for (const e of extErrors) fail(e);
 }
@@ -227,7 +227,7 @@ if (reconcileIssues.length === 0) {
 console.log('\n[G] 生成物 ↔ topology 同步');
 const syncIssues = checkGeneratedArtifactsSync(loaded.data, kbRoot);
 if (syncIssues.length === 0) {
-  ok('Mermaid 生成物与 .kb-topology.example.yaml 同步');
+  ok('Mermaid 生成物与 .kb-topology.base.yaml 同步');
 } else {
   for (const issue of syncIssues) fail(issue);
 }

@@ -14,6 +14,7 @@
     "test:hook-events": "node tests/hook-events.test.mjs",
     "test:debt-pi": "node tests/debt-pi.test.mjs",
     "test:topology": "node tests/topology.test.mjs",
+    "test:topology-extends": "node tests/topology-extends.test.mjs",
     "test:cli": "node tests/cli.test.mjs",
     "test:calibration": "node tests/calibration.test.mjs",
     "flow": "node cli/kb-cli.mjs flow",
@@ -22,7 +23,7 @@
     "check:routing": "node cli/kb-check-routing.mjs",
     "check:consistency": "node cli/kb-check-consistency.mjs",
     "scan:drift": "node cli/kb-scan-drift.mjs",
-    "check": "pnpm run check:consistency && pnpm run check:routing && pnpm run test:topology && pnpm run test:cli && pnpm run test:paths && pnpm run test:flow && pnpm run test:debt && pnpm run test:hook-events && pnpm run test:debt-hook && pnpm run test:debt-pi && pnpm run test:calibration"
+    "check": "pnpm run check:consistency && pnpm run check:routing && pnpm run test:topology && pnpm run test:topology-extends && pnpm run test:cli && pnpm run test:paths && pnpm run test:flow && pnpm run test:debt && pnpm run test:hook-events && pnpm run test:debt-hook && pnpm run test:debt-pi && pnpm run test:calibration"
   },
   "dependencies": {
     "yaml": "^2.8.3"
