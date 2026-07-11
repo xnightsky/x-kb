@@ -6,7 +6,7 @@
  * 供 kb-cli validate 与 loadTopology 消费；文档对账留在 kb-check-topology.mjs。
  */
 
-import { MEMBER_IDS, validateTopologySchema } from '../lib/kb-topology.mjs';
+import { validateTopologySchema } from '../lib/kb-topology.mjs';
 
 /** 学 GH Actions：单链最大跳数（workflow 嵌套深度类比） */
 export const MAX_CHAIN_HOPS = 20;
@@ -29,16 +29,15 @@ export const VIRTUAL_HOP_NODES = new Set([
   'kb-routing',
 ]);
 
-const MEMBER_SET = new Set(MEMBER_IDS);
-
 /**
  * 判断 hop 是否为合法节点（成员 skill 或已知虚拟节点）。
  *
  * @param {string} hop
+ * @param {Set<string>} memberSet
  * @returns {boolean}
  */
-export function isValidHopNode(hop) {
-  if (MEMBER_SET.has(hop)) return true;
+export function isValidHopNode(hop, memberSet) {
+  if (memberSet.has(hop)) return true;
   if (VIRTUAL_HOP_NODES.has(hop)) return true;
   if (hop.startsWith('kb-') && hop !== 'kb-routing') return false;
   return true;
@@ -56,6 +55,7 @@ export function validateTopologyExtended(data) {
 
   /** @type {Record<string, unknown>} */
   const root = /** @type {Record<string, unknown>} */ (data);
+  const memberSet = new Set(Object.keys(/** @type {Record<string, unknown>} */ (root.nodes ?? {})));
 
   const chains = root.chains;
   if (Array.isArray(chains)) {
@@ -75,7 +75,7 @@ export function validateTopologyExtended(data) {
           errors.push(`chains.${id} hops[${i}] 必须是字符串`);
           continue;
         }
-        if (!isValidHopNode(hop)) {
+        if (!isValidHopNode(hop, memberSet)) {
           errors.push(`chains.${id} hops[${i}] 未知节点: ${hop}`);
         }
         if (FORBID_ADJACENT_DUPLICATE_HOPS && i > 0 && hops[i] === hops[i - 1]) {
@@ -90,10 +90,10 @@ export function validateTopologyExtended(data) {
     for (const e of edges) {
       const from = e?.from;
       const to = e?.to;
-      if (from && from.startsWith('kb-') && from !== 'kb-routing' && !MEMBER_SET.has(from)) {
+      if (from && from.startsWith('kb-') && from !== 'kb-routing' && !memberSet.has(from)) {
         errors.push(`edges from 引用未知成员: ${from}`);
       }
-      if (to && to.startsWith('kb-') && to !== 'kb-routing' && !MEMBER_SET.has(to)
+      if (to && to.startsWith('kb-') && to !== 'kb-routing' && !memberSet.has(to)
           && to !== 'external-sources' && to !== 'nodes') {
         errors.push(`edges to 引用未知成员: ${to}`);
       }
@@ -105,7 +105,7 @@ export function validateTopologyExtended(data) {
       const route = s?.route_to;
       if (!route) continue;
       if (route === 'kb-routing') continue;
-      if (route.startsWith('kb-') && !MEMBER_SET.has(route)) {
+      if (route.startsWith('kb-') && !memberSet.has(route)) {
         errors.push(`scenarios.${s?.id ?? '?'} route_to 未知成员: ${route}`);
       }
     }

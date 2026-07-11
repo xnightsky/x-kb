@@ -173,7 +173,7 @@ try {
   const issues = reconcileTopology(topo, {
     readme: readFileSync(join(kbRoot, 'README.md'), 'utf-8'),
     chainsDoc: readFileSync(join(kbRoot, 'skills-def', 'kb-routing', 'references', 'routing-topology-and-chains.md'), 'utf-8'),
-    skillSubModes: loadSkillSubModes(),
+    skillSubModes: loadSkillSubModes(topo),
   });
   assert.deepEqual(issues, [], issues.join('\n'));
   ok('reconcileTopology 链谱改从 topology 读后仍一致');

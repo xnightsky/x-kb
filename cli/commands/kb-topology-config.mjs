@@ -10,7 +10,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml, parseDocument, isSeq, isMap } from 'yaml';
-import { topologyPath, validateTopologySchema, MEMBER_IDS } from '../lib/kb-topology.mjs';
+import { topologyPath, validateTopologySchema, getMemberIds, parseTopology, baseTopologyPath } from '../lib/kb-topology.mjs';
 import { validateTopologyExtended } from '../domain/kb-topology-validate.mjs';
 import { renderTopologyArtifacts } from '../render/kb-topology-render.mjs';
 import { writeArtifacts } from '../lib/artifacts.mjs';
@@ -173,8 +173,8 @@ export function runChainConfigCli(args, opts = {}) {
   return 0;
 }
 
-/** 9 个必需 skill 成员（与 kb-topology.mjs MEMBER_IDS 同步） */
-const MEMBER_SET = new Set(MEMBER_IDS);
+/** 必需 skill 成员（生产真相源 = .kb-topology.base.yaml 的 nodes 段，不受当前编辑文件影响） */
+const MEMBER_SET = new Set(getMemberIds(parseTopology(baseTopologyPath)));
 
 /**
  * 从命令行参数中检测某布尔 flag 是否存在（--flag 即 true）。

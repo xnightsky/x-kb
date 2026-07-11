@@ -16,7 +16,7 @@ import {
   loadTopology,
   parseTopology,
   validateTopologySchema,
-  MEMBER_IDS,
+  getMemberIds,
   topologyPath,
   baseTopologyPath,
 } from '../cli/lib/kb-topology.mjs';
@@ -29,6 +29,10 @@ import { readFileSync } from 'node:fs';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const kbRoot = resolve(__dirname, '..');
 const checkTopologyCli = join(kbRoot, 'cli', 'kb-check-topology.mjs');
+
+// 成员 id 列表已不再硬编码导出；测试 fixture 里仍需要一份现成列表来批量拼装 nodes，
+// 改从 getMemberIds(data) 派生（唯一真相源 = base topology 的 nodes 段）。
+const MEMBER_IDS = getMemberIds(parseTopology(baseTopologyPath));
 
 let pass = 0;
 let fail = 0;
@@ -74,19 +78,25 @@ try {
   ok('loadTopology 畸形 YAML 返回 malformed:true');
 } catch (e) { bad('malformed yaml', e); }
 
-// 5. schema 校验：缺成员
+// 5. schema 校验：单成员 topology 不再因「缺其它成员」报错（成员数不是结构断言范畴，改由 getMemberIds 派生）
 try {
   const errors = validateTopologySchema({
     version: 2,
-    nodes: { 'kb-recall': {} },
+    nodes: {
+      'kb-recall': {
+        kind: 'skill', ref: 'kb-recall',
+        responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [],
+      },
+    },
     edges: [],
     chains: [{ id: 'x', hops: ['a', 'b'] }],
     l0_short_circuit: [],
     scenarios: [{ id: 's', signal: 'test', chain: ['kb-recall'] }],
     human_gates: [{ skill: 'kb-curate', stage: 'execute', overridable: false, enforce: 'soft' }],
   });
-  assert.ok(errors.some((e) => e.includes('nodes 缺少节点')));
-  ok('validateTopologySchema 缺节点报错');
+  assert.ok(!errors.some((e) => e.includes('nodes 缺少节点')));
+  assert.equal(errors.length, 0, errors.join('; '));
+  ok('validateTopologySchema 不再断言具体 skill 成员必须存在');
 } catch (e) { bad('schema missing member', e); }
 
 // 6. human_gates overridable 必须为 false
@@ -246,7 +256,7 @@ try {
   const issues = reconcileTopology(topology, {
     readme,
     chainsDoc,
-    skillSubModes: loadSkillSubModes(),
+    skillSubModes: loadSkillSubModes(topology),
   });
   assert.deepEqual(issues, [], issues.join('\n'));
   ok('reconcileTopology 当前仓库零漂移');
@@ -260,7 +270,7 @@ try {
   const issues = reconcileTopology(broken, {
     readme: readFileSync(join(kbRoot, 'README.md'), 'utf-8'),
     chainsDoc: readFileSync(join(kbRoot, 'skills-def', 'kb-routing', 'references', 'routing-topology-and-chains.md'), 'utf-8'),
-    skillSubModes: loadSkillSubModes(),
+    skillSubModes: loadSkillSubModes(topology),
   });
   // 成员表已随薄壳化从 SKILL.md 退役，reconcileTopology 不再对 SKILL 成员表；
   // 但子模式对账仍应检出被删成员的 frontmatter 与 topology 不一致。
@@ -281,7 +291,7 @@ try {
   const issues = reconcileTopology(topology, {
     readme: fakeReadme,
     chainsDoc: readFileSync(join(kbRoot, 'skills-def', 'kb-routing', 'references', 'routing-topology-and-chains.md'), 'utf-8'),
-    skillSubModes: loadSkillSubModes(),
+    skillSubModes: loadSkillSubModes(topology),
   });
   assert.ok(issues.some((i) => i.includes('kb-fake-plan')));
   ok('reconcileTopology 检出 README 场景漂移');
@@ -307,6 +317,16 @@ try {
   assert.equal(r.status, 0, r.stderr);
   ok('全仓无直调 kb-flow.mjs 残留');
 } catch (e) { bad('no kb-flow.mjs direct invocation', e); }
+
+// N. getMemberIds 从 nodes 段派生成员集（不再硬编码）
+try {
+  const { getMemberIds } = await import('../cli/lib/kb-topology.mjs');
+  const data = parseTopology(baseTopologyPath);
+  const ids = getMemberIds(data);
+  assert.deepEqual(ids, Object.keys(data.nodes));
+  assert.ok(ids.includes('kb-recall') && ids.includes('kb-memory') && !ids.includes('kb-routing'));
+  ok(`getMemberIds 派生 ${ids.length} 个成员`);
+} catch (e) { bad('getMemberIds', e); }
 
 console.log(`\ntopology test: ${pass} ok, ${fail} failed`);
 process.exit(fail > 0 ? 1 : 0);

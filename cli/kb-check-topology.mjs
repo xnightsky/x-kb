@@ -12,7 +12,7 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { loadTopology, baseTopologyPath, MEMBER_IDS } from './lib/kb-topology.mjs';
+import { loadTopology, baseTopologyPath, getMemberIds } from './lib/kb-topology.mjs';
 import { validateTopologyExtended, getSpectrumChainIds } from './domain/kb-topology-validate.mjs';
 import { renderTopologyArtifacts } from './render/kb-topology-render.mjs';
 import { ok as okPrint, fail as failPrint } from './lib/output.mjs';
@@ -79,12 +79,13 @@ export function extractChainSpectrumNumbers(content) {
 /**
  * 从各成员 SKILL.md frontmatter 抽取 sub_modes。
  *
+ * @param {object} topology
  * @returns {Record<string, string[]>}
  */
-export function loadSkillSubModes() {
+export function loadSkillSubModes(topology) {
   /** @type {Record<string, string[]>} */
   const out = {};
-  for (const id of MEMBER_IDS) {
+  for (const id of getMemberIds(topology)) {
     const path = join(kbRoot, 'skills-def', id, 'SKILLS.md');
     if (!existsSync(path)) continue;
     const content = readFileSync(path, 'utf-8');
@@ -210,7 +211,7 @@ const chainsDoc = readFileSync(
   join(kbRoot, 'skills-def', 'kb-routing', 'references', 'routing-topology-and-chains.md'),
   'utf-8',
 );
-const skillSubModes = loadSkillSubModes();
+const skillSubModes = loadSkillSubModes(loaded.data);
 
 console.log('\n[D] topology ↔ 文档对账');
 const reconcileIssues = reconcileTopology(loaded.data, {

@@ -37,18 +37,16 @@ export const exampleTopologyPath = resolve(repoRoot, '.kb-topology.example.yaml'
 /** `.kb-topology.base.yaml`（基础生产真相源，被 example 与运行时实体通过 extends 继承） */
 export const baseTopologyPath = resolve(repoRoot, '.kb-topology.base.yaml');
 
-/** 9 个成员 skill 的 canonical id 列表（不含 kb-routing 调度器） */
-export const MEMBER_IDS = [
-  'kb-recall',
-  'kb-plan',
-  'kb-websearch',
-  'kb-ext-deepwiki',
-  'kb-ext-context7',
-  'kb-ext-notion',
-  'kb-curate',
-  'kb-doctor',
-  'kb-memory',
-];
+/**
+ * 成员 skill 的 canonical id 列表 —— 从加载后的 topology nodes 段派生（唯一真相源）。
+ * nodes 段只含成员节点；调度器与虚拟 hop 不在其中。
+ *
+ * @param {object} topology
+ * @returns {string[]}
+ */
+export function getMemberIds(topology) {
+  return Object.keys(topology?.nodes ?? {});
+}
 
 /** schema 要求的顶层段 */
 export const REQUIRED_TOP_LEVEL_KEYS = [
@@ -98,9 +96,6 @@ export function validateTopologySchema(data) {
     const knownKinds = ['skill', 'prompt', 'script'];
     /** @type {Record<string, unknown>} */
     const nodeMap = /** @type {Record<string, unknown>} */ (nodes);
-    for (const id of MEMBER_IDS) {
-      if (!(id in nodeMap)) errors.push(`nodes 缺少节点: ${id}`);
-    }
     for (const id of Object.keys(nodeMap)) {
       const n = nodeMap[id];
       if (!n || typeof n !== 'object') continue;

@@ -4,7 +4,7 @@
  * @module cli/render/kb-topology-render
  */
 
-import { MEMBER_IDS } from '../lib/kb-topology.mjs';
+import { getMemberIds } from '../lib/kb-topology.mjs';
 import { getSpectrumChainIds } from '../domain/kb-topology-validate.mjs';
 
 const GENERATED_HEADER = [
@@ -83,7 +83,7 @@ export function renderMesoMermaid(topology) {
 export function renderMicroMermaid(topology) {
   const lines = ['```mermaid', 'flowchart TB'];
   lines.push('  routing["kb-routing"]');
-  for (const id of MEMBER_IDS) {
+  for (const id of getMemberIds(topology)) {
     lines.push(`  ${mermaidId(id)}["${id}"]`);
     lines.push(`  routing --> ${mermaidId(id)}`);
   }
