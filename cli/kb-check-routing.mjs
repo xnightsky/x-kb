@@ -19,15 +19,33 @@
  *   Given 跑完 A/B/C 三组检查；When 任一项 fail；Then exit 1，否则 exit 0（纯静态，不挡在 LLM 行为之前）。
  */
 
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
 import { resolve, dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse as parseYaml } from 'yaml';
 import { ok as okPrint, fail as failPrint } from './lib/output.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const kbRoot = resolve(__dirname, '..');                 // 仓库根 (x-kb)
-const SKILLS = ['kb-recall', 'kb-plan', 'kb-websearch', 'kb-curate', 'kb-doctor', 'kb-routing', 'kb-memory'];
+
+/**
+ * 约定发现：skills-def/ 下含 SKILLS.md 的目录即一个 skill（oh-my-zsh 式约定发现，零硬编码）。
+ *
+ * @behavior
+ *   Given skillsRoot 下若干子目录；When 某子目录含 SKILLS.md 文件；
+ *   Then 该目录名计入结果，按字母序排列；否则跳过。
+ *
+ * @param {string} skillsRoot - skills-def/ 的绝对路径。
+ * @returns {string[]} skill 目录名列表（按字母序）。
+ */
+export function discoverSkillDirs(skillsRoot) {
+  return readdirSync(skillsRoot)
+    .filter((d) => {
+      const p = join(skillsRoot, d);
+      return statSync(p).isDirectory() && existsSync(join(p, 'SKILLS.md'));
+    })
+    .sort();
+}
 
 /**
  * 解析 SKILL.md frontmatter 的 `sub_modes: [a, b, c]` 行。
@@ -83,6 +101,15 @@ function parseTriggerTokens(content) {
   }
   return result;
 }
+
+// 仅作为主模块执行时才跑 CLI：顶层 process.exit 会把静态 import 本文件的测试进程无声杀死（exit 0 假绿），
+// 与 kb-check-topology.mjs 的 isMain 闸门同一动机——库用途（如测试里 import discoverSkillDirs）必须走此闸门。
+const isMain = process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
+if (isMain) runCheckRoutingCli();
+
+/** check-routing CLI 主流程（A/B/C 三组静态检查，错误数决定退出码）。 @returns {void} */
+function runCheckRoutingCli() {
+const SKILLS = discoverSkillDirs(join(kbRoot, 'skills-def'));
 
 let errors = 0, checks = 0;
 /** 记一项通过：累加 checks 并打印 ✓。 @param {string} m - 描述。 @returns {void} */
@@ -177,3 +204,4 @@ console.log('');
 console.log(`Checks: ${checks}, Errors: ${errors}`);
 console.log('提醒：通过只代表路由规格自洽，不代表 Agent 路由行为正确（后者需 T2 LLM-as-Judge）。');
 process.exit(errors > 0 ? 1 : 0);
+}

@@ -1073,5 +1073,14 @@ try { runAttentionCliMenuTest(); } catch (e) { bad('attention cli menu', e); }
   } catch (e) { bad(testName, e); }
 }
 
+// 45) discoverSkillDirs 约定发现：skills-def/ 下含 SKILLS.md 的目录，纠正旧 SKILLS 硬编码数组的漂移
+try {
+  const { discoverSkillDirs } = await import('../cli/kb-check-routing.mjs');
+  const dirs = discoverSkillDirs(join(kbRoot, 'skills-def'));
+  assert.ok(dirs.includes('kb-ext-deepwiki'));  // 旧 SKILLS 数组遗漏的
+  assert.ok(dirs.includes('kb-routing'));
+  ok(`discoverSkillDirs 约定发现 ${dirs.length} 个 skill 目录`);
+} catch (e) { bad('discoverSkillDirs', e); }
+
 console.log(`\ncli test: ${pass} ok, ${fail} failed`);
 process.exit(fail > 0 ? 1 : 0);
