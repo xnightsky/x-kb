@@ -145,8 +145,9 @@ export const GENERATED_ARTIFACTS = {
   'generated-chains.mmd.md': renderChainsMermaid,
 };
 
-/** `topology.render.output_dir` 缺失时的单点回退默认值（路径非 skill 名，标注仅为与防火墙豁免惯例一致）。 */
-const DEFAULT_OUTPUT_DIR = 'skills-def/kb-routing/references'; // boundary-allow
+/** `topology.render.output_dir` 缺失时的单点回退默认值（路径非 skill 名，标注仅为与防火墙豁免惯例一致）。
+ * 导出供 kb-check-topology.mjs 复用，避免默认值字面量两处漂移。 */
+export const DEFAULT_OUTPUT_DIR = 'skills-def/kb-routing/references'; // boundary-allow
 
 /**
  * 渲染全部生成物（不写盘，供 render CLI 与 sync 校验）。

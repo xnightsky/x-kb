@@ -16,7 +16,7 @@ import {
   loadTopology, baseTopologyPath, getMemberIds, getRouterId, getVirtualNodes,
 } from './lib/kb-topology.mjs';
 import { validateTopologyExtended, getSpectrumChainIds } from './domain/kb-topology-validate.mjs';
-import { renderTopologyArtifacts } from './render/kb-topology-render.mjs';
+import { renderTopologyArtifacts, DEFAULT_OUTPUT_DIR } from './render/kb-topology-render.mjs';
 import { ok as okPrint, fail as failPrint } from './lib/output.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -230,8 +230,10 @@ if (extErrors.length === 0) {
 }
 
 const readme = readFileSync(join(kbRoot, 'README.md'), 'utf-8');
+// render 段不在 REQUIRED_TOP_LEVEL_KEYS / schema 校验范围内，手改丢失时须优雅降级而非硬崩溃。
+const outputDir = loaded.data.render?.output_dir ?? DEFAULT_OUTPUT_DIR;
 const chainsDoc = readFileSync(
-  join(kbRoot, loaded.data.render.output_dir, 'routing-topology-and-chains.md'),
+  join(kbRoot, outputDir, 'routing-topology-and-chains.md'),
   'utf-8',
 );
 const skillSubModes = loadSkillSubModes(loaded.data);
