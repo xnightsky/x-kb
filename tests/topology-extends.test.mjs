@@ -122,5 +122,18 @@ try {
   ok('loadTopology 展开后校验');
 } catch (e) { bad('loadTopology', e); }
 
+// 7. router（标量覆盖）+ virtual_nodes（数组去重追加）
+try {
+  const base = {
+    version: 2, nodes: {}, edges: [], chains: [], l0_short_circuit: [], scenarios: [], human_gates: [],
+    router: 'kb-routing', virtual_nodes: ['persist', 'external-sources'],
+  };
+  const derived = { router: 'kb-routing-2', virtual_nodes: ['persist', 'new-virtual'] };
+  const { data } = mergeTopology(base, derived);
+  assert.equal(data.router, 'kb-routing-2', '派生覆盖 router 标量');
+  assert.deepEqual(data.virtual_nodes, ['persist', 'external-sources', 'new-virtual'], 'virtual_nodes 去重追加');
+  ok('router 覆盖 + virtual_nodes 去重追加');
+} catch (e) { bad('router/virtual_nodes merge', e); }
+
 console.log(`\ntopology-extends test: ${pass} ok, ${fail} failed`);
 process.exit(fail ? 1 : 0);

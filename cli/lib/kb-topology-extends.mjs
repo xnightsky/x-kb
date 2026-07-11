@@ -102,6 +102,10 @@ export function mergeTopology(base, derived) {
     ...base,
     ...derived,
     version: base.version ?? derived.version,
+    // 未声明时保持 undefined（而非 []），使 getVirtualNodes 的 ?? DEFAULT_VIRTUAL_NODES 兜底仍生效。
+    virtual_nodes: (base.virtual_nodes !== undefined || derived.virtual_nodes !== undefined)
+      ? dedupe(base.virtual_nodes, derived.virtual_nodes)
+      : undefined,
     nodes: mergeNodes(base.nodes, derived.nodes),
     edges: mergeKeyedList(base.edges, derived.edges, (e) => `${e.from}|${e.to}|${e.kind}`, ['payload_fields']),
     chains: mergeKeyedList(base.chains, derived.chains, (c) => c.id, []),

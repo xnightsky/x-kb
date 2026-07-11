@@ -13,6 +13,19 @@
 
 version: 2
 
+# 调度器节点 id（skills 腿的编排器；不是成员、不是可路由目的地）
+router: kb-routing
+
+# 抽象 wiring 节点：出现在 chains/edges/scenarios 里但不是成员 skill 也不是调度器
+virtual_nodes:
+  - external-sources
+  - external-sources-cross
+  - comparison-matrix
+  - business-implement
+  - business-fix
+  - business-spike
+  - persist
+
 nodes:
   kb-recall:
     kind: prompt

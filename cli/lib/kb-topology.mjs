@@ -16,8 +16,8 @@ import { parse as parseYaml } from 'yaml';
 import { findRepoRoot, repoRoot } from './kb-paths.mjs';
 import { expandExtends } from './kb-topology-extends.mjs';
 
-/** 虚拟 hop 节点白名单（与 kb-topology-validate.mjs VIRTUAL_HOP_NODES 同步） */
-const VIRTUAL_HOP_NODES = new Set([
+/** 默认虚拟 hop 节点（抽象 wiring 词汇，非 skill 名）。可被 topology.virtual_nodes 覆盖。 */
+export const DEFAULT_VIRTUAL_NODES = [
   'external-sources',
   'external-sources-cross',
   'comparison-matrix',
@@ -25,8 +25,18 @@ const VIRTUAL_HOP_NODES = new Set([
   'business-fix',
   'business-spike',
   'persist',
-  'kb-routing',
-]);
+];
+
+/** @param {object} topology @returns {string} 调度器节点 id */
+export function getRouterId(topology) {
+  return topology?.router ?? 'kb-routing'; // boundary-allow
+}
+
+/** @param {object} topology @returns {Set<string>} 虚拟 hop 节点集（含调度器 id，供 hop 合法性判断） */
+export function getVirtualNodes(topology) {
+  const list = topology?.virtual_nodes ?? DEFAULT_VIRTUAL_NODES;
+  return new Set([...list, getRouterId(topology)]);
+}
 
 /** `.kb-topology.yaml`（运行时实体，gitignored）在宿主仓库根的绝对路径 */
 export const topologyPath = resolve(repoRoot, '.kb-topology.yaml');
@@ -148,6 +158,7 @@ export function validateTopologySchema(data) {
     // 收集所有 node id、chains id 与虚拟 hop 节点供 chain 引用校验
     const allNodeIds = new Set(Object.keys(/** @type {Record<string,unknown>} */ (root.nodes || {})));
     const allChainIds = new Set((root.chains || []).map((c) => c?.id).filter(Boolean));
+    const virtualNodes = getVirtualNodes(root);
 
     for (const s of root.scenarios) {
       if (!s.signal || typeof s.signal !== 'string' || String(s.signal).trim() === '') {
@@ -157,7 +168,7 @@ export function validateTopologySchema(data) {
         errors.push(`scenarios.${s?.id ?? '?'} chain 必须为非空数组`);
       } else {
         for (const cid of s.chain) {
-          if (!allNodeIds.has(cid) && !allChainIds.has(cid) && !VIRTUAL_HOP_NODES.has(cid)) {
+          if (!allNodeIds.has(cid) && !allChainIds.has(cid) && !virtualNodes.has(cid)) {
             errors.push(`scenarios.${s?.id ?? '?'} chain 成员 ${cid} 未声明（不在 nodes、chains 或虚拟节点列表中）`);
           }
         }

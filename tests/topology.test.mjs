@@ -328,5 +328,15 @@ try {
   ok(`getMemberIds 派生 ${ids.length} 个成员`);
 } catch (e) { bad('getMemberIds', e); }
 
+// N+1. router / virtual_nodes 从配置读取
+try {
+  const { getRouterId, getVirtualNodes } = await import('../cli/lib/kb-topology.mjs');
+  const data = parseTopology(baseTopologyPath);
+  assert.equal(getRouterId(data), 'kb-routing');
+  assert.ok(getVirtualNodes(data).has('external-sources'));
+  assert.ok(getVirtualNodes(data).has('kb-routing'));
+  ok('getRouterId / getVirtualNodes 从 topology 配置读取');
+} catch (e) { bad('router/virtual config', e); }
+
 console.log(`\ntopology test: ${pass} ok, ${fail} failed`);
 process.exit(fail > 0 ? 1 : 0);
