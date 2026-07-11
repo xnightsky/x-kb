@@ -47,7 +47,8 @@ export function extractScenariosFromReadme(content) {
     if (cells.length < 5 || cells[0] === '---') continue;
     const routeRaw = cells[2];
     let route_to = routeRaw;
-    if (routeRaw.includes('kb-routing')) route_to = 'kb-routing';
+    if (routeRaw.includes('external-sources')) route_to = 'external-sources';
+    else if (routeRaw.includes('kb-routing')) route_to = 'kb-routing';
     else if (routeRaw.includes('kb-websearch')) route_to = 'kb-websearch';
     else {
       const m = routeRaw.match(/^(kb-[a-z0-9-]+)/);
@@ -119,6 +120,7 @@ export function reconcileTopology(topology, sources) {
     const r = readmeScenarios[i];
     const t = topoScenarios[i];
     const normRoute = (v) => {
+      if (String(v).includes('external-sources')) return 'external-sources';
       if (String(v).includes('routing') || String(v).includes('排链')) return 'kb-routing';
       if (String(v).includes('websearch')) return 'kb-websearch';
       return String(v).replace(/\(.*\)/, '').trim();

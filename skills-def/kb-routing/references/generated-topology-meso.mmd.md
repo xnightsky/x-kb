@@ -18,7 +18,7 @@ flowchart TD
   intent --> ___["分析型"]
   ___ --> root_cause["根因分析<br/>→ kb-recall<br/>子模式 history-trace · 深度 L3"]
   ___ --> risk_assessment["风险评估<br/>→ kb-recall<br/>子模式 domain-understand · 深度 L2"]
-  ___ --> solution_comparison["方案评估 / 对比<br/>→ kb-routing<br/>子模式 comparison · 深度 E2"]
+  ___ --> solution_comparison["方案评估 / 对比<br/>→ external-sources<br/>子模式 comparison · 深度 E2"]
   intent --> ___["报告型"]
   ___ --> stage_summary["阶段总结 / 收口<br/>→ kb-plan<br/>子模式 stage-summary · 深度 L2"]
   ___ --> retrospective["复盘 / 教训<br/>→ kb-plan<br/>子模式 retrospective · 深度 L3"]

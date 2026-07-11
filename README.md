@@ -98,7 +98,7 @@
 | 修 Bug | 任务型 | kb-recall | — | L1 |
 | 根因分析(“为什么”) | 分析型 | kb-recall | history-trace | L3 |
 | 风险评估 | 分析型 | kb-recall | domain-understand | L2 |
-| 方案评估 / 对比 | 分析型 | kb-routing 排链(comparison,共享协议) | — | E2 |
+| 方案评估 / 对比 | 分析型 | external-sources(comparison,共享协议) | — | E2 |
 | 阶段总结 / 收口 | 报告型 | kb-plan | stage-summary | L2 |
 | 复盘 / 教训 | 报告型 | kb-plan | retrospective | L3 |
 | 进入新模块 / 边界 | 感知型 | kb-recall | boundary-sense | L1 |

@@ -321,6 +321,17 @@ try {
   ok('resolve 宣告前缀来自 topology.router');
 } catch (e) { bad('announce prefix', e); }
 
+// 13d. solution-comparison 路由到 external-sources（不再悬空回 kb-routing 调度器）
+try {
+  const data = parseTopology(baseTopologyPath);
+  const r = resolveRouting(data, { text: 'trade-off' });
+  assert.equal(r.scenario_id, 'solution-comparison');
+  assert.equal(r.route_to, 'external-sources');
+  assert.deepEqual(r.chain_template, ['external-sources']);
+  assert.equal(r.sub_mode, 'comparison');
+  ok('solution-comparison route_to = external-sources（hook 腿不悬空）');
+} catch (e) { bad('solution-comparison route_to', e); }
+
 // 14. flow --chain 实例化
 // 经 kb-cli 入口驱动，状态落到临时目录，断言 stdout 含 websearch 与 2 跳。
 try {

@@ -398,9 +398,9 @@ scenarios:
       - trade-off
       - 优劣
       - 对比方案
-    route_to: kb-routing
+    route_to: external-sources
     chain:
-      - kb-routing
+      - external-sources
     sub_mode: comparison
     default_depth: E2
 
