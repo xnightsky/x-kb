@@ -168,7 +168,8 @@ export function runChainConfigCli(args, opts = {}) {
   }
 
   const artifacts = renderTopologyArtifacts(topologyData);
-  writeArtifacts(kbRoot, artifacts);
+  const { skipped } = writeArtifacts(kbRoot, artifacts);
+  if (skipped.length > 0) console.warn('[kb-cli chain] 生成物未同步（目录缺失）');
 
   return 0;
 }
@@ -355,7 +356,8 @@ export function runNodeConfigCli(args, opts = {}) {
   }
 
   const artifacts = renderTopologyArtifacts(topologyData);
-  writeArtifacts(kbRoot, artifacts);
+  const { skipped } = writeArtifacts(kbRoot, artifacts);
+  if (skipped.length > 0) console.warn('[kb-cli node] 生成物未同步（目录缺失）');
 
   return 0;
 }

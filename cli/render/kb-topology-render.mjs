@@ -30,7 +30,7 @@ export function renderMacroMermaid(topology) {
   for (let i = 0; i < stages.length - 1; i++) {
     lines.push(`  s${i}["${stages[i]}"] --> s${i + 1}["${stages[i + 1]}"]`);
   }
-  lines.push('  subgraph routing["kb-routing 再入调度面"]');
+  lines.push(`  subgraph routing["${getRouterId(topology)} 再入调度面"]`);
   lines.push('    direction TB');
   lines.push('    r1["① recall 读规则/现状"]');
   lines.push('    r2["② 源 skill 调研→plan"]');

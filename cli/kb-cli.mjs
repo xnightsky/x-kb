@@ -34,7 +34,7 @@ if (!cmd || cmd === '--help' || cmd === '-h') {
   console.log(`用法: x-kb <validate|render|resolve|flow|chains|chain|scenarios|scenario|run-node> [options]
 
   validate   拓扑 schema + 结构约束（无环/跳数/成员/闸门）
-  render     .kb-topology.yaml → Mermaid 生成物（默认写 skills-def/kb-routing/references/）
+  render     .kb-topology.yaml → Mermaid 生成物（默认写 topology.render.output_dir 指定目录）
   resolve    场景特征确定性匹配（无命中输出留白）
   flow       链路状态机（多实例：--as/--on）
   chains     路由目录（链谱/成员/L0/活跃实例；--text 附命中建议；--status 只吐实例态）

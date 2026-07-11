@@ -140,7 +140,7 @@ if (jsonMode) {
 	console.log("");
 	console.log(`候选合计: ${summary.total}`);
 	console.log(
-		"—— scan 产物，propose/execute 仍需人批；孤儿/陈旧/漏写/语义冗余归 Agent 抽查 + kb-doctor deep-check。",
+		"—— scan 产物，propose/execute 仍需人批；孤儿/陈旧/漏写/语义冗余归 Agent 抽查 + 深度体检技能。",
 	);
 }
 

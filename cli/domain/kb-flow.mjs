@@ -302,7 +302,7 @@ export function runFlowCli(args) {
     }
     const chain = parseChain(chainArg);
     if (chain.length < 2) {
-      console.error('[kb-flow] 单跳无需 flow：链至少 2 跳，单源直达请由 kb-routing 处理。');
+      console.error('[kb-flow] 单跳无需 flow：链至少 2 跳，单源直达请交由路由调度器处理。');
       return 1;
     }
     chain[0].status = 'current';
