@@ -4,7 +4,7 @@
  * @module cli/render/kb-topology-render
  */
 
-import { getMemberIds } from '../lib/kb-topology.mjs';
+import { getMemberIds, getRouterId } from '../lib/kb-topology.mjs';
 import { getSpectrumChainIds } from '../domain/kb-topology-validate.mjs';
 
 const GENERATED_HEADER = [
@@ -81,8 +81,9 @@ export function renderMesoMermaid(topology) {
  * @returns {string}
  */
 export function renderMicroMermaid(topology) {
+  const routerId = getRouterId(topology);
   const lines = ['```mermaid', 'flowchart TB'];
-  lines.push('  routing["kb-routing"]');
+  lines.push(`  routing["${routerId}"]`);
   for (const id of getMemberIds(topology)) {
     lines.push(`  ${mermaidId(id)}["${id}"]`);
     lines.push(`  routing --> ${mermaidId(id)}`);
@@ -90,7 +91,7 @@ export function renderMicroMermaid(topology) {
   lines.push('  ext["external-sources<br/>(websearch/deepwiki/context7/notion)"]');
   for (const e of topology.edges ?? []) {
     const from = e.from === 'external-sources' ? 'ext'
-      : e.from === 'kb-routing' ? 'routing' : mermaidId(e.from);
+      : e.from === routerId ? 'routing' : mermaidId(e.from);
     const to = e.to === 'external-sources' ? 'ext'
       : e.to === 'nodes' ? null : mermaidId(e.to);
     if (!to) continue;

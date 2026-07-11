@@ -12,7 +12,9 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { loadTopology, baseTopologyPath, getMemberIds } from './lib/kb-topology.mjs';
+import {
+  loadTopology, baseTopologyPath, getMemberIds, getRouterId, getVirtualNodes,
+} from './lib/kb-topology.mjs';
 import { validateTopologyExtended, getSpectrumChainIds } from './domain/kb-topology-validate.mjs';
 import { renderTopologyArtifacts } from './render/kb-topology-render.mjs';
 import { ok as okPrint, fail as failPrint } from './lib/output.mjs';
@@ -28,17 +30,47 @@ const ok = (m) => { checks++; okPrint(m); };
 const fail = (m) => { checks++; errors++; failPrint(m); };
 
 /**
+ * 从 topology 派生合法路由 id 集（成员 ∪ 调度器 ∪ 虚拟节点），按长度降序供归一化匹配用
+ * （长 id 优先，避免 `external-sources` 抢先命中 `external-sources-cross` 的场景）。
+ *
+ * @param {object} topology
+ * @returns {string[]}
+ */
+function deriveRouteIds(topology) {
+  const ids = new Set([...getMemberIds(topology), getRouterId(topology), ...getVirtualNodes(topology)]);
+  return [...ids].sort((a, b) => b.length - a.length);
+}
+
+/**
+ * 把自由文本（README 单元格 / topology.route_to）归一化为 topology 合法路由 id：
+ * 取第一个作为子串出现的 id；都不含时按既有兜底（去括号 trim）。
+ *
+ * @param {string} text
+ * @param {string[]} routeIds 已按长度降序排列（deriveRouteIds 产出）
+ * @returns {string}
+ */
+function normalizeRouteId(text, routeIds) {
+  const s = String(text);
+  for (const id of routeIds) {
+    if (s.includes(id)) return id;
+  }
+  return s.replace(/\(.*\)/, '').trim();
+}
+
+/**
  * 从 README 场景速查表抽取 { label, route_to, sub_mode, default_depth }。
  *
  * @param {string} content
+ * @param {object} topology 用于派生合法路由 id 集（归一化用，见 deriveRouteIds）
  * @returns {{ label: string, route_to: string, sub_mode: string|null, default_depth: string|null }[]}
  */
-export function extractScenariosFromReadme(content) {
+export function extractScenariosFromReadme(content, topology) {
   const idx = content.indexOf('### 场景 → Skill 路由速查表');
   if (idx < 0) return [];
   const lines = content.slice(idx).split('\n');
   const headerIdx = lines.findIndex((l) => l.includes('场景') && l.includes('路由到'));
   if (headerIdx < 0) return [];
+  const routeIds = deriveRouteIds(topology);
   const rows = [];
   for (let i = headerIdx + 2; i < lines.length; i++) {
     const line = lines[i];
@@ -46,14 +78,7 @@ export function extractScenariosFromReadme(content) {
     const cells = line.split('|').map((c) => c.trim()).filter(Boolean);
     if (cells.length < 5 || cells[0] === '---') continue;
     const routeRaw = cells[2];
-    let route_to = routeRaw;
-    if (routeRaw.includes('external-sources')) route_to = 'external-sources';
-    else if (routeRaw.includes('kb-routing')) route_to = 'kb-routing';
-    else if (routeRaw.includes('kb-websearch')) route_to = 'kb-websearch';
-    else {
-      const m = routeRaw.match(/^(kb-[a-z0-9-]+)/);
-      route_to = m ? m[1] : routeRaw;
-    }
+    const route_to = normalizeRouteId(routeRaw, routeIds);
     let sub_mode = cells[3];
     if (routeRaw.includes('comparison') || routeRaw.includes('排链')) sub_mode = 'comparison';
     else if (sub_mode === '—' || sub_mode === '') sub_mode = null;
@@ -106,8 +131,9 @@ export function loadSkillSubModes(topology) {
 export function reconcileTopology(topology, sources) {
   const issues = [];
 
-  const readmeScenarios = extractScenariosFromReadme(sources.readme);
+  const readmeScenarios = extractScenariosFromReadme(sources.readme, topology);
   const topoScenarios = topology.scenarios ?? [];
+  const routeIds = deriveRouteIds(topology);
   // base 生产真相源含 13 路由场景（2 个演示场景在 example，不参与生产对账）
   const EXPECTED_SCENARIOS = 13;
   if (readmeScenarios.length !== EXPECTED_SCENARIOS) {
@@ -119,12 +145,7 @@ export function reconcileTopology(topology, sources) {
   for (let i = 0; i < Math.min(readmeScenarios.length, topoScenarios.length); i++) {
     const r = readmeScenarios[i];
     const t = topoScenarios[i];
-    const normRoute = (v) => {
-      if (String(v).includes('external-sources')) return 'external-sources';
-      if (String(v).includes('routing') || String(v).includes('排链')) return 'kb-routing';
-      if (String(v).includes('websearch')) return 'kb-websearch';
-      return String(v).replace(/\(.*\)/, '').trim();
-    };
+    const normRoute = (v) => normalizeRouteId(v, routeIds);
     if (normRoute(r.route_to) !== normRoute(t.route_to)) {
       issues.push(`场景「${r.label}」路由漂移: README→${r.route_to}, topology→${t.route_to}`);
     }
@@ -210,7 +231,7 @@ if (extErrors.length === 0) {
 
 const readme = readFileSync(join(kbRoot, 'README.md'), 'utf-8');
 const chainsDoc = readFileSync(
-  join(kbRoot, 'skills-def', 'kb-routing', 'references', 'routing-topology-and-chains.md'),
+  join(kbRoot, loaded.data.render.output_dir, 'routing-topology-and-chains.md'),
   'utf-8',
 );
 const skillSubModes = loadSkillSubModes(loaded.data);

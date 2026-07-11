@@ -39,5 +39,5 @@ export const DEFAULT_PATHS = {
   roadmap: 'docs/roadmap',
   guides: 'docs/guides',
   skills: 'skills-def',
-  memory: 'kb-memory',
+  memory: 'kb-memory', // boundary-allow: 路径默认值（memory 目录约定名，非 skill 引用）
 };
