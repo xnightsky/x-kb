@@ -7,7 +7,7 @@
  * scenario <id> 子命令：按 id 精确取一个 scenario，吐其编排链（node 序列，每种 kind 标注披露/执行）。
  */
 
-import { loadTopology } from '../lib/kb-topology.mjs';
+import { loadTopology, getRouterId } from '../lib/kb-topology.mjs';
 
 /**
  * scenarios 子命令 CLI 入口（场景菜单）。
@@ -112,7 +112,7 @@ export function runScenarioCli(args, opts = {}) {
     const lines = chainInfo.map((c, i) =>
       `  ${i + 1}. ${c.id}  [${c.kind} · ${c.mode}]`
     ).join('\n');
-    console.log(`\n**[kb-routing]** 场景「${scenario.id}」编排链如下，请逐跳执行：\n${lines}\n请打印以上链节并继续。`);
+    console.log(`\n**[${getRouterId(loaded.data)}]** 场景「${scenario.id}」编排链如下，请逐跳执行：\n${lines}\n请打印以上链节并继续。`);
   }
 
   return 0;

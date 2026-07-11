@@ -7,7 +7,7 @@
  * kb-flow 的活跃实例清单。--status 模式供 hook 读取，不写 sync 标记。
  */
 
-import { loadTopology } from '../lib/kb-topology.mjs';
+import { loadTopology, getRouterId } from '../lib/kb-topology.mjs';
 import { resolveRouting } from '../domain/kb-topology-resolve.mjs';
 import { listActiveInstances } from '../domain/kb-flow.mjs';
 
@@ -84,7 +84,7 @@ function renderStatus() {
  */
 function renderHuman(topology, args) {
   const out = [];
-  out.push('**[kb-routing]** 路由目录（.kb-topology.yaml 运行时投影）');
+  out.push(`**[${getRouterId(topology)}]** 路由目录（.kb-topology.yaml 运行时投影）`);
 
   const text = parseText(args);
   if (text !== null) {

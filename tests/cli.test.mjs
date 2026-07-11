@@ -12,7 +12,7 @@ import { readFileSync, writeFileSync, mkdtempSync, rmSync, existsSync, mkdirSync
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseTopology, validateTopologySchema, baseTopologyPath } from '../cli/lib/kb-topology.mjs';
+import { parseTopology, validateTopologySchema, baseTopologyPath, getRouterId } from '../cli/lib/kb-topology.mjs';
 import {
   validateTopologyExtended,
   MAX_CHAIN_HOPS,
@@ -266,6 +266,14 @@ try {
   assert.deepEqual(r2.chain_template, ['doc-review', 'health-check']);
   ok('resolve chain_template 从 scenario.chain 取值');
 } catch (e) { bad('resolve chain_template', e); }
+
+// 13c. resolve 宣告前缀来自 topology.router（非硬编码 [kb-routing]）
+try {
+  const data = parseTopology(baseTopologyPath);
+  const r = resolveRouting(data, { text: 'trade-off' });
+  assert.ok(r.announcement.startsWith(`**[${getRouterId(data)}]**`));
+  ok('resolve 宣告前缀来自 topology.router');
+} catch (e) { bad('announce prefix', e); }
 
 // 14. flow --chain 实例化
 // 经 kb-cli 入口驱动，状态落到临时目录，断言 stdout 含 websearch 与 2 跳。

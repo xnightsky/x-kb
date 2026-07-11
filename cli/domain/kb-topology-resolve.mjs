@@ -4,7 +4,7 @@
  * @module cli/domain/kb-topology-resolve
  */
 
-import { loadTopology } from '../lib/kb-topology.mjs';
+import { loadTopology, getRouterId } from '../lib/kb-topology.mjs';
 
 const BLANK_MESSAGE = '留白：交 AI 判断';
 
@@ -61,15 +61,16 @@ export function matchL0ShortCircuit(text, l0Rules) {
  * @param {object} scenario
  * @param {string} matchedSignal
  * @param {string|null} depth
+ * @param {string} routerId
  * @returns {string}
  */
-export function buildScenarioAnnouncement(scenario, matchedSignal, depth) {
+export function buildScenarioAnnouncement(scenario, matchedSignal, depth, routerId) {
   const route = scenario.route_to;
   const parts = [route];
   if (scenario.sub_mode) parts.push(scenario.sub_mode);
   if (depth) parts.push(depth);
   const target = parts.length === 1 ? parts[0] : `${parts[0]}(${parts.slice(1).join('·')})`;
-  return `**[kb-routing]** 信号「${matchedSignal}」→ ${target}`;
+  return `**[${routerId}]** 信号「${matchedSignal}」→ ${target}`;
 }
 
 /**
@@ -87,6 +88,7 @@ export function buildScenarioAnnouncement(scenario, matchedSignal, depth) {
 export function resolveRouting(topology, input = {}) {
   const text = String(input.text ?? '').trim();
   const inputDepth = input.depth ?? null;
+  const routerId = getRouterId(topology);
 
   if (!text && !input.sessionRecallDone) {
     return { match: false, blank: true, message: BLANK_MESSAGE };
@@ -101,7 +103,7 @@ export function resolveRouting(topology, input = {}) {
         l0_id: l0.rule.id,
         skip_kb: true,
         matched_signal: l0.matched_signal,
-        announcement: `**[kb-routing]** L0 短路 · ${l0.rule.label} → 不走 KB`,
+        announcement: `**[${routerId}]** L0 短路 · ${l0.rule.label} → 不走 KB`,
       };
     }
   }
@@ -115,7 +117,7 @@ export function resolveRouting(topology, input = {}) {
         l0_id: 'duplicate_recall',
         skip_kb: true,
         matched_signal: 'session-recall-done',
-        announcement: `**[kb-routing]** L0 短路 · ${dup.label} → 不走 KB`,
+        announcement: `**[${routerId}]** L0 短路 · ${dup.label} → 不走 KB`,
       };
     }
   }
@@ -145,7 +147,7 @@ export function resolveRouting(topology, input = {}) {
     default_depth: depth,
     chain_template: chainTemplate,
     matched_signal,
-    announcement: buildScenarioAnnouncement(scenario, matched_signal, depth),
+    announcement: buildScenarioAnnouncement(scenario, matched_signal, depth, routerId),
   };
 }
 
