@@ -9,7 +9,7 @@ import { getSpectrumChainIds } from '../domain/kb-topology-validate.mjs';
 
 const GENERATED_HEADER = [
   '<!-- GENERATED — 勿手改 -->',
-  '<!-- 真相源: .kb-topology.example.yaml · 再生: x-kb render -->',
+  '<!-- 真相源: .kb-topology.base.yaml · 再生: x-kb render -->',
   '',
 ].join('\n');
 
@@ -136,25 +136,30 @@ export function renderChainsMermaid(topology) {
   return lines.join('\n');
 }
 
-/** 生成物相对 kb 包根的路径 → 完整 markdown 内容 */
-export const GENERATED_ARTIFACT_PATHS = {
-  'skills-def/kb-routing/references/generated-topology-macro.mmd.md': renderMacroMermaid,
-  'skills-def/kb-routing/references/generated-topology-meso.mmd.md': renderMesoMermaid,
-  'skills-def/kb-routing/references/generated-topology-micro.mmd.md': renderMicroMermaid,
-  'skills-def/kb-routing/references/generated-chains.mmd.md': renderChainsMermaid,
+/** 生成物文件名 → 渲染函数（目录由 topology.render.output_dir 在渲染时拼接，不写死在 key 里） */
+export const GENERATED_ARTIFACTS = {
+  'generated-topology-macro.mmd.md': renderMacroMermaid,
+  'generated-topology-meso.mmd.md': renderMesoMermaid,
+  'generated-topology-micro.mmd.md': renderMicroMermaid,
+  'generated-chains.mmd.md': renderChainsMermaid,
 };
+
+/** `topology.render.output_dir` 缺失时的单点回退默认值（路径非 skill 名，标注仅为与防火墙豁免惯例一致）。 */
+const DEFAULT_OUTPUT_DIR = 'skills-def/kb-routing/references'; // boundary-allow
 
 /**
  * 渲染全部生成物（不写盘，供 render CLI 与 sync 校验）。
  *
  * @param {object} topology
- * @returns {Record<string, string>} 相对路径 → 文件内容
+ * @returns {Record<string, string>} 相对路径（`topology.render.output_dir` 拼文件名）→ 文件内容
  */
 export function renderTopologyArtifacts(topology) {
+  const dir = topology?.render?.output_dir ?? DEFAULT_OUTPUT_DIR;
   /** @type {Record<string, string>} */
   const out = {};
-  for (const [relPath, fn] of Object.entries(GENERATED_ARTIFACT_PATHS)) {
-    out[relPath] = `${GENERATED_HEADER}\n# ${relPath.split('/').pop()?.replace('.mmd.md', '') ?? relPath}\n\n${fn(topology)}\n`;
+  for (const [name, fn] of Object.entries(GENERATED_ARTIFACTS)) {
+    const relPath = `${dir}/${name}`;
+    out[relPath] = `${GENERATED_HEADER}\n# ${name.replace('.mmd.md', '')}\n\n${fn(topology)}\n`;
   }
   return out;
 }

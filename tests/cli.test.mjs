@@ -20,7 +20,7 @@ import {
 } from '../cli/domain/kb-topology-validate.mjs';
 import {
   renderTopologyArtifacts,
-  GENERATED_ARTIFACT_PATHS,
+  GENERATED_ARTIFACTS,
 } from '../cli/render/kb-topology-render.mjs';
 import {
   checkGeneratedArtifactsSync,
@@ -38,6 +38,8 @@ import { runChainConfigCli, runNodeConfigCli } from '../cli/commands/kb-topology
 import { runScenariosCli, runScenarioCli } from '../cli/commands/kb-topology-scenarios.mjs';
 import { runNodeCli } from '../cli/commands/kb-topology-run-node.mjs';
 import { runAttentionCli, ATTENTION_STALL_MS } from '../cli/commands/kb-topology-attention.mjs';
+import { runRenderCli } from '../cli/commands/render.mjs';
+import { writeArtifacts } from '../cli/lib/artifacts.mjs';
 import { stringify as stringifyYaml } from 'yaml';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -143,6 +145,16 @@ try {
   ok('checkGeneratedArtifactsSync 当前仓库零漂移');
 } catch (e) { bad('sync check', e); }
 
+// 6b. render 输出目录来自 topology.render.output_dir（非硬编码）
+try {
+  const { renderTopologyArtifacts } = await import('../cli/render/kb-topology-render.mjs');
+  const data = parseTopology(baseTopologyPath);
+  const arts = renderTopologyArtifacts(data);
+  assert.ok(Object.keys(arts).length > 0, '至少产出一个生成物');
+  assert.ok(Object.keys(arts).every((k) => k.startsWith(data.render.output_dir)));
+  ok('render 输出目录来自 topology.render.output_dir');
+} catch (e) { bad('render output dir', e); }
+
 // 7. 手改生成物 → check 报错（随后还原）
 try {
   const rel = 'skills-def/kb-routing/references/generated-topology-macro.mmd.md';
@@ -160,12 +172,46 @@ try {
 try {
   const r = runCli(['render']);
   assert.equal(r.status, 0, r.stderr);
-  for (const rel of Object.keys(GENERATED_ARTIFACT_PATHS)) {
-    const content = readFileSync(join(kbRoot, rel), 'utf-8');
+  const topo = parseTopology(baseTopologyPath);
+  const outputDir = topo.render.output_dir;
+  for (const name of Object.keys(GENERATED_ARTIFACTS)) {
+    const content = readFileSync(join(kbRoot, outputDir, name), 'utf-8');
     assert.match(content, /GENERATED — 勿手改/);
   }
   ok('kb-cli render 写入全部生成物');
 } catch (e) { bad('render cli', e); }
+
+// 8b. writeArtifacts 缺目录优雅降级：不 throw，warn 后 skip，不写文件
+try {
+  const dir = mkdtempSync(join(tmpdir(), 'kbartifacts-' + Date.now() + '-'));
+  const missingRel = 'skills-def/kb-routing/references/generated-topology-macro.mmd.md';
+  const warnLines = [];
+  const origWarn = console.warn;
+  console.warn = (...a) => warnLines.push(a.join(' '));
+  let result;
+  try {
+    result = writeArtifacts(dir, { [missingRel]: 'content' });
+  } finally {
+    console.warn = origWarn;
+  }
+  assert.deepEqual(result.written, []);
+  assert.deepEqual(result.skipped, [missingRel]);
+  assert.ok(!existsSync(join(dir, missingRel)), '目录不存在时不应写文件');
+  assert.ok(warnLines.some((l) => l.includes(missingRel)), '应 warn 提示缺目录');
+  rmSync(dir, { recursive: true, force: true });
+  ok('writeArtifacts 缺目录 warn+skip 不 throw');
+} catch (e) { bad('writeArtifacts missing dir', e); }
+
+// 8c. runRenderCli 缺目录：默认优雅降级返回 0，--strict 返回非零
+try {
+  const dir = mkdtempSync(join(tmpdir(), 'kbrender-strict-' + Date.now() + '-'));
+  const codeSoft = runRenderCli([], { kbRoot: dir });
+  assert.equal(codeSoft, 0, '缺目录默认优雅降级应返回 0');
+  const codeStrict = runRenderCli(['--strict'], { kbRoot: dir });
+  assert.notEqual(codeStrict, 0, '--strict 下缺目录应返回非零');
+  rmSync(dir, { recursive: true, force: true });
+  ok('render CLI 缺目录：默认降级 0，--strict 非零');
+} catch (e) { bad('render strict missing dir', e); }
 
 // 9. reconcile 仍全绿（对账真相源 = base；链谱从 topology 读；SKILL.md 成员表已退役，无需对账）
 try {
@@ -379,6 +425,8 @@ try {
   const topo = join(dir, 'test-topology.yaml');
   const tempKbRoot = join(dir, 'kb-root');
   writeFileSync(topo, readFileSync(baseTopologyPath, 'utf-8'), 'utf-8');
+  // writeArtifacts 缺目录优雅降级、不再自动 mkdir：round-trip 需预先模拟「skill 已安装」的目录树。
+  mkdirSync(join(tempKbRoot, 'skills-def', 'kb-routing', 'references'), { recursive: true });
   const code = runChainConfigCli(['add', 'test-chain', '--name', '测试链', '--hops', 'kb-recall,kb-plan'], { topologyPath: topo, kbRoot: tempKbRoot });
   assert.equal(code, 0);
   const updated = parseTopology(topo);

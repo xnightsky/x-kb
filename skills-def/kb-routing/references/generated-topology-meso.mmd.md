@@ -1,5 +1,5 @@
 <!-- GENERATED — 勿手改 -->
-<!-- 真相源: .kb-topology.example.yaml · 再生: x-kb render -->
+<!-- 真相源: .kb-topology.base.yaml · 再生: x-kb render -->
 
 # generated-topology-meso
 

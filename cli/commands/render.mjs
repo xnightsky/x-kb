@@ -18,6 +18,9 @@ import { writeArtifacts } from '../lib/artifacts.mjs';
  * 提交态路由文档的真相源 = base：无显式 topologyPath 时默认渲染 .kb-topology.base.yaml
  * （9 生产 skill，不含 example 的演示节点），与 kb-check-topology 的生成物对账源保持一致。
  *
+ * 写盘目标目录缺失时优雅降级（warn+skip，见 `writeArtifacts`）；默认仍返回 0，
+ * 仅 `--strict` 时把「有生成物被跳过」视为失败。
+ *
  * @param {string[]} args
  * @param {{ topologyPath?: string, kbRoot?: string }} opts
  * @returns {number} 退出码
@@ -41,8 +44,9 @@ export function runRenderCli(args, opts = {}) {
     for (const [relPath, content] of Object.entries(artifacts)) {
       console.log(`--- ${relPath} ---\n${content}`);
     }
-  } else {
-    writeArtifacts(kbRoot, artifacts);
+    return 0;
   }
-  return 0;
+  const { skipped } = writeArtifacts(kbRoot, artifacts);
+  const strict = args.includes('--strict');
+  return strict && skipped.length > 0 ? 1 : 0;
 }

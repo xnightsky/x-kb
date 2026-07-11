@@ -16,6 +16,10 @@ version: 2
 # 调度器节点 id（skills 腿的编排器；不是成员、不是可路由目的地）
 router: kb-routing
 
+# 渲染生成物写盘目录（相对 kb 包根）；被 extends 派生文件继承。
+render:
+  output_dir: skills-def/kb-routing/references
+
 # 抽象 wiring 节点：出现在 chains/edges/scenarios 里但不是成员 skill 也不是调度器
 virtual_nodes:
   - external-sources
