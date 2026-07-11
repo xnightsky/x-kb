@@ -173,9 +173,6 @@ export function runChainConfigCli(args, opts = {}) {
   return 0;
 }
 
-/** 必需 skill 成员（生产真相源 = .kb-topology.base.yaml 的 nodes 段，不受当前编辑文件影响） */
-const MEMBER_SET = new Set(getMemberIds(parseTopology(baseTopologyPath)));
-
 /**
  * 从命令行参数中检测某布尔 flag 是否存在（--flag 即 true）。
  *
@@ -318,7 +315,15 @@ export function runNodeConfigCli(args, opts = {}) {
       console.error(`[kb-cli node rm] id 不存在: ${id}`);
       return 1;
     }
-    if (MEMBER_SET.has(id)) {
+    /** 必需 skill 成员（生产真相源 = .kb-topology.base.yaml 的 nodes 段，不受当前编辑文件影响） */
+    let memberSet;
+    try {
+      memberSet = new Set(getMemberIds(parseTopology(baseTopologyPath)));
+    } catch (e) {
+      console.error(`[kb-cli node rm] 读取基础拓扑文件失败: ${/** @type {Error} */ (e).message}`);
+      return 1;
+    }
+    if (memberSet.has(id)) {
       console.error(`[kb-cli node rm] 拒绝删除必需 skill 成员: ${id}（会破坏校验）`);
       return 1;
     }
