@@ -29,8 +29,8 @@ import {
   getSpectrumChainIds,
   getL0Ids,
   getRequiredHumanGates,
-  MAX_CHAIN_HOPS,
 } from '../cli/domain/kb-topology-validate.mjs';
+import { getLinearChains } from '../cli/domain/kb-topology-resolve.mjs';
 import { readFileSync } from 'node:fs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -55,8 +55,8 @@ try {
 // 2. parseTopology 便捷入口
 try {
   const data = parseTopology();
-  assert.ok(Array.isArray(data.cli.flow.chains) && data.cli.flow.chains.length >= 5);
-  ok(`parseTopology 默认回退返回 ${data.cli.flow.chains.length} 条链谱`);
+  assert.ok(Array.isArray(data.cli.flow.machines) && data.cli.flow.machines.length >= 5);
+  ok(`parseTopology 默认回退返回 ${data.cli.flow.machines.length} 条链谱`);
 } catch (e) { bad('parseTopology', e); }
 
 // 3. 缺失文件回退：missing 标记 + ok:false
@@ -93,7 +93,7 @@ try {
     },
     cli: {
       router: 'kb-routing',
-      flow: { graph: [], chains: [{ id: 'x', hops: ['a', 'b'] }] },
+      flow: { graph: [], machines: [{ id: 'x', initial: 'a', states: { a: { next: 'b' }, b: { final: true } } }] },
       scenarios: [{ id: 's', category: '任务型', label: 'test', signal: 'test', signals: ['test'], route_to: 'kb-recall' }],
     },
   });
@@ -109,7 +109,7 @@ try {
     skills: { worker: { kind: 'script', run: 'echo hi', sub_modes: ['execute'], gates: [{ sub_mode: 'execute' }] } },
     cli: {
       router: 'router',
-      flow: { graph: [], chains: [] },
+      flow: { graph: [], machines: [] },
       scenarios: [{ id: 's', category: '任务型', label: 'test', signal: 'test', signals: ['test'], route_to: 'worker' }],
     },
   });
@@ -124,7 +124,7 @@ try {
     skills: { 'test-prompt': { kind: 'prompt' } },
     cli: {
       router: 'router',
-      flow: { graph: [], chains: [] },
+      flow: { graph: [], machines: [] },
       scenarios: [{ id: 's', category: '任务型', label: 'test', signal: 'test', signals: ['test'], route_to: 'test-prompt' }],
     },
   });
@@ -139,7 +139,7 @@ try {
     skills: { 'test-script': { kind: 'script', gate: true, enforce: 'soft' } },
     cli: {
       router: 'router',
-      flow: { graph: [], chains: [] },
+      flow: { graph: [], machines: [] },
       scenarios: [{ id: 's', category: '任务型', label: 'test', signal: 'test', signals: ['test'], route_to: 'test-script' }],
     },
   });
@@ -154,7 +154,7 @@ try {
     skills: { 'test-gate': { kind: 'script', run: 'echo hi', gate: true } },
     cli: {
       router: 'router',
-      flow: { graph: [], chains: [] },
+      flow: { graph: [], machines: [] },
       scenarios: [{ id: 's', category: '任务型', label: 'test', signal: 'test', signals: ['test'], route_to: 'test-gate' }],
     },
   });
@@ -169,7 +169,7 @@ try {
     skills: { 'test-bad-enforce': { kind: 'script', run: 'echo hi', gate: true, enforce: 'hard' } },
     cli: {
       router: 'router',
-      flow: { graph: [], chains: [] },
+      flow: { graph: [], machines: [] },
       scenarios: [{ id: 's', category: '任务型', label: 'test', signal: 'test', signals: ['test'], route_to: 'test-bad-enforce' }],
     },
   });
@@ -177,14 +177,14 @@ try {
   ok('validateTopologySchema enforce 非法值（hard）报错');
 } catch (e) { bad('schema enforce invalid', e); }
 
-// 17. scenario route_to 引用未知节点报错（scenario.chain 字段已废，多跳改由 route_to 指向 cli.flow.chains）
+// 17. scenario route_to 引用未知节点报错（scenario.chain 字段已废，多跳改由 route_to 指向 cli.flow.machines）
 try {
   const errors = validateTopologySchema({
     version: 2,
     skills: { worker: { kind: 'prompt', payload: 'x' } },
     cli: {
       router: 'router',
-      flow: { graph: [], chains: [] },
+      flow: { graph: [], machines: [] },
       scenarios: [{ id: 's', category: '任务型', label: 'test', signal: 'test', signals: ['test'], route_to: 'nonexistent-node' }],
     },
   });
@@ -202,7 +202,7 @@ try {
     },
     cli: {
       router: 'kb-routing',
-      flow: { graph: [], chains: [{ id: 'x', hops: ['my-prompt', 'my-script'] }] },
+      flow: { graph: [], machines: [{ id: 'x', initial: 'my-prompt', states: { 'my-prompt': { next: 'my-script' }, 'my-script': { final: true } } }] },
       scenarios: [{ id: 's', category: '任务型', label: 'test', signal: 'test', signals: ['test'], route_to: 'my-prompt' }],
     },
   });
@@ -312,7 +312,7 @@ try {
     skills: { worker: { kind: 'prompt', payload: 'x', sub_modes: ['review'], gates: 'bad' } },
     cli: {
       router: 'router',
-      flow: { graph: [], chains: [] },
+      flow: { graph: [], machines: [] },
       scenarios: [{ id: 'work', category: '任务型', label: '工作', signal: 'work', signals: ['work'], route_to: 'worker' }],
     },
   };
@@ -327,12 +327,12 @@ try {
   const real = loadTopology();
   assert.equal(real.ok, true, real.errors.join('; '));
   assert.ok(real.data.skills);
-  const docHealthCheckChain = real.data.cli.flow.chains.find((c) => c.id === 'doc-health-check');
+  const docHealthCheckChain = getLinearChains(real.data).find((c) => c.id === 'doc-health-check');
   assert.ok(docHealthCheckChain, 'doc-health-check 应为真实具名链');
   assert.deepEqual(docHealthCheckChain.hops, ['doc-review', 'health-check']);
   const dir = mkdtempSync(join(tmpdir(), 'kb-topology-diamond-'));
   try {
-    const root = 'version: 2\nskills:\n  root: { kind: prompt, payload: root }\ncli:\n  router: router\n  flow: { graph: [], chains: [{ id: many-chain, hops: [root, virtual] }] }\n  scenarios:\n    - { id: many, category: 任务型, label: many, signal: many, signals: [many], route_to: many-chain }\n';
+    const root = 'version: 2\nskills:\n  root: { kind: prompt, payload: root }\ncli:\n  router: router\n  flow: { graph: [], machines: [{ id: many-chain, initial: root, states: { root: { next: virtual }, virtual: { final: true } } }] }\n  scenarios:\n    - { id: many, category: 任务型, label: many, signal: many, signals: [many], route_to: many-chain }\n';
     writeFileSync(join(dir, 'root.yaml'), root);
     writeFileSync(join(dir, 'left.yaml'), 'extends: ./root.yaml\nskills:\n  left: { kind: prompt, payload: left }\n');
     writeFileSync(join(dir, 'right.yaml'), 'extends: ./root.yaml\nskills:\n  right: { kind: prompt, payload: right }\n');
@@ -340,7 +340,7 @@ try {
     const diamond = loadTopology(join(dir, 'leaf.yaml'));
     assert.equal(diamond.ok, true, diamond.errors.join('; '));
     assert.deepEqual(Object.keys(diamond.data.skills).sort(), ['leaf', 'left', 'right', 'root']);
-    assert.ok(diamond.data.cli.flow.chains.some((c) => c.id === 'many-chain'));
+    assert.ok(diamond.data.cli.flow.machines.some((c) => c.id === 'many-chain'));
   } finally { rmSync(dir, { recursive: true, force: true }); }
   ok('loadTopology 真实 example 数据完整 + extends diamond 展开节点齐全（双桶）');
 } catch (e) { bad('load topology migration expansion', e); }
@@ -352,22 +352,19 @@ try {
     skills: { worker: { kind: 'prompt', payload: 'x', sub_modes: ['review'], gates: [{ sub_mode: 'review', enforce: 'soft', note: 'x' }] } },
     cli: {
       router: 'router',
-      flow: { graph: [{ from: 'router', to: 'skills', kind: 'dispatch' }, { from: 'worker', to: 'virtual', kind: 'handoff' }], chains: [{ id: 'named', hops: ['worker', 'virtual'] }] },
+      flow: { graph: [{ from: 'router', to: 'skills', kind: 'dispatch' }, { from: 'worker', to: 'virtual', kind: 'handoff' }], machines: [{ id: 'named', initial: 'worker', states: { worker: { next: 'virtual' }, virtual: { final: true } } }] },
       scenarios: [{ id: 'virtual', category: '任务型', label: '虚拟', signal: 'virtual', signals: ['virtual'], route_to: 'virtual' }],
     },
   };
   assert.deepEqual(validateTopologySchema(valid), []);
   assert.ok(validateTopologySchema({ version: 2, skills: {} }).some((e) => e.includes('cli')));
-  assert.ok(validateTopologySchema({ ...valid, cli: { router: 'router', flow: {}, scenarios: [] } }).some((e) => e.includes('chains 或 machines')));
+  assert.ok(validateTopologySchema({ ...valid, cli: { router: 'router', flow: {}, scenarios: [] } }).some((e) => e.includes('machines')));
   assert.ok(validateTopologySchema({ ...valid, cli: { ...valid.cli, scenarios: [{ id: 'bad', category: '短路型', label: 'bad', signals: ['bad'], route_to: 'worker' }] } }).some((e) => e.includes('短路型')));
   assert.ok(validateTopologySchema({ ...valid, cli: { ...valid.cli, scenarios: [{ id: 'bad', category: '任务型', label: 'bad', signal: 'bad', signals: ['bad'], route_to: 'skip' }] } }).some((e) => e.includes('skip')));
   assert.ok(validateTopologySchema({ ...valid, cli: { ...valid.cli, scenarios: [{ id: 'bad', category: '任务型', label: 'bad', signal: 'bad', signals: ['bad'], route_to: 'router' }] } }).some((e) => e.includes('route_to')));
   for (const id of ['router', 'skip', 'skills']) {
     assert.ok(validateTopologySchema({ ...valid, skills: { [id]: { kind: 'prompt', payload: 'x' } } }).some((e) => e.includes('保留 id')));
-    assert.ok(validateTopologySchema({ ...valid, cli: { ...valid.cli, flow: { ...valid.cli.flow, chains: [{ id, hops: ['worker', 'virtual'] }] } } }).some((e) => e.includes('保留 id')));
   }
-  assert.ok(validateTopologySchema({ ...valid, cli: { ...valid.cli, flow: { ...valid.cli.flow, chains: [{ id: 'worker', hops: ['worker', 'virtual'] }] } } }).some((e) => e.includes('碰撞')));
-  assert.ok(validateTopologySchema({ ...valid, cli: { ...valid.cli, flow: { ...valid.cli.flow, chains: [{ id: 'virtual', hops: ['worker', 'virtual'] }] } } }).some((e) => e.includes('直接 hop')));
   ok('validateTopologySchema 覆盖双桶结构、短路与命名空间');
 } catch (e) { bad('schema double bucket matrix', e); }
 
@@ -375,7 +372,7 @@ try {
 try {
   const dir = mkdtempSync(join(tmpdir(), 'kb-topology-modern-extends-'));
   try {
-    const modern = (id) => `version: 2\nskills:\n  ${id}: { kind: prompt, payload: ${id} }\ncli:\n  router: router\n  flow: { graph: [], chains: [] }\n  scenarios: []\n`;
+    const modern = (id) => `version: 2\nskills:\n  ${id}: { kind: prompt, payload: ${id} }\ncli:\n  router: router\n  flow: { graph: [], machines: [] }\n  scenarios: []\n`;
     writeFileSync(join(dir, 'root.yaml'), modern('root'));
     writeFileSync(join(dir, 'single.yaml'), 'extends: ./root.yaml\nskills:\n  single: { kind: prompt, payload: single }\n');
     writeFileSync(join(dir, 'left.yaml'), 'extends: ./root.yaml\nskills:\n  left: { kind: prompt, payload: left }\n');
@@ -385,14 +382,14 @@ try {
     assert.equal(single.ok, true, single.errors.join('; '));
     assert.deepEqual(Object.keys(single.data.skills).sort(), ['root', 'single']);
     assert.equal(single.data.cli.router, 'router');
-    assert.deepEqual(single.data.cli.flow, { graph: [], chains: [] });
+    assert.deepEqual(single.data.cli.flow, { graph: [], machines: [] });
     assert.deepEqual(single.data.cli.scenarios, []);
-    for (const key of ['nodes', 'edges', 'chains', 'scenarios']) assert.equal(key in single.data, false);
+    for (const key of ['nodes', 'edges', 'scenarios']) assert.equal(key in single.data, false);
     const diamond = loadTopology(join(dir, 'diamond.yaml'));
     assert.equal(diamond.ok, true, diamond.errors.join('; '));
     assert.deepEqual(Object.keys(diamond.data.skills).sort(), ['leaf', 'left', 'right', 'root']);
     assert.equal(diamond.data.cli.router, 'router');
-    assert.deepEqual(diamond.data.cli.flow, { graph: [], chains: [] });
+    assert.deepEqual(diamond.data.cli.flow, { graph: [], machines: [] });
     assert.deepEqual(diamond.data.cli.scenarios, []);
   } finally { rmSync(dir, { recursive: true, force: true }); }
   ok('loadTopology 纯双桶 single/list/diamond 不制造 legacy 键');
@@ -400,7 +397,8 @@ try {
 
 
 // N+12. validateTopologyExtended 迁移后须从 skills/cli 双桶读取（纯 bucket fixture，无 legacy 镜像）
-// 覆盖：跳数硬上限、未知 hop 节点、scenario route_to 未知成员、chain id 冲突负例、router 自身作为 route_to 被拒绝。
+// 覆盖：scenario route_to 未知成员、router 自身作为 route_to 被拒绝。
+// （MAX_CHAIN_HOPS/chain id 冲突/chains 未知 hop 特性已随 chains 整体下线，machine 等价负例见 N+29/N+39。）
 try {
   const bucketOnly = {
     version: 2,
@@ -414,11 +412,7 @@ try {
       router: 'kb-routing',
       flow: {
         graph: [{ from: 'kb-routing', to: 'kb-recall', kind: 'dispatch' }],
-        chains: [
-          { id: 'too-long', hops: new Array(MAX_CHAIN_HOPS + 1).fill('kb-recall') },
-          { id: 'too-long', hops: ['kb-recall', 'kb-recall'] }, // 重复 id（冲突负例）
-          { id: 'unknown-hop', hops: ['kb-recall', 'kb-nonexistent-skill'] },
-        ],
+        machines: [{ id: 'm-basic', initial: 'kb-recall', states: { 'kb-recall': { final: true } } }],
       },
       scenarios: [
         { id: 'bad-route', category: '任务型', label: 'bad', signal: 'bad', signals: ['bad'], route_to: 'kb-nonexistent-skill' },
@@ -427,30 +421,27 @@ try {
     },
   };
   const errors = validateTopologyExtended(bucketOnly);
-  assert.ok(errors.some((e) => e.includes('硬上限')), '应从 cli.flow.chains 读出跳数硬上限');
-  assert.ok(errors.some((e) => e.includes('未知节点')), '应从 cli.flow.chains 读出未知 hop 节点');
   assert.ok(errors.some((e) => e.includes('bad-route') && e.includes('route_to 未知成员')), '应从 cli.scenarios 读出未知 route_to 成员');
-  assert.ok(errors.some((e) => e.includes('id 重复')), 'chain id 冲突负例应被拒绝');
   assert.ok(errors.some((e) => e.includes('router-target') && e.includes('route_to')), 'router 自身作为 route_to 应被拒绝（schema 层）');
   assert.ok(!errors.some((e) => e.includes('route_to 未知成员: kb-routing')), 'extended 层不得对 router 目标重复报未知成员');
   ok('validateTopologyExtended 迁移后从 skills/cli 双桶读取（无 legacy 镜像）');
 } catch (e) { bad('validateTopologyExtended bucket-only', e); }
 
-// N+13. getSpectrumChainIds 迁移后从 cli.flow.chains 读取（无 legacy chains 镜像）
+// N+13. getSpectrumChainIds 迁移后从 cli.flow.machines 的 spectrum 字段读取（无 legacy chains 镜像）
 try {
   const bucketOnly = {
     cli: {
       flow: {
-        chains: [
-          { id: 'alpha', source: '链谱 3' },
-          { id: 'beta', source: '链谱 1' },
+        machines: [
+          { id: 'alpha', spectrum: 3, initial: 's', states: { s: { final: true } } },
+          { id: 'beta', spectrum: 1, initial: 's', states: { s: { final: true } } },
         ],
       },
     },
   };
   const spectrum = getSpectrumChainIds(bucketOnly);
   assert.deepEqual(spectrum, [{ num: 1, id: 'beta' }, { num: 3, id: 'alpha' }]);
-  ok('getSpectrumChainIds 迁移后读 cli.flow.chains（排序正确）');
+  ok('getSpectrumChainIds 迁移后读 cli.flow.machines spectrum 字段（排序正确）');
 } catch (e) { bad('getSpectrumChainIds bucket-only', e); }
 
 // N+14. getL0Ids 迁移后从 cli.scenarios 过滤短路型（无 legacy l0_short_circuit 镜像）
@@ -495,8 +486,8 @@ try {
   ok('getRequiredHumanGates 迁移后摊平 skills.*.gates，接口 {skill,stage} 不变');
 } catch (e) { bad('getRequiredHumanGates bucket-only', e); }
 
-// N+16. validateTopologyExtended chains hop 合法性须逐链自排除（而非整体禁用 chains 贡献）：
-// 虚拟 hop 若只在其它链声明，当前链引用它仍应合法；同时既有单链自证清白负例须继续报错。
+// N+16. validateTopologyExtended machines state key 合法性须逐 machine 自排除（而非整体禁用 machines 贡献）：
+// 虚拟 state 若只在其它 machine 声明，当前 machine 引用它仍应合法；同时既有单 machine 自证清白负例须继续报错。
 try {
   const bucketOnly = {
     version: 2,
@@ -508,26 +499,26 @@ try {
       router: 'kb-routing',
       flow: {
         graph: [],
-        chains: [
-          // kb-virtualhop 只在此链声明，未注册为 skill、未出现在 graph；chain-2 跨链引用它仍应合法。
-          { id: 'chain-1', hops: ['kb-recall', 'kb-virtualhop'] },
-          { id: 'chain-2', hops: ['kb-plan', 'kb-virtualhop'] },
-          // 对照组：单链自证清白负例（无其它链/graph 声明）仍须报未知节点。
-          { id: 'chain-solo-unknown', hops: ['kb-recall', 'kb-nonexistent-skill'] },
+        machines: [
+          // kb-virtualhop 只在此 machine 声明，未注册为 skill、未出现在 graph；machine-2 跨 machine 引用它仍应合法。
+          { id: 'machine-1', initial: 'kb-recall', states: { 'kb-recall': { next: 'kb-virtualhop' }, 'kb-virtualhop': { final: true } } },
+          { id: 'machine-2', initial: 'kb-plan', states: { 'kb-plan': { next: 'kb-virtualhop' }, 'kb-virtualhop': { final: true } } },
+          // 对照组：单 machine 自证清白负例（无其它 machine/graph 声明）仍须报未知节点。
+          { id: 'machine-solo-unknown', initial: 'kb-recall', states: { 'kb-recall': { next: 'kb-nonexistent-skill' }, 'kb-nonexistent-skill': { final: true } } },
         ],
       },
       scenarios: [],
     },
   };
   const errors = validateTopologyExtended(bucketOnly);
-  assert.ok(!errors.some((e) => e.includes('chain-2') && e.includes('未知节点')), 'chain-2 跨链引用 chain-1 声明的虚拟 hop 不应报未知节点');
-  assert.ok(!errors.some((e) => e.includes('chain-1') && e.includes('未知节点')), 'chain-1 自身声明的虚拟 hop 也不应报未知节点');
-  assert.ok(errors.some((e) => e.includes('chain-solo-unknown') && e.includes('未知节点') && e.includes('kb-nonexistent-skill')), '单链自证清白负例仍应报未知节点');
-  ok('validateTopologyExtended chains hop 合法性逐链自排除（跨链虚拟 hop 合法，单链自证清白仍报错）');
-} catch (e) { bad('validateTopologyExtended chains per-chain self-exclusion', e); }
+  assert.ok(!errors.some((e) => e.includes('machine-2') && e.includes('未知节点')), 'machine-2 跨 machine 引用 machine-1 声明的虚拟 state 不应报未知节点');
+  assert.ok(!errors.some((e) => e.includes('machine-1') && e.includes('未知节点')), 'machine-1 自身声明的虚拟 state 也不应报未知节点');
+  assert.ok(errors.some((e) => e.includes('machine-solo-unknown') && e.includes('未知节点') && e.includes('kb-nonexistent-skill')), '单 machine 自证清白负例仍应报未知节点');
+  ok('validateTopologyExtended machines state key 合法性逐 machine 自排除（跨 machine 虚拟 state 合法，单 machine 自证清白仍报错）');
+} catch (e) { bad('validateTopologyExtended machines per-machine self-exclusion', e); }
 
 // edges（cli.flow.graph）逐边自排除/重复坏边担保等校验用例已随 L2「删跨成员协作边」整体移除：
-// graph 段已下线，micro 图改为纯 router 分发扇出 + 闸门，虚拟节点仅从 chains.hops 推导。
+// graph 段已下线，micro 图改为纯 router 分发扇出 + 闸门，虚拟节点仅从 machines.states 推导。
 
 // N+18. Task 5 Step3 护栏：直接 parse 原始 .kb-topology.base.yaml / .kb-topology.example.yaml
 // （不走 extends 展开），断言末态根键与禁止旧结构残留。
@@ -557,7 +548,7 @@ try {
 
 // N+19. 残留扫描：cli/**/*.mjs 与根 .kb-topology*.yaml 禁止残留迁移垫片与旧结构 token。
 // 只禁旧结构专属、无歧义的 token——不裸禁 .nodes/.edges/.router/.scenarios 等子串，
-// 避免误杀 cli.router / cli.flow.chains / cli.scenarios / skills.*.gates 等合法双桶新词。
+// 避免误杀 cli.router / cli.flow.machines / cli.scenarios / skills.*.gates 等合法双桶新词。
 // 白名单：本文件自身（含 forbidden token 字面量）与 docs/** 不参与扫描（扫描范围本就只含 cli/ 与根 yaml，天然不覆盖 tests/、docs/）。
 try {
   const FORBIDDEN_TOKENS = [
@@ -595,8 +586,8 @@ try {
     }
     // scenario 内联 chain: 字段的对象/数组字面量形态——`chain:` 紧跟 `[`/`{`。
     // 属性访问 state.chain、标识符值 chain: chainInfo、JSDoc 类型 {chain: any[]} 均不满足此形态，零误报；
-    // 而 kb-flow.mjs/kb-topology-chains.mjs/kb-topology-attention.mjs 的合法 state.chain 用法与
-    // kb-topology-resolve.mjs 的 chain.hops 展开也不含 `chain:` 紧跟 `[`/`{`，不受影响。
+    // 而 kb-flow.mjs/kb-topology-chains.mjs/kb-topology-attention.mjs 的合法 state.chain 用法
+    // 也不含 `chain:` 紧跟 `[`/`{`，不受影响。
     if (/\bchain:\s*[[{]/.test(content)) hits.push(`${file}: 残留 scenario.chain 内联字面量（chain: [ 或 chain: {）`);
   }
   for (const file of yamlFiles) {
@@ -604,7 +595,7 @@ try {
     for (const token of FORBIDDEN_TOKENS) {
       if (content.includes(token)) hits.push(`${file}: 残留 token「${token}」`);
     }
-    // scenario.chain 单数字段（旧多跳表达）——单数词边界，不误杀复数 cli.flow.chains。
+    // scenario.chain 单数字段（旧多跳表达）——单数词边界，不误杀 chainsDoc 等合法复数标识符。
     if (/\bchain:\s*\n/.test(content)) hits.push(`${file}: 残留 scenario.chain 字段（chain:）`);
   }
   assert.deepEqual(hits, [], `发现旧结构残留：\n${hits.join('\n')}`);
@@ -619,7 +610,6 @@ try {
     cli: {
       router: 'router',
       flow: {
-        chains: [],
         machines: [
           {
             id: 'tech-selection',
@@ -650,7 +640,6 @@ try {
     cli: {
       router: 'router',
       flow: {
-        chains: [],
         machines: [
           {
             id: 'conflict-remediation',
@@ -685,7 +674,7 @@ try {
 try {
   const errors = validateTopologySchema({
     version: 2, skills: {},
-    cli: { router: 'router', flow: { chains: [], machines: [{ id: 'm1', states: { a: { final: true } } }] }, scenarios: [] },
+    cli: { router: 'router', flow: { machines: [{ id: 'm1', states: { a: { final: true } } }] }, scenarios: [] },
   });
   assert.ok(errors.some((e) => e.includes('缺少 initial')));
   ok('validateTopologySchema machines 缺 initial 报错');
@@ -695,7 +684,7 @@ try {
 try {
   const errors = validateTopologySchema({
     version: 2, skills: {},
-    cli: { router: 'router', flow: { chains: [], machines: [{ id: 'm1', initial: 'nope', states: { a: { final: true } } }] }, scenarios: [] },
+    cli: { router: 'router', flow: { machines: [{ id: 'm1', initial: 'nope', states: { a: { final: true } } }] }, scenarios: [] },
   });
   assert.ok(errors.some((e) => e.includes('initial') && e.includes('不在 states 中')));
   ok('validateTopologySchema machines initial 不在 states 中报错');
@@ -708,7 +697,6 @@ try {
     cli: {
       router: 'router',
       flow: {
-        chains: [],
         machines: [{
           id: 'm1', initial: 'a',
           states: { a: { next: 'b', branches: [{ when: 'x', next: 'b' }] }, b: { final: true } },
@@ -725,7 +713,7 @@ try {
 try {
   const errors = validateTopologySchema({
     version: 2, skills: {},
-    cli: { router: 'router', flow: { chains: [], machines: [{ id: 'm1', initial: 'a', states: { a: {} } }] }, scenarios: [] },
+    cli: { router: 'router', flow: { machines: [{ id: 'm1', initial: 'a', states: { a: {} } }] }, scenarios: [] },
   });
   assert.ok(errors.some((e) => e.includes('须恰为 next / branches / final 之一')));
   ok('validateTopologySchema machines state 三态都无报错');
@@ -737,7 +725,7 @@ try {
     version: 2, skills: {},
     cli: {
       router: 'router',
-      flow: { chains: [], machines: [{ id: 'm1', initial: 'a', states: { a: { branches: [{ next: 'b' }] }, b: { final: true } } }] },
+      flow: { machines: [{ id: 'm1', initial: 'a', states: { a: { branches: [{ next: 'b' }] }, b: { final: true } } }] },
       scenarios: [],
     },
   });
@@ -751,7 +739,7 @@ try {
     version: 2, skills: {},
     cli: {
       router: 'router',
-      flow: { chains: [], machines: [{ id: 'm1', initial: 'a', states: { a: { branches: [{ when: 'x' }] } } }] },
+      flow: { machines: [{ id: 'm1', initial: 'a', states: { a: { branches: [{ when: 'x' }] } } }] },
       scenarios: [],
     },
   });
@@ -763,7 +751,7 @@ try {
 try {
   const errors = validateTopologySchema({
     version: 2, skills: {},
-    cli: { router: 'router', flow: { chains: [], machines: [{ id: 'router', initial: 'a', states: { a: { final: true } } }] }, scenarios: [] },
+    cli: { router: 'router', flow: { machines: [{ id: 'router', initial: 'a', states: { a: { final: true } } }] }, scenarios: [] },
   });
   assert.ok(errors.some((e) => e.includes('为保留 id')));
   ok('validateTopologySchema machines id 撞保留 id 报错');
@@ -776,7 +764,6 @@ try {
     cli: {
       router: 'router',
       flow: {
-        chains: [],
         machines: [
           { id: 'dup', initial: 'a', states: { a: { final: true } } },
           { id: 'dup', initial: 'b', states: { b: { final: true } } },
@@ -796,7 +783,7 @@ try {
     version: 2, skills: {},
     cli: {
       router: 'router',
-      flow: { chains: [], machines: [{ id: 'm1', initial: 'some-virtual', states: { 'some-virtual': { final: true } } }] },
+      flow: { machines: [{ id: 'm1', initial: 'some-virtual', states: { 'some-virtual': { final: true } } }] },
       scenarios: [],
     },
   };
@@ -804,33 +791,15 @@ try {
   ok('getVirtualNodes 含 machines 的 topology 纳入 state key 虚拟节点');
 } catch (e) { bad('getVirtualNodes machines', e); }
 
-// N+31. 并存：合法 chains 与合法 machines 同时存在 → schema 通过（0 错误）
-try {
-  const errors = validateTopologySchema({
-    version: 2,
-    skills: { worker: { kind: 'prompt', payload: 'x' } },
-    cli: {
-      router: 'router',
-      flow: {
-        chains: [{ id: 'c1', hops: ['worker', 'virtual-hop'] }],
-        machines: [{ id: 'm1', initial: 'worker', states: { worker: { final: true } } }],
-      },
-      scenarios: [{ id: 's', category: '任务型', label: 'test', signal: 'test', signals: ['test'], route_to: 'worker' }],
-    },
-  });
-  assert.equal(errors.length, 0, errors.join('; '));
-  ok('validateTopologySchema chains 与 machines 并存合法通过');
-} catch (e) { bad('chains and machines coexist', e); }
-
-// N+32. cli.flow 两者皆缺（无 chains 无 machines）报错
+// N+32. cli.flow.machines 缺失报错（machines-only 终态：chains 已整体下线，不再有「两皆缺」并存判定）
 try {
   const errors = validateTopologySchema({
     version: 2, skills: {},
     cli: { router: 'router', flow: {}, scenarios: [] },
   });
-  assert.ok(errors.some((e) => e.includes('chains 或 machines')));
-  ok('validateTopologySchema cli.flow 两者皆缺报错');
-} catch (e) { bad('flow both missing', e); }
+  assert.ok(errors.some((e) => e.includes('machines 必填')));
+  ok('validateTopologySchema cli.flow.machines 缺失报错');
+} catch (e) { bad('flow machines missing', e); }
 
 // N+33. validateTopologyExtended machines 正例1：线性 machine（真实 member skill id）0 相关错误
 try {
@@ -969,28 +938,6 @@ try {
   ok('validateTopologyExtended machines state key 未知节点报错');
 } catch (e) { bad('machines extended unknown state key', e); }
 
-// N+40. 并存不回归：合法 chains 与合法 machines 同时存在，validateTopologyExtended 0 错误
-try {
-  const data = {
-    version: 2,
-    skills: {
-      'kb-recall': { kind: 'skill', ref: 'kb-recall', responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [] },
-      'kb-plan': { kind: 'skill', ref: 'kb-plan', responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [] },
-    },
-    cli: {
-      router: 'kb-routing',
-      flow: {
-        chains: [{ id: 'c1', hops: ['kb-recall', 'kb-plan'] }],
-        machines: [{ id: 'm1', initial: 'kb-recall', states: { 'kb-recall': { next: 'kb-plan' }, 'kb-plan': { final: true } } }],
-      },
-      scenarios: [{ id: 's', category: '任务型', label: 'test', signal: 'test', signals: ['test'], route_to: 'kb-recall' }],
-    },
-  };
-  const errors = validateTopologyExtended(data);
-  assert.equal(errors.length, 0, errors.join('; '));
-  ok('validateTopologyExtended chains 与 machines 并存 0 错误（无回归）');
-} catch (e) { bad('machines extended coexist with chains no regression', e); }
-
 // N+41. Task 1.4b：schema 校验 state.node 别名字段——非字符串报错，正确别名 0 错误
 try {
   const validAlias = {
@@ -1002,7 +949,6 @@ try {
     cli: {
       router: 'kb-routing',
       flow: {
-        chains: [],
         machines: [{
           id: 'm-alias', initial: 'kb-recall',
           states: {
@@ -1036,7 +982,6 @@ try {
     cli: {
       router: 'kb-routing',
       flow: {
-        chains: [],
         machines: [{
           id: 'm-alias-virtual', initial: 'kb-plan',
           states: {

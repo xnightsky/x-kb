@@ -102,7 +102,7 @@ export function renderMicroMermaid(topology) {
 }
 
 /**
- * 渲染链谱图（topology.cli.flow.chains）。
+ * 渲染链谱图（topology.cli.flow.machines 线性投影）。
  *
  * @param {object} topology
  * @returns {string}

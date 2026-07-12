@@ -96,110 +96,115 @@ cli:
     output_dir: skills-def/kb-routing/references
 
   flow:
-    chains:
+    machines:
       - id: tech-selection
         name: 技术选型
-        source: skills-def/kb-routing/SKILLS.md 常见组合
-        hops:
-          - kb-recall
-          - external-sources
-          - comparison-matrix
-          - kb-plan
+        initial: kb-recall
+        states:
+          kb-recall: { next: external-sources }
+          external-sources: { next: comparison-matrix }
+          comparison-matrix: { next: kb-plan }
+          kb-plan: { final: true }
 
       - id: library-development
         name: 库开发
-        source: skills-def/kb-routing/SKILLS.md 常见组合
-        hops:
-          - kb-recall
-          - kb-ext-deepwiki
-          - kb-ext-context7
-          - business-implement
+        initial: kb-recall
+        states:
+          kb-recall: { next: kb-ext-deepwiki }
+          kb-ext-deepwiki: { next: kb-ext-context7 }
+          kb-ext-context7: { next: business-implement }
+          business-implement: { final: true }
 
       - id: spike
         name: Spike
-        source: skills-def/kb-routing/SKILLS.md 常见组合
-        hops:
-          - kb-websearch
-          - kb-plan
+        initial: kb-websearch
+        states:
+          kb-websearch: { next: kb-plan }
+          kb-plan: { final: true }
 
       - id: capability-roadmap
         name: 能力规划
-        source: skills-def/kb-routing/SKILLS.md 常见组合
-        hops:
-          - external-sources
-          - kb-plan
+        initial: external-sources
+        states:
+          external-sources: { next: kb-plan }
+          kb-plan: { final: true }
 
       - id: conflict-remediation
         name: 冲突处理
-        source: skills-def/kb-routing/SKILLS.md 常见组合
-        hops:
-          - kb-doctor
-          - kb-curate
+        initial: kb-doctor
+        states:
+          kb-doctor: { next: kb-curate }
+          kb-curate: { final: true }
 
       - id: deep-research
         name: 深度调研
-        source: skills-def/kb-routing/SKILLS.md 常见组合
-        hops:
-          - kb-recall
-          - external-sources-cross
-          - persist
+        initial: kb-recall
+        states:
+          kb-recall: { next: external-sources-cross }
+          external-sources-cross: { next: persist }
+          persist: { final: true }
 
       - id: third-party-integration
         name: 接入第三方依赖/上游能力
-        source: skills-def/kb-routing/references/routing-topology-and-chains.md 链谱 1
-        hops:
-          - kb-recall
-          - kb-ext-context7
-          - business-implement
-          - kb-websearch
-          - kb-plan
+        spectrum: 1
+        initial: kb-recall
+        states:
+          kb-recall: { next: kb-ext-context7 }
+          kb-ext-context7: { next: business-implement }
+          business-implement: { next: kb-websearch }
+          kb-websearch: { next: kb-plan }
+          kb-plan: { final: true }
 
       - id: defect-remediation
         name: 缺陷治理
-        source: skills-def/kb-routing/references/routing-topology-and-chains.md 链谱 2
-        hops:
-          - kb-recall
-          - kb-websearch
-          - kb-plan
-          - business-fix
-          - kb-plan
+        spectrum: 2
+        initial: kb-recall
+        states:
+          kb-recall: { next: kb-websearch }
+          kb-websearch: { next: kb-plan }
+          kb-plan: { next: business-fix }
+          business-fix: { next: kb-plan-reprise }
+          kb-plan-reprise: { node: kb-plan, final: true }
 
       - id: tech-selection-spike
         name: 技术选型嵌套 spike（comparison 全谱）
-        source: skills-def/kb-routing/references/routing-topology-and-chains.md 链谱 3
-        hops:
-          - kb-recall
-          - kb-websearch
-          - kb-ext-deepwiki
-          - business-spike
-          - comparison-matrix
-          - kb-plan
+        spectrum: 3
+        initial: kb-recall
+        states:
+          kb-recall: { next: kb-websearch }
+          kb-websearch: { next: kb-ext-deepwiki }
+          kb-ext-deepwiki: { next: business-spike }
+          business-spike: { next: comparison-matrix }
+          comparison-matrix: { next: kb-plan }
+          kb-plan: { final: true }
 
       - id: kb-maintenance-loop
         name: KB 维护环
-        source: skills-def/kb-routing/references/routing-topology-and-chains.md 链谱 4
-        hops:
-          - kb-doctor
-          - kb-curate
-          - kb-plan
+        spectrum: 4
+        initial: kb-doctor
+        states:
+          kb-doctor: { next: kb-curate }
+          kb-curate: { next: kb-plan }
+          kb-plan: { final: true }
 
       - id: large-refactor
         name: 大型重构/改造
-        source: skills-def/kb-routing/references/routing-topology-and-chains.md 链谱 5
-        hops:
-          - kb-recall
-          - kb-websearch
-          - kb-plan
-          - business-implement
-          - kb-plan
+        spectrum: 5
+        initial: kb-recall
+        states:
+          kb-recall: { next: kb-websearch }
+          kb-websearch: { next: kb-plan }
+          kb-plan: { next: business-implement }
+          business-implement: { next: kb-plan-reprise }
+          kb-plan-reprise: { node: kb-plan, final: true }
 
       - id: recall-external-plan
         name: recall → 外部源 → plan
-        source: skills-def/kb-routing 决策表 + 共享协议
-        hops:
-          - kb-recall
-          - external-sources
-          - kb-plan
+        initial: kb-recall
+        states:
+          kb-recall: { next: external-sources }
+          external-sources: { next: kb-plan }
+          kb-plan: { final: true }
 
   scenarios:
     - id: mechanical

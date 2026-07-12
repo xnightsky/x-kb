@@ -9,15 +9,6 @@
 import { validateTopologySchema, getVirtualNodes, getRouterId } from '../lib/kb-topology.mjs';
 import { getLinearChains } from './kb-topology-resolve.mjs';
 
-/** 学 GH Actions：单链最大跳数（workflow 嵌套深度类比） */
-export const MAX_CHAIN_HOPS = 20;
-
-/** 链谱条目总数硬上限 */
-export const MAX_CHAINS = 50;
-
-/** 链内相邻重复 hop 视为自环（禁止） */
-export const FORBID_ADJACENT_DUPLICATE_HOPS = true;
-
 /** machine 条目总数硬上限 */
 export const MAX_MACHINES = 50;
 
@@ -54,43 +45,7 @@ export function validateTopologyExtended(data) {
   const memberSet = new Set(Object.keys(/** @type {Record<string, unknown>} */ (root.skills ?? {})));
   const cli = /** @type {Record<string, any>} */ (root.cli ?? {});
 
-  const chains = cli.flow?.chains;
-  if (Array.isArray(chains)) {
-    if (chains.length > MAX_CHAINS) {
-      errors.push(`chains 条目数 ${chains.length} 超过硬上限 ${MAX_CHAINS}`);
-    }
-    for (const c of chains) {
-      const id = c?.id ?? '?';
-      const hops = c?.hops;
-      if (!Array.isArray(hops)) continue;
-      // hop 合法性须排除候选链自身对 virtualSet 的自证清白：getVirtualNodes 会把 cli.flow.chains
-      // 的全部 hops 也计入扫描源，若直接拿它验证同一批 chains，「未知 hop」检测对被检验对象恒真。
-      // 逐链自排除（而非整体禁用 chains 贡献）：只剔除当前链自己，其它链声明的合法虚拟 hop 仍受信任，
-      // 从而既堵住「链拿自身 hop 自证清白」，又保留「虚拟节点可仅由 chains 声明」这条既有契约。
-      const chainVirtualSet = getVirtualNodes({
-        ...root,
-        cli: { ...cli, flow: { graph: cli.flow?.graph ?? [], chains: chains.filter((o) => o.id !== c.id) } },
-      });
-      if (hops.length > MAX_CHAIN_HOPS) {
-        errors.push(`chains.${id} 跳数 ${hops.length} 超过硬上限 ${MAX_CHAIN_HOPS}`);
-      }
-      for (let i = 0; i < hops.length; i++) {
-        const hop = hops[i];
-        if (typeof hop !== 'string') {
-          errors.push(`chains.${id} hops[${i}] 必须是字符串`);
-          continue;
-        }
-        if (!isValidHopNode(hop, memberSet, chainVirtualSet)) {
-          errors.push(`chains.${id} hops[${i}] 未知节点: ${hop}`);
-        }
-        if (FORBID_ADJACENT_DUPLICATE_HOPS && i > 0 && hops[i] === hops[i - 1]) {
-          errors.push(`chains.${id} hops[${i}] 与前一跳相同（自环）: ${hop}`);
-        }
-      }
-    }
-  }
-
-  // machines（statechart）图语义校验：引用完整、可达性、终止性。与 chains 校验并存，互不干扰。
+  // machines（statechart）图语义校验：引用完整、可达性、终止性。
   // schema 层（kb-topology.mjs validateTopologySchema）已保证结构形状（三态互斥、initial 存在、
   // initial 是字符串等），本块只做「跑得通」层面的图语义检查。
   const machines = cli.flow?.machines;

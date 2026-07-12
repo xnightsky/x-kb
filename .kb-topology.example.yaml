@@ -23,13 +23,13 @@ skills:
 
 cli:
   flow:
-    chains:
+    machines:
       - id: doc-health-check
         name: 文档健康检查（示例）
-        source: .kb-topology.example.yaml 示例多跳场景
-        hops:
-          - doc-review
-          - health-check
+        initial: doc-review
+        states:
+          doc-review: { next: health-check }
+          health-check: { final: true }
 
   scenarios:
     - id: doc-health-check

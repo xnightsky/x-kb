@@ -26,9 +26,6 @@ export function getVirtualNodes(topology) {
   const skills = new Set(Object.keys(topology?.skills ?? {}));
   const router = getRouterId(topology);
   const nodes = new Set();
-  for (const chain of topology?.cli?.flow?.chains ?? []) {
-    for (const hop of chain?.hops ?? []) nodes.add(hop);
-  }
   for (const machine of topology?.cli?.flow?.machines ?? []) {
     for (const [key, st] of Object.entries(machine?.states ?? {})) {
       // effective node = state.node ?? key：state 是流程位置（key 唯一），node 是它运行的 skill。
@@ -187,22 +184,10 @@ export function validateTopologySchema(data) {
 
   const cli = /** @type {Record<string, any>} */ (root.cli ?? {});
   if (!cli.router) errors.push('cli.router 必填');
-  const hasChainsArray = Array.isArray(cli.flow?.chains);
-  const hasMachinesArray = Array.isArray(cli.flow?.machines);
-  if (!cli.flow || (!hasChainsArray && !hasMachinesArray)) {
-    // 并存期：chains 或 machines 至少一个为数组即可；两者都缺/都非数组才报错。
-    errors.push('cli.flow 须含 chains 或 machines 数组');
+  if (!cli.flow || !Array.isArray(cli.flow.machines)) {
+    errors.push('cli.flow.machines 必填且须为数组');
   }
   if (!Array.isArray(cli.scenarios)) errors.push('cli.scenarios 必填且须为数组');
-  const chainIds = new Set();
-  for (const c of cli.flow?.chains ?? []) {
-      if (!c?.id) errors.push('cli.flow.chains 条目缺少 id');
-      else if (chainIds.has(c.id)) errors.push(`cli.flow.chains id 重复: ${c.id}`);
-      else chainIds.add(c.id);
-      if (!Array.isArray(c?.hops) || c.hops.length < 2) {
-        errors.push(`cli.flow.chains.${c?.id ?? '?'} hops 必须 ≥2 跳`);
-      }
-  }
   const skillIds = new Set(Object.keys(/** @type {Record<string, unknown>} */ (skills ?? {})));
   const router = getRouterId(root);
   const reserved = new Set([router, 'skip', 'skills']);
@@ -210,10 +195,6 @@ export function validateTopologySchema(data) {
   const virtual = getVirtualNodes(root);
   virtual.delete(router);
   const directHops = new Set([...skillIds, ...virtual]);
-  for (const id of chainIds) {
-    if (reserved.has(id)) errors.push(`chain id ${id} 为保留 id`);
-    if (directHops.has(id)) errors.push(`chain id ${id} 与直接 hop id 碰撞`);
-  }
 
   // machines（statechart）结构校验——本层只查结构形状（三态互斥/非空/引用形状），
   // 不做可达性/终止性/引用目标存在性深层校验（Task 1.2 负责）。
@@ -225,7 +206,6 @@ export function validateTopologySchema(data) {
     else machineIds.add(mid);
     if (reserved.has(mid)) errors.push(`machine id ${mid} 为保留 id`);
     if (directHops.has(mid)) errors.push(`machine id ${mid} 与直接 hop id 碰撞`);
-    if (chainIds.has(mid)) errors.push(`machine id ${mid} 与 chain id 重复`);
 
     const hasInitial = typeof m.initial === 'string' && m.initial.trim() !== '';
     if (!hasInitial) errors.push(`machines.${mid} 缺少 initial`);
@@ -288,7 +268,6 @@ export function validateTopologySchema(data) {
     if (
       scenario?.route_to !== 'skip'
       && !directHops.has(scenario?.route_to)
-      && !chainIds.has(scenario?.route_to)
       && !machineIds.has(scenario?.route_to)
     ) {
       errors.push(`cli.scenarios.${name} route_to ${String(scenario?.route_to)} 未声明`);

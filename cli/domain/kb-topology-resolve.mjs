@@ -38,10 +38,8 @@ function machineLinearPath(machine) {
 }
 
 /**
- * 三态展开 route_to → chain_template：machines 优先（对线性 machine 返回其唯一路径 hops），
- * 未命中回退现有命名链 chains 展开，再未命中回退为单跳 `[routeTo]`。
- *
- * strangler 并存期：machines、chains 并存，互不干扰；迁移完成后仅 machines 命中。
+ * 三态展开 route_to → chain_template：machines 命中返回其唯一线性路径 hops，
+ * 未命中回退为单跳 `[routeTo]`。
  *
  * @param {object} topology
  * @param {string} routeTo
@@ -50,31 +48,20 @@ function machineLinearPath(machine) {
 export function resolveChainTemplate(topology, routeTo) {
   const machine = (topology.cli?.flow?.machines ?? []).find((item) => item.id === routeTo);
   if (machine) return machineLinearPath(machine);
-  const chain = (topology.cli?.flow?.chains ?? []).find((item) => item.id === routeTo);
-  return chain ? [...chain.hops] : [routeTo];
+  return [routeTo];
 }
 
 /**
- * 统一线性链投影：machines 线性化优先，chains 回退（strangler 并存期）。
- *
- * 数据未翻迁前（本 base 仍是 chains），恒回退 chains 分支，行为与迁移前逐字等价；
- * 迁移完成后（machines 非空）透明切到 machines 路径，消费方无需改动。
+ * 统一线性链投影：machines-only。
  *
  * @param {object} topology
  * @returns {{ id: string, name: string, hops: string[], spectrum: number | null }[]}
  */
 export function getLinearChains(topology) {
-  const machines = topology.cli?.flow?.machines ?? [];
-  if (machines.length > 0) {
-    return machines.map((m) => ({
-      id: m.id,
-      name: m.name,
-      hops: machineLinearPath(m),
-      spectrum: typeof m.spectrum === 'number' ? m.spectrum : null,
-    }));
-  }
-  return (topology.cli?.flow?.chains ?? []).map((c) => {
-    const mm = String(c.source ?? '').match(/链谱\s+(\d+)/);
-    return { id: c.id, name: c.name, hops: [...(c.hops ?? [])], spectrum: mm ? Number(mm[1]) : null };
-  });
+  return (topology.cli?.flow?.machines ?? []).map((m) => ({
+    id: m.id,
+    name: m.name,
+    hops: machineLinearPath(m),
+    spectrum: typeof m.spectrum === 'number' ? m.spectrum : null,
+  }));
 }

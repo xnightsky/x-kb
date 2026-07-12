@@ -46,6 +46,32 @@ function parseHops(hopsStr) {
 }
 
 /**
+ * 把线性 hops 数组建成 machine 的 `initial` + `states`。
+ * 重复 hop 用别名 state（`<hop>-<n>`，`node: <hop>`）承载，与手迁 base/example 一致：
+ * state key 是流程位置（唯一），可选 node 是它运行的 skill（缺省 = key）。
+ *
+ * @param {string[]} hops
+ * @returns {{ initial: string, states: Record<string, object> }}
+ */
+function hopsToMachineFields(hops) {
+  const seen = new Map();
+  const keyed = hops.map((h) => {
+    const c = (seen.get(h) ?? 0) + 1;
+    seen.set(h, c);
+    return c === 1 ? { key: h, node: null } : { key: `${h}-${c}`, node: h };
+  });
+  const states = {};
+  keyed.forEach((k, i) => {
+    const st = {};
+    if (k.node) st.node = k.node;
+    if (i < keyed.length - 1) st.next = keyed[i + 1].key;
+    else st.final = true;
+    states[k.key] = st;
+  });
+  return { initial: keyed[0].key, states };
+}
+
+/**
  * 运行 chain 配置子命令（add / edit / rm）。
  *
  * 流程：内存中编辑 YAML 文档 → 转字符串 → 解析 + 双重校验 → 通过才落盘并重新渲染生成物。
@@ -74,9 +100,9 @@ export function runChainConfigCli(args, opts = {}) {
   }
 
   const doc = parseDocument(raw);
-  const chains = doc.getIn(['cli', 'flow', 'chains']);
-  if (!chains || !isSeq(chains)) {
-    console.error('[kb-cli chain] 拓扑文件缺少 cli.flow.chains 序列');
+  const machines = doc.getIn(['cli', 'flow', 'machines']);
+  if (!machines || !isSeq(machines)) {
+    console.error('[kb-cli chain] 拓扑文件缺少 cli.flow.machines 序列');
     return 1;
   }
 
@@ -87,7 +113,6 @@ export function runChainConfigCli(args, opts = {}) {
     }
     const name = parseOption(args, '--name');
     const hopsStr = parseOption(args, '--hops');
-    const source = parseOption(args, '--source') ?? 'kb-cli chain add';
 
     if (!name) {
       console.error('[kb-cli chain add] 需要 --name <名>');
@@ -98,49 +123,58 @@ export function runChainConfigCli(args, opts = {}) {
       return 1;
     }
     const hops = parseHops(hopsStr);
+    if (hops.length < 2) {
+      console.error('[kb-cli chain add] --hops 至少需要 2 跳');
+      return 1;
+    }
 
-    if (chains.items.some((node) => node.get('id') === id)) {
+    if (machines.items.some((node) => node.get('id') === id)) {
       console.error(`[kb-cli chain add] id 已存在: ${id}`);
       return 1;
     }
 
-    const newChain = doc.createNode({ id, name, source, hops });
-    chains.add(newChain);
+    const { initial, states } = hopsToMachineFields(hops);
+    const newMachine = doc.createNode({ id, name, initial, states });
+    machines.add(newMachine);
   } else if (subCmd === 'edit') {
     if (!id) {
       console.error('[kb-cli chain edit] 需要 <id>');
       return 1;
     }
-    const idx = chains.items.findIndex((node) => node.get('id') === id);
+    const idx = machines.items.findIndex((node) => node.get('id') === id);
     if (idx < 0) {
       console.error(`[kb-cli chain edit] id 不存在: ${id}`);
       return 1;
     }
     const name = parseOption(args, '--name');
     const hopsStr = parseOption(args, '--hops');
-    const source = parseOption(args, '--source');
-    if (name === undefined && hopsStr === undefined && source === undefined) {
-      console.error('[kb-cli chain edit] 至少需要 --name / --hops / --source 之一');
+    if (name === undefined && hopsStr === undefined) {
+      console.error('[kb-cli chain edit] 至少需要 --name / --hops 之一');
       return 1;
     }
-    const chainNode = chains.items[idx];
-    if (name !== undefined) chainNode.set('name', name);
-    if (source !== undefined) chainNode.set('source', source);
+    const machineNode = machines.items[idx];
+    if (name !== undefined) machineNode.set('name', name);
     if (hopsStr !== undefined) {
       const hops = parseHops(hopsStr);
-      chainNode.set('hops', doc.createNode(hops));
+      if (hops.length < 2) {
+        console.error('[kb-cli chain edit] --hops 至少需要 2 跳');
+        return 1;
+      }
+      const { initial, states } = hopsToMachineFields(hops);
+      machineNode.set('initial', initial);
+      machineNode.set('states', doc.createNode(states));
     }
   } else if (subCmd === 'rm') {
     if (!id) {
       console.error('[kb-cli chain rm] 需要 <id>');
       return 1;
     }
-    const idx = chains.items.findIndex((node) => node.get('id') === id);
+    const idx = machines.items.findIndex((node) => node.get('id') === id);
     if (idx < 0) {
       console.error(`[kb-cli chain rm] id 不存在: ${id}`);
       return 1;
     }
-    chains.items.splice(idx, 1);
+    machines.items.splice(idx, 1);
   }
 
   const candidate = doc.toString();

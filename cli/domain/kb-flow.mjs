@@ -278,7 +278,7 @@ export function runFlowCli(args) {
     if (chainIdx >= 0) {
       const chainId = rest[chainIdx + 1];
       if (!chainId || chainId.startsWith('--')) {
-        console.error('[kb-flow] --chain 需要 topology.cli.flow.chains 中的链谱 id');
+        console.error('[kb-flow] --chain 需要 topology.cli.flow.machines 中的链谱 id');
         return 1;
       }
       try {

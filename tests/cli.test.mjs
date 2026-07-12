@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { parseTopology, validateTopologySchema, baseTopologyPath, getRouterId } from '../cli/lib/kb-topology.mjs';
 import {
   validateTopologyExtended,
-  MAX_CHAIN_HOPS,
+  MAX_MACHINE_STATES,
   getSpectrumChainIds,
 } from '../cli/domain/kb-topology-validate.mjs';
 import {
@@ -74,30 +74,33 @@ try {
   ok('kb-cli validate --json ok:true');
 } catch (e) { bad('validate json', e); }
 
-// 3. 跳数硬上限
+// 3. machines 状态数硬上限（machine 等价负例：chains 的跳数硬上限 MAX_CHAIN_HOPS 已随 chains 整体
+// 下线，machine 层同构上限是 MAX_MACHINE_STATES——状态数越界即报错）
 try {
   const topo = parseTopology();
   const broken = structuredClone(topo);
-  broken.cli.flow.chains.push({
-    id: 'too-long',
-    name: 'test',
-    source: 'test',
-    hops: new Array(MAX_CHAIN_HOPS + 1).fill('kb-recall'),
-  });
+  const states = {};
+  for (let i = 0; i <= MAX_MACHINE_STATES; i++) {
+    states[`s${i}`] = i < MAX_MACHINE_STATES ? { next: `s${i + 1}` } : { final: true };
+  }
+  broken.cli.flow.machines.push({ id: 'too-many-states', name: 'test', initial: 's0', states });
   const errors = validateTopologyExtended(broken);
   assert.ok(errors.some((e) => e.includes('硬上限')));
-  ok('validateTopologyExtended 跳数硬上限');
-} catch (e) { bad('max hops', e); }
+  ok('validateTopologyExtended machines 状态数硬上限');
+} catch (e) { bad('max states', e); }
 
-// 4. 未知 hop 节点
+// 4. machines 未知节点（machine 等价负例：chains 未知 hop 特性已随 chains 整体下线）
 try {
   const topo = parseTopology();
   const broken = structuredClone(topo);
-  broken.cli.flow.chains[0].hops = ['kb-recall', 'kb-nonexistent-skill', 'kb-plan'];
+  const m0 = broken.cli.flow.machines[0];
+  const nextAfter = m0.states[m0.initial].next;
+  m0.states[m0.initial] = { next: 'kb-nonexistent-skill' };
+  m0.states['kb-nonexistent-skill'] = { next: nextAfter };
   const errors = validateTopologyExtended(broken);
   assert.ok(errors.some((e) => e.includes('未知节点')));
-  ok('validateTopologyExtended 未知 hop');
-} catch (e) { bad('unknown hop', e); }
+  ok('validateTopologyExtended machines 未知节点');
+} catch (e) { bad('unknown state node', e); }
 
 // 4b. prompt payload/path 互斥 schema 三态
 try {
@@ -235,21 +238,13 @@ try {
   ok('kb-check-topology 含生成物 sync 校验');
 } catch (e) { bad('check topology full', e); }
 
-// 11. resolveChainTemplate：命中链 id 展开 hops；未命中 fallback 为 [routeTo]
-// （确定性场景匹配 resolveRouting/x-kb resolve 已随「拆掉确定性预路由」下线——触发归 AI。）
-try {
-  const fixture = { cli: { flow: { chains: [{ id: 'named-chain', hops: ['hop-a', 'hop-b'] }] } } };
-  assert.deepEqual(resolveChainTemplate(fixture, 'named-chain'), ['hop-a', 'hop-b']);
-  assert.deepEqual(resolveChainTemplate(fixture, 'hop-a'), ['hop-a']);
-  ok('resolveChainTemplate 命名链展开 / 单跳 fallback');
-} catch (e) { bad('resolveChainTemplate', e); }
-
-// 11b. resolveChainTemplate 也认线性 machine（machines 优先，与 chains 并存）
+// 11. resolveChainTemplate：命中线性 machine 展开其 effective node 路径
+// （确定性场景匹配 resolveRouting/x-kb resolve 已随「拆掉确定性预路由」下线——触发归 AI。
+// chains 已整体下线，machines-only 终态：命中 machine 走线性路径，未命中单跳 fallback，见 11e。）
 try {
   const fixture = {
     cli: {
       flow: {
-        chains: [{ id: 'named-chain', hops: ['hop-a', 'hop-b'] }],
         machines: [
           { id: 'm-lin', initial: 'a', states: { a: { next: 'b' }, b: { next: 'c' }, c: { final: true } } },
         ],
@@ -257,26 +252,8 @@ try {
     },
   };
   assert.deepEqual(resolveChainTemplate(fixture, 'm-lin'), ['a', 'b', 'c']);
-  // machines 与 chains 并存互不干扰：chains 用例仍命中
-  assert.deepEqual(resolveChainTemplate(fixture, 'named-chain'), ['hop-a', 'hop-b']);
-  ok('resolveChainTemplate 线性 machine 取链 / 与 chains 并存互不干扰');
-} catch (e) { bad('resolveChainTemplate machine linear', e); }
-
-// 11c. machines 优先于同 id chain（并存期）
-try {
-  const fixture = {
-    cli: {
-      flow: {
-        chains: [{ id: 'm-x', hops: ['chain-hop'] }],
-        machines: [
-          { id: 'm-x', initial: 'p', states: { p: { next: 'q' }, q: { final: true } } },
-        ],
-      },
-    },
-  };
-  assert.deepEqual(resolveChainTemplate(fixture, 'm-x'), ['p', 'q']);
-  ok('resolveChainTemplate machines 优先于同 id chain');
-} catch (e) { bad('resolveChainTemplate machines priority', e); }
+  ok('resolveChainTemplate 线性 machine 取链');
+} catch (e) { bad('resolveChainTemplate', e); }
 
 // 11d. 非线性 machine：遇分叉 branches state 即停，返回线性前缀（不评估 when、不选分支）
 try {
@@ -297,23 +274,14 @@ try {
   ok('resolveChainTemplate 非线性 machine 遇分叉即止（线性前缀）');
 } catch (e) { bad('resolveChainTemplate machine branch prefix', e); }
 
-// 11e. 未命中 machines 与 chains：fallback 为 [routeTo]
-try {
-  const fixture = { cli: { flow: { chains: [{ id: 'named-chain', hops: ['hop-a', 'hop-b'] }] } } };
-  assert.deepEqual(resolveChainTemplate(fixture, 'zzz'), ['zzz']);
-  ok('resolveChainTemplate 未命中 machines/chains 单跳 fallback');
-} catch (e) { bad('resolveChainTemplate machine miss fallback', e); }
-
-// 11f. getLinearChains：chains-only fixture（含 source:'…链谱 N'）→ 谱号从 source 正则解出
+// 11e. 未命中 machines：fallback 为 [routeTo]
 try {
   const fixture = {
-    cli: { flow: { chains: [{ id: 'named-chain', name: '命名链', hops: ['hop-a', 'hop-b'], source: '附录 链谱 3' }] } },
+    cli: { flow: { machines: [{ id: 'named-chain', initial: 'hop-a', states: { 'hop-a': { next: 'hop-b' }, 'hop-b': { final: true } } }] } },
   };
-  assert.deepEqual(getLinearChains(fixture), [
-    { id: 'named-chain', name: '命名链', hops: ['hop-a', 'hop-b'], spectrum: 3 },
-  ]);
-  ok('getLinearChains chains-only：source 正则解出 spectrum');
-} catch (e) { bad('getLinearChains chains-only', e); }
+  assert.deepEqual(resolveChainTemplate(fixture, 'zzz'), ['zzz']);
+  ok('resolveChainTemplate 未命中 machines 单跳 fallback');
+} catch (e) { bad('resolveChainTemplate machine miss fallback', e); }
 
 // 11g. getLinearChains：machines-only fixture（线性 machine + 显式 spectrum 字段）
 try {
@@ -331,24 +299,6 @@ try {
   ]);
   ok('getLinearChains machines-only：线性化 hops + 显式 spectrum');
 } catch (e) { bad('getLinearChains machines-only', e); }
-
-// 11h. getLinearChains：machines 与 chains 并存 → 取 machines（machines 优先）
-try {
-  const fixture = {
-    cli: {
-      flow: {
-        chains: [{ id: 'named-chain', name: '命名链', hops: ['hop-a', 'hop-b'], source: '链谱 3' }],
-        machines: [
-          { id: 'm-lin', name: '线性机', spectrum: 5, initial: 'a', states: { a: { next: 'b' }, b: { final: true } } },
-        ],
-      },
-    },
-  };
-  assert.deepEqual(getLinearChains(fixture), [
-    { id: 'm-lin', name: '线性机', hops: ['a', 'b'], spectrum: 5 },
-  ]);
-  ok('getLinearChains 两桶并存：machines 优先于 chains');
-} catch (e) { bad('getLinearChains machines priority', e); }
 
 // 11i. Task 1.4b：别名 machine（重复访问同一 skill）——effective node 保真（push node ?? key），
 // seen 仍守 key（防真环，不同 key 的同一 node 不应互相触发环停）
@@ -463,7 +413,7 @@ try {
   const code = runChainConfigCli(['add', 'test-chain', '--name', '测试链', '--hops', 'kb-recall,kb-plan'], { topologyPath: topo, kbRoot: tempKbRoot });
   assert.equal(code, 0);
   const updated = parseTopology(topo);
-  assert.ok(updated.cli.flow.chains.some((c) => c.id === 'test-chain'));
+  assert.ok(updated.cli.flow.machines.some((c) => c.id === 'test-chain'));
   const chainsArtifact = join(tempKbRoot, 'skills-def', 'kb-routing', 'references', 'generated-chains.mmd.md');
   assert.ok(existsSync(chainsArtifact), '应生成链谱 Mermaid');
   assert.match(readFileSync(chainsArtifact, 'utf-8'), /GENERATED/);
@@ -494,7 +444,7 @@ try {
   const code = runChainConfigCli(['rm', 'test-chain'], { topologyPath: topo, kbRoot: tempKbRoot });
   assert.equal(code, 0);
   const updated = parseTopology(topo);
-  assert.equal(updated.cli.flow.chains.length, 12);
+  assert.equal(updated.cli.flow.machines.length, 12);
   ok('rm 恢复链谱数量');
 } catch (e) { bad('rm test-chain', e); }
 
@@ -508,7 +458,7 @@ try {
   const code = runChainConfigCli(['edit', 'test-chain', '--hops', 'kb-recall,kb-websearch,kb-plan'], { topologyPath: topo, kbRoot: tempKbRoot });
   assert.equal(code, 0);
   const updated = parseTopology(topo);
-  const chain = updated.cli.flow.chains.find((c) => c.id === 'test-chain');
+  const chain = getLinearChains(updated).find((c) => c.id === 'test-chain');
   assert.deepEqual(chain.hops, ['kb-recall', 'kb-websearch', 'kb-plan']);
   ok('edit 修改 hops');
 } catch (e) { bad('edit hops', e); }
@@ -907,7 +857,7 @@ const RENDER_BUCKET_FIXTURE = {
     render: { output_dir: 'custom/render/dir' },
     flow: {
       graph: [{ from: 'test-router', to: 'skill-a', kind: 'dispatch' }],
-      chains: [{ id: 'chain-x', name: '链X', source: '测试链谱 9', hops: ['skill-a', 'skill-b'] }],
+      machines: [{ id: 'chain-x', name: '链X', spectrum: 9, initial: 'skill-a', states: { 'skill-a': { next: 'skill-b' }, 'skill-b': { final: true } } }],
     },
     scenarios: [
       { id: 'short-a', category: '短路型', label: '短路A', signals: ['sig-short'], route_to: 'skip' },
@@ -942,12 +892,12 @@ try {
   ok('renderMicroMermaid router 分发扇出 + skills.*.gates 摊平闸门（bucket-only fixture）');
 } catch (e) { bad('renderMicroMermaid bucket-only', e); }
 
-// 49) renderChainsMermaid：链谱读 cli.flow.chains
+// 49) renderChainsMermaid：链谱读 cli.flow.machines 线性投影
 try {
   const md = renderChainsMermaid(RENDER_BUCKET_FIXTURE);
   assert.match(md, /chain_x/);
   assert.match(md, /链谱 9 · 链X/);
-  ok('renderChainsMermaid 从 cli.flow.chains 生成（bucket-only fixture）');
+  ok('renderChainsMermaid 从 cli.flow.machines 生成（bucket-only fixture）');
 } catch (e) { bad('renderChainsMermaid bucket-only', e); }
 
 // 50) renderTopologyArtifacts：输出目录读 cli.render.output_dir
@@ -983,7 +933,7 @@ try {
     },
     cli: {
       router: 'test-router',
-      flow: { graph: [], chains: [] },
+      flow: { graph: [], machines: [] },
       scenarios: [...syntheticScenarios, ...shortCircuitNoise],
     },
   };
@@ -1015,7 +965,7 @@ const BUCKET_ONLY_CLI_TOPOLOGY = {
     router: 'test-router',
     flow: {
       graph: [],
-      chains: [{ id: 'chain-x', name: '链X', hops: ['skill-a', 'skill-gate'] }],
+      machines: [{ id: 'chain-x', name: '链X', initial: 'skill-a', states: { 'skill-a': { next: 'skill-gate' }, 'skill-gate': { final: true } } }],
     },
     scenarios: [
       { id: 'short-a', category: '短路型', label: '短路A', signals: ['sig-short'], route_to: 'skip' },
@@ -1037,17 +987,17 @@ try {
   assert.deepEqual(catalog.chains.map((c) => c.id), ['chain-x']);
   assert.deepEqual(catalog.nodes.map((n) => n.id).sort(), ['skill-a', 'skill-gate']);
   assert.deepEqual(catalog.l0.map((r) => r.id), ['short-a']);
-  ok('buildChainsCatalog 从 skills / cli.flow.chains / cli.scenarios 短路型取值（bucket-only fixture）');
+  ok('buildChainsCatalog 从 skills / cli.flow.machines / cli.scenarios 短路型取值（bucket-only fixture）');
 } catch (e) { bad('buildChainsCatalog bucket-only', e); }
 
-// 53) instantiateChainFromTopology / listChainIds：从 cli.flow.chains 取值（bucket-only fixture，纯函数无需落盘）
+// 53) instantiateChainFromTopology / listChainIds：从 cli.flow.machines 取值（bucket-only fixture，纯函数无需落盘）
 try {
   assert.equal(instantiateChainFromTopology(BUCKET_ONLY_CLI_TOPOLOGY, 'chain-x'), 'skill-a,skill-gate');
   assert.deepEqual(listChainIds(BUCKET_ONLY_CLI_TOPOLOGY), ['chain-x']);
-  ok('instantiateChainFromTopology/listChainIds 从 cli.flow.chains 取值（bucket-only fixture）');
+  ok('instantiateChainFromTopology/listChainIds 从 cli.flow.machines 取值（bucket-only fixture）');
 } catch (e) { bad('kb-topology-flow bucket-only', e); }
 
-// 54) kb-flow --chain 缺 id 时错误文案指向 cli.flow.chains（非旧 topology.chains）
+// 54) kb-flow --chain 缺 id 时错误文案指向 cli.flow.machines（非旧 topology.chains）
 try {
   const outputs = [];
   const oldErr = console.error;
@@ -1055,8 +1005,8 @@ try {
   const code = runFlowCli(['start', '--chain']);
   console.error = oldErr;
   assert.equal(code, 1);
-  assert.ok(outputs.some((l) => l.includes('cli.flow.chains')), outputs.join('\n'));
-  ok('kb-flow --chain 缺 id 错误文案指向 cli.flow.chains');
+  assert.ok(outputs.some((l) => l.includes('cli.flow.machines')), outputs.join('\n'));
+  ok('kb-flow --chain 缺 id 错误文案指向 cli.flow.machines');
 } catch (e) { bad('kb-flow chain error text', e); }
 
 // CLI 入口（scenarios/run-node/attention）须经 loadTopology 读盘，故落一个 bucket-only 临时拓扑文件复用。
@@ -1093,7 +1043,7 @@ try {
     ok('scenario 详情单跳从 skills 双桶取值（bucket-only fixture）');
   } catch (e) { bad('scenario detail single-hop bucket-only', e); }
 
-  // 57) scenario 详情多跳：编排链由 route_to 展开 cli.flow.chains（替代已废的 scenario.chain 字段）
+  // 57) scenario 详情多跳：编排链由 route_to 展开 cli.flow.machines（替代已废的 scenario.chain 字段）
   try {
     const outputs = [];
     const oldLog = console.log;
@@ -1104,7 +1054,7 @@ try {
     const j = JSON.parse(outputs[0]);
     assert.deepEqual(j.chain.map((c) => c.id), ['skill-a', 'skill-gate']);
     assert.equal(j.chain[1].kind, 'script');
-    ok('scenario 详情多跳编排链从 cli.flow.chains 展开（bucket-only fixture）');
+    ok('scenario 详情多跳编排链从 cli.flow.machines 展开（bucket-only fixture）');
   } catch (e) { bad('scenario detail chained bucket-only', e); }
 
   // 58) run-node：从 skills 双桶取节点

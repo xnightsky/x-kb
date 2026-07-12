@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * @file kb-topology-flow.mjs — topology.cli.flow.chains → kb-flow 链字符串实例化
+ * @file kb-topology-flow.mjs — topology.cli.flow.machines 线性投影 → kb-flow 链字符串实例化
  * @module cli/domain/kb-topology-flow
  */
 
