@@ -30,7 +30,12 @@ export function getVirtualNodes(topology) {
     for (const hop of chain?.hops ?? []) nodes.add(hop);
   }
   for (const machine of topology?.cli?.flow?.machines ?? []) {
-    for (const key of Object.keys(machine?.states ?? {})) nodes.add(key);
+    for (const [key, st] of Object.entries(machine?.states ?? {})) {
+      // effective node = state.node ?? key：state 是流程位置（key 唯一），node 是它运行的 skill。
+      // 别名 state（如 kb-plan-reprise:{node:kb-plan}）计入的是 kb-plan（随后被下方过滤剔除），
+      // 别名 key 本身不污染虚拟集；无 node 的真正虚拟 state key（如 external-sources）仍照常计入。
+      nodes.add((st && typeof st === 'object' && st.node) ? st.node : key);
+    }
   }
   for (const id of [...nodes]) {
     if (!id || skills.has(id) || id === router || id === 'skip' || id === 'skills') nodes.delete(id);
@@ -241,6 +246,11 @@ export function validateTopologySchema(data) {
       const hasBranches = stOk && 'branches' in st;
       const isFinal = stOk && st.final === true;
       const n = (hasNext ? 1 : 0) + (hasBranches ? 1 : 0) + (isFinal ? 1 : 0);
+      // node 与 next/branches/final 正交（不参与三态互斥计数）：state key 是流程位置，
+      // node 是它运行的 skill（缺省 = key）。仅校验「若给出则须是非空字符串」。
+      if (stOk && 'node' in st && (typeof st.node !== 'string' || st.node.trim() === '')) {
+        errors.push(`machines.${mid}.states.${key} node 必须是非空字符串`);
+      }
       if (!stOk || n !== 1) {
         errors.push(`machines.${mid}.states.${key} 须恰为 next / branches / final 之一`);
         continue;

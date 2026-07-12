@@ -991,5 +991,105 @@ try {
   ok('validateTopologyExtended chains 与 machines 并存 0 错误（无回归）');
 } catch (e) { bad('machines extended coexist with chains no regression', e); }
 
+// N+41. Task 1.4b：schema 校验 state.node 别名字段——非字符串报错，正确别名 0 错误
+try {
+  const validAlias = {
+    version: 2,
+    skills: {
+      'kb-recall': { kind: 'skill', ref: 'kb-recall', responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [] },
+      'kb-plan': { kind: 'skill', ref: 'kb-plan', responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [] },
+    },
+    cli: {
+      router: 'kb-routing',
+      flow: {
+        chains: [],
+        machines: [{
+          id: 'm-alias', initial: 'kb-recall',
+          states: {
+            'kb-recall': { next: 'kb-plan' },
+            'kb-plan': { next: 'a2' },
+            a2: { node: 'kb-plan', final: true },
+          },
+        }],
+      },
+      scenarios: [],
+    },
+  };
+  assert.equal(validateTopologySchema(validAlias).length, 0, validateTopologySchema(validAlias).join('; '));
+
+  const badNode = structuredClone(validAlias);
+  badNode.cli.flow.machines[0].states.a2.node = 5;
+  const errs = validateTopologySchema(badNode);
+  assert.ok(errs.some((e) => e.includes('node 必须是非空字符串')), errs.join('; '));
+  ok('validateTopologySchema state.node 别名正例通过，非字符串报错');
+} catch (e) { bad('schema state.node alias', e); }
+
+// N+42. Task 1.4b：getVirtualNodes 计入 effective node——别名 key 本身不污染虚拟集，
+// 真正虚拟 state key（无 node）仍照常计入
+try {
+  const { getVirtualNodes } = await import('../cli/lib/kb-topology.mjs');
+  const data = {
+    version: 2,
+    skills: {
+      'kb-plan': { kind: 'skill', ref: 'kb-plan', responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [] },
+    },
+    cli: {
+      router: 'kb-routing',
+      flow: {
+        chains: [],
+        machines: [{
+          id: 'm-alias-virtual', initial: 'kb-plan',
+          states: {
+            'kb-plan': { next: 'external-sources' },
+            'external-sources': { next: 'kb-plan-reprise' },
+            'kb-plan-reprise': { node: 'kb-plan', final: true },
+          },
+        }],
+      },
+      scenarios: [],
+    },
+  };
+  const virtual = getVirtualNodes(data);
+  assert.ok(!virtual.has('kb-plan-reprise'), '别名 key 不应污染虚拟集');
+  assert.ok(virtual.has('external-sources'), '真正虚拟 state key 仍应计入');
+  ok('getVirtualNodes 别名 state 计入 effective node，别名 key 不污染虚拟集');
+} catch (e) { bad('getVirtualNodes alias state', e); }
+
+// N+43. Task 1.4b：validateTopologyExtended 用 effective node 判 state key 合法性——
+// 别名 effective node 合法（真实 skill）→ 0 相关错误；未知 effective node → 命中「未知节点」
+try {
+  const okData = {
+    version: 2,
+    skills: {
+      'kb-recall': { kind: 'skill', ref: 'kb-recall', responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [] },
+      'kb-plan': { kind: 'skill', ref: 'kb-plan', responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [] },
+    },
+    cli: {
+      router: 'kb-routing',
+      flow: {
+        machines: [{
+          id: 'm-alias-ext', initial: 'kb-recall',
+          states: {
+            'kb-recall': { next: 'kb-plan' },
+            'kb-plan': { next: 'a2' },
+            a2: { node: 'kb-plan', final: true },
+          },
+        }],
+      },
+      scenarios: [],
+    },
+  };
+  const okErrors = validateTopologyExtended(okData);
+  assert.ok(!okErrors.some((e) => e.includes('未知节点')), okErrors.join('; '));
+  assert.ok(!okErrors.some((e) => e.includes('不可达')), okErrors.join('; '));
+  assert.ok(!okErrors.some((e) => e.includes('无可达终点')), okErrors.join('; '));
+
+  const badData = structuredClone(okData);
+  badData.cli.flow.machines[0].states.a2.node = 'kb-bogus';
+  const badErrors = validateTopologyExtended(badData);
+  assert.ok(badErrors.some((e) => e.includes('未知节点')), badErrors.join('; '));
+  ok('validateTopologyExtended 别名 state effective node 合法通过、未知报错');
+} catch (e) { bad('validateTopologyExtended alias state', e); }
+
 console.log(`\ntopology test: ${pass} ok, ${fail} failed`);
 process.exit(fail > 0 ? 1 : 0);

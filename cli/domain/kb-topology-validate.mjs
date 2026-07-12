@@ -118,8 +118,12 @@ export function validateTopologyExtended(data) {
         ...root,
         cli: { ...cli, flow: { ...cli.flow, machines: machines.filter((o) => o.id !== m.id) } },
       });
+      // state key 合法性判 effective node（state.node ?? key）：state 是流程位置（key 唯一），
+      // node 是它运行的 skill。错误文案沿用 state key（便于定位），不是 effective node。
       for (const key of stateKeys) {
-        if (!isValidHopNode(key, memberSet, machineVirtualSet)) {
+        const st = states[key];
+        const effectiveNode = (st && typeof st === 'object' && st.node) ? st.node : key;
+        if (!isValidHopNode(effectiveNode, memberSet, machineVirtualSet)) {
           errors.push(`machines.${mid} state ${key} 未知节点`);
         }
       }

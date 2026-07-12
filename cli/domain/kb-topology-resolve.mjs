@@ -14,6 +14,11 @@
  * 分支判定归 AI：遇分叉（`states[cur].next` 非字符串，如 branches 状态无顶层 next）即停，
  * 返回已收集的线性前缀，不评估 when、不选分支。同时防回边自环导致死循环。
  *
+ * state key 是流程位置（唯一），可选 `states[cur].node` 是它运行的 skill（缺省 = key）：
+ * 真实数据里有链重复访问同一 skill（…→kb-plan→business-X→kb-plan），须靠不同 key 表达同一流程
+ * 两次落到同一 node。path 收集 effective node（`node ?? key`），`seen` 防环仍守 key——
+ * 两个不同 key 即便 effective node 相同也不应互相触发环停。
+ *
  * @param {{ initial: string, states: Record<string, any> }} machine
  * @returns {string[]}
  */
@@ -22,9 +27,9 @@ function machineLinearPath(machine) {
   const seen = new Set();
   let cur = machine.initial;
   while (typeof cur === 'string' && Object.prototype.hasOwnProperty.call(machine.states, cur) && !seen.has(cur)) {
-    seen.add(cur);
-    path.push(cur);
     const state = machine.states[cur];
+    path.push((state && typeof state === 'object' && state.node) ? state.node : cur); // effective node
+    seen.add(cur); // guard on KEY, not effective node
     if (state.final === true) break;
     if (typeof state.next !== 'string') break;
     cur = state.next;

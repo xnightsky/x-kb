@@ -350,6 +350,22 @@ try {
   ok('getLinearChains 两桶并存：machines 优先于 chains');
 } catch (e) { bad('getLinearChains machines priority', e); }
 
+// 11i. Task 1.4b：别名 machine（重复访问同一 skill）——effective node 保真（push node ?? key），
+// seen 仍守 key（防真环，不同 key 的同一 node 不应互相触发环停）
+try {
+  const fixture = {
+    cli: {
+      flow: {
+        machines: [
+          { id: 'm-alias', initial: 'a', states: { a: { next: 'b' }, b: { next: 'a2' }, a2: { node: 'a', final: true } } },
+        ],
+      },
+    },
+  };
+  assert.deepEqual(resolveChainTemplate(fixture, 'm-alias'), ['a', 'b', 'a']);
+  ok('resolveChainTemplate 别名 machine effective node 保真（重复节点不因 seen 误停）');
+} catch (e) { bad('resolveChainTemplate alias machine', e); }
+
 // resolve 确定性场景/短路匹配（resolveRouting、matchScenarioBySignals、x-kb resolve、13+6 行为基线、
 // bucket-only 路由用例）已随「拆掉确定性预路由」整体删除：触发是 AI 经 kb-routing/SKILLS.md 的活，
 // CLI 不做确定性触发。仅保留命名链模板展开测试（见上方 resolveChainTemplate）。
