@@ -31,3 +31,6 @@ AGENTS.local.md
 .pi/
 .pi-lens/
 skills-lock.json
+
+# SDD 进度账本/评审包（本地 scratch）
+.superpowers/
