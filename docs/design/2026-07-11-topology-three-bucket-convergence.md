@@ -3,13 +3,13 @@ status: draft
 date: 2026-07-11
 ---
 
-# Topology 顶层收敛到三桶（nodes / flow / scenarios）设计
+# Topology 根级收敛到 skills / cli 双桶设计
 
-> 动机来源：用户对 `.kb-topology.base.yaml` 的心智模型 = **只维护 nodes、flow（图或链）、scenarios 三件事**，其余顶层段要么是这三桶的派生/变体，要么是零消费装饰。本 spec 把当前 8 个「其他」顶层段全部收敛回三桶 + 三标量，消除重复维护面与退化字段。
+> 动机来源：用户希望 `.kb-topology*.yaml` 的根级先表达职责边界，而不是平铺实现段。根级只保留文件元数据 `version`、可选继承元数据 `extends`，以及 `skills`（可执行节点注册表）与 `cli`（确定性编排数据）两个内容桶，消除重复维护面与退化字段。
 
 ## 目标与非目标
 
-**目标**：`.kb-topology.base.yaml` 顶层字面只剩 `nodes / flow / scenarios` 三个内容桶，外加 `version / router / render` 三个标量。删除所有「重复镜像」「退化字段」「零消费装饰」。**行为不变**（resolve 路由结果、render 生成物、对账结论与现状一致）。
+**目标**：`.kb-topology.base.yaml` 根级字面只剩 `version / skills / cli`；派生文件另可出现 `extends`。`skills` 承载可执行节点注册，`cli` 承载 router、render、flow 与 scenarios。删除所有「重复镜像」「退化字段」「零消费装饰」。**行为不变**（resolve 路由结果、render 生成物、对账结论与现状一致）。
 
 **非目标**：不新增路由能力；不改 `extends` 的继承机制本身（只随字段增删调整合并语义）；不动 kb-routing 运行时排链协议；不引入「拼错 hop 报错」等新校验（单独议题）。
 
@@ -17,24 +17,25 @@ date: 2026-07-11
 
 | 当前顶层段 | 去向 | 处理 |
 |---|---|---|
-| `version` / `router` / `render` | 保留（标量） | 不动 |
-| `nodes` | **桶① nodes** | 保留；新增可选 `gates` 属性（承接 human_gates） |
-| `edges` | **桶② flow.graph** | 平移进 `flow.graph`；删 `payload_fields` |
-| `chains` | **桶② flow.chains** | 平移进 `flow.chains`；链定义唯一收归于此 |
-| `scenarios` | **桶③ scenarios** | 保留；删退化 `chain` 字段；`route_to` 升级为三态 |
+| `version` | 根级元数据 | 保留 |
+| `extends` | 根级继承元数据 | 仅派生文件可选；支持字符串或字符串数组，展开后不进入运行态对象 |
+| `router` / `render` | **桶② cli** | 平移为 `cli.router` / `cli.render` |
+| `nodes` | **桶① skills** | 改名为 `skills`；新增可选 `gates` 属性（承接 human_gates） |
+| `edges` | **cli.flow.graph** | 平移；删 `payload_fields` |
+| `chains` | **cli.flow.chains** | 平移；链定义唯一收归于此 |
+| `scenarios` | **cli.scenarios** | 平移；删退化 `chain` 字段；`route_to` 升级为三态 |
 | `virtual_nodes` | 删 | 改由 flow 推导 |
-| `l0_short_circuit` | **桶③ scenarios** | 并入 scenarios，`category: 短路型` + `route_to: skip`；删 `detection` |
-| `human_gates` | **桶① nodes.gates** | 下沉为节点属性；`overridable:false` 写死进校验 |
+| `l0_short_circuit` | **cli.scenarios** | 并入，`category: 短路型` + `route_to: skip`；删 `detection` |
+| `human_gates` | **skills.<id>.gates** | 下沉为节点属性；`overridable:false` 写死进校验 |
 
-## 目标文件形态
+## 规范性完整目标结构
+
+以下样例覆盖末态的全部根键、所有内容桶和所有节点/路由分支；省略的是生产枚举数量，不省略任何结构类型。base 文件不得含 `extends`，派生文件可用字符串或字符串数组形式声明 `extends`。
 
 ```yaml
 version: 2
-router: kb-routing
-render:
-  output_dir: skills-def/kb-routing/references
 
-nodes:
+skills:
   kb-recall:
     kind: prompt
     path: skills-def/kb-recall/SKILLS.md
@@ -52,37 +53,67 @@ nodes:
     sub_modes: [recall, capture, calibrate]
     gates:
       - { sub_mode: calibrate, enforce: soft, note: 记忆校准/破坏性写改须人批 }
-  # …其余 6 节点同形（无 gates）
+  inline-review:
+    kind: prompt
+    payload: 请审查输入内容
+  health-check:
+    kind: script
+    run: node cli/kb-check-topology.mjs
+    gate: true
+    enforce: soft
 
-flow:
-  graph:                                      # ← 原 edges，删 payload_fields
-    - { from: kb-recall, to: external-sources, kind: handoff }
-    - { from: kb-recall, to: kb-plan, kind: handoff }
-    - { from: external-sources, to: kb-plan, kind: handoff }
-    - { from: kb-plan, to: external-sources, kind: handoff }
-    - { from: kb-doctor, to: kb-curate, kind: linkage }
-    - { from: kb-routing, to: nodes, kind: dispatch }
-  chains:                                     # ← 原 chains，链定义唯一真相源
-    - { id: tech-selection, name: 技术选型, source: "…常见组合",
-        hops: [kb-recall, external-sources, comparison-matrix, kb-plan] }
-    - { id: third-party-integration, name: 接入第三方依赖/上游能力,
-        source: "…链谱 1",
-        hops: [kb-recall, kb-ext-context7, business-implement, kb-websearch, kb-plan] }
-    # …其余链同形
-
-scenarios:
-  # 路由型（route_to = 节点 id | flow.chains 链 id）
-  - { id: implement-feature, category: 任务型, label: 实现功能,
-      signal: "用户说「新增/实现/开发」",
-      signals: [add, create, build, implement, 新增, 实现, 开发],
-      route_to: kb-plan, sub_mode: null, default_depth: L2 }
-  # …其余 12 路由场景
-  # 短路型（route_to = skip）—— 原 l0_short_circuit 并入
-  - { id: mechanical, category: 短路型, label: 机械操作,
-      signals: [rename, move, format, 删移单个明确文件],
-      route_to: skip }
-  # …其余 5 短路判据
+cli:
+  router: kb-routing
+  render:
+    output_dir: skills-def/kb-routing/references
+  flow:
+    graph:
+      - { from: kb-recall, to: external-sources, kind: handoff }
+      - { from: kb-routing, to: skills, kind: dispatch }
+    chains:
+      - id: tech-selection
+        name: 技术选型
+        source: skills-def/kb-routing/SKILLS.md 常见组合
+        hops: [kb-recall, external-sources, comparison-matrix, kb-plan]
+  scenarios:
+    - id: implement-feature
+      category: 任务型
+      label: 实现功能
+      signal: 用户说「新增/实现/开发」
+      signals: [add, create, build, implement, 新增, 实现, 开发]
+      route_to: kb-plan
+      sub_mode: null
+      default_depth: L2
+    - id: technology-selection
+      category: 任务型
+      label: 技术选型
+      signal: 用户要求比较或选择技术方案
+      signals: [compare, evaluate, 对比, 选型]
+      route_to: tech-selection
+      sub_mode: null
+      default_depth: E2
+    - id: mechanical
+      category: 短路型
+      label: 机械操作
+      signals: [rename, move, format, 删移单个明确文件]
+      route_to: skip
 ```
+
+派生文件的最小输入形态（`version` 可显式声明，也可由 base 继承）：
+
+```yaml
+version: 2
+extends:
+  - ./.kb-topology.base.yaml
+skills: {}
+cli:
+  flow: { graph: [], chains: [] }
+  scenarios: []
+```
+
+空数组遵循加法合并语义，不表示清空 base；若派生文件没有对应增量，推荐直接省略该子段。
+
+根级合法性：展开后的运行态对象必填 `version / skills / cli`；派生输入可只声明 `extends` 与需要覆盖的 `skills`/`cli` 子段。末态禁止根级出现 `nodes / router / render / flow / scenarios / edges / chains / virtual_nodes / l0_short_circuit / human_gates`。
 
 ## 关键机制
 
@@ -92,62 +123,65 @@ scenarios:
 
 | `route_to` 值 | 语义 | chain_template |
 |---|---|---|
-| 某 `nodes` 成员 id | 单跳路由 | `[route_to]` |
-| 某 `flow.chains` 链 id | 展开命名链 | 该链的 `hops` |
+| 直接 hop id：某 `skills` 成员 id 或由 `cli.flow` 推导出的虚拟节点 id | 单跳路由 | `[route_to]` |
+| 某 `cli.flow.chains` 链 id | 展开命名链 | 该链的 `hops` |
 | 字面 `skip` | 短路，不走 KB | 无（宣告「不走 KB」） |
 
-- 现 13 路由场景全是单跳（`route_to = 节点`）；`example.yaml` 的 `doc-health-check`（现内联 `chain: [doc-review, health-check]`）改为 `flow.chains` 里定义一条命名链 + 场景 `route_to: <该链 id>`。
-- 退化的 `scenarios[].chain` 字段整体删除。resolve 现有兜底 `scenario.chain?.length ? scenario.chain : [route_to]` 改为按 `route_to` 三态判定。
+- “三态”按分发行为计数：直接 hop、命名链、短路。直接 hop 内含注册节点和虚拟节点两个来源，不另算第四种分发行为。
+- 生产路由场景当前以单跳为主，其中 `solution-comparison → external-sources` 是虚拟节点单跳；`example.yaml` 的 `doc-health-check`（现内联 `chain: [doc-review, health-check]`）改为 `cli.flow.chains` 里定义一条命名链 + 场景 `route_to: <该链 id>`。
+- 退化的 `cli.scenarios[].chain` 字段整体删除。resolve 现有兜底 `scenario.chain?.length ? scenario.chain : [route_to]` 改为按 `route_to` 三态判定。
+- id 命名空间必须无歧义：`cli.router` 的实际值、`skip` 与占位符 `skills` 都是保留 id；`skills` id 和 `cli.flow.chains[].id` 均不得使用这些保留 id，chain id 还不得与任何直接 hop id 重名。同名 flow 引用若已是 `skills` 成员，按注册节点处理，不再计入虚拟节点。
 
 ### 2. 短路优先级（resolve）
 
-- resolve 先匹配 `category: 短路型` 的场景，再匹配其余（保持 l0 优先于场景的现有行为）。实现上：`matchL0ShortCircuit(text, scenarios.filter(s => s.category === '短路型'))` → 命中则宣告不走 KB；未命中再 `matchScenarioBySignals(text, scenarios.filter(s => s.category !== '短路型'))`。
+- resolve 先匹配 `category: 短路型` 的场景，再匹配其余（保持 l0 优先于场景的现有行为）。实现上以 `topology.cli.scenarios` 为唯一数据源。
 - `duplicate_recall` 的 **session 短路**（靠 `input.sessionRecallDone` 标志、不靠文本 signals）逻辑原样保留——改为在短路型场景里 `find(s => s.id === 'duplicate_recall')`。
 
 ### 3. 虚拟节点推导（getVirtualNodes）
 
-- `getVirtualNodes(topology)` 改为：收集 `flow.graph` 的 `from`/`to` ∪ `flow.chains` 各 `hops`，减去 `nodes` 成员 id、减去 `router`、减去字面 `skip` 与保留词 `nodes`（dispatch 边的 `to: nodes` 是占位符非真实节点）→ 得虚拟节点集，再并入 router（沿用现有「含调度器 id」约定）。
+- `getVirtualNodes(topology)` 改为：收集 `cli.flow.graph` 的 `from`/`to` ∪ `cli.flow.chains` 各 `hops`，减去 `skills` 成员 id、减去 `cli.router`、减去字面 `skip` 与保留词 `skills`（dispatch 边的 `to: skills` 是占位符非真实节点）→ 得虚拟节点集，再并入 router（仅沿用渲染侧“集合含调度器 id”的既有约定）。
+- route 校验不得直接把 `getVirtualNodes()` 全集视为可直达目标；可直达虚拟 hop = `getVirtualNodes()` 再排除 `cli.router`。`route_to: cli.router` 始终非法，不因 router 出现在渲染节点集合而新增路由能力。
 - 删除 `DEFAULT_VIRTUAL_NODES` 常量与 yaml `virtual_nodes` 段。虚拟节点集永远与 flow 实际引用自洽，零手工维护。
 
-### 4. 人批闸门下沉（nodes.gates）
+### 4. 人批闸门下沉（skills.<id>.gates）
 
 - 节点可选 `gates: [{ sub_mode, enforce, note }]`。`sub_modes` 保持纯字符串数组不动（`loadSkillSubModes` 对账、`extends` 合并、相关测试零改动）。
 - `overridable: false` 是所有闸门恒定值，不再入 yaml——写死进校验与 `extends` 治理锁（见下）。
-- `getRequiredHumanGates(topology)` 改为遍历 `nodes[id].gates` 摊平成 `{ skill: id, stage: sub_mode }[]`（对外契约不变，供既有消费方）。
+- `getRequiredHumanGates(topology)` 改为遍历 `skills[id].gates` 摊平成 `{ skill: id, stage: sub_mode }[]`（对外契约不变，供既有消费方）。
 
 ## 校验（validateTopologySchema / validateTopologyExtended）变更
 
-- `REQUIRED_TOP_LEVEL_KEYS`：`[version, nodes, edges, chains, l0_short_circuit, scenarios, human_gates]` → `[version, nodes, flow, scenarios]`。
-- **flow 段校验**（新）：`flow.graph` 每条须 `from`/`to`/`kind`；`flow.chains` 每条须 `id` + `hops`(≥2)，链 id 唯一。
-- **scenarios 校验**（改）：
+- 根级校验：base 必须含 `[version, skills, cli]`，派生输入可另含 `extends`；展开后的运行态对象不得保留 `extends`。`cli.router`、`cli.flow.graph`、`cli.flow.chains`、`cli.scenarios` 必填；`cli.render` 可选，缺失时使用单点默认输出目录。
+- **cli.flow 段校验**（新）：`cli.flow.graph` 每条须 `from`/`to`/`kind`；`cli.flow.chains` 每条须 `id` + `hops`(≥2)，链 id 唯一。
+- **cli.scenarios 校验**（改）：
   - `signal`（单数，人读）**仅路由型必填**（`category !== 短路型`）——它喂 `x-kb scenarios` 菜单，`cli.test` 有断言。短路型（原 l0）**不带 `signal`**（原 l0 本就无此字段，也从不进菜单），只需 `label` + `signals`。
-  - 删「`chain` 必须非空数组」规则；改校验 `route_to`：须为 `nodes` 成员 id ∨ `flow.chains` 链 id ∨ 字面 `skip`。
+  - 删「`chain` 必须非空数组」规则；改校验 `route_to`：须为直接 hop id（`skills` 成员或推导虚拟节点）∨ `cli.flow.chains` 链 id ∨ 字面 `skip`。
   - 短路型场景（`category: 短路型`）须 `route_to: skip`；反之 `route_to: skip` 须 `category: 短路型`（双向锁，防漏填）。
-- **node.gates 校验**（新）：`gate.sub_mode` 须在该节点 `sub_modes` 内；`enforce ∈ {soft, hook}`。删除独立 `human_gates` 段校验。
-- hop 合法性（`isValidHopNode`）、边引用校验：数据源从 `edges`/`chains` 改为 `flow.graph`/`flow.chains`；hop 集合额外容忍字面 `skip` 不作为 hop（skip 只出现在 scenario.route_to，不入 flow）。
+- **skills.gates 校验**（新）：`gate.sub_mode` 须在该节点 `sub_modes` 内；`enforce ∈ {soft, hook}`。删除独立 `human_gates` 段校验。
+- hop 合法性（`isValidHopNode`）、边引用校验：数据源从 `edges`/`chains` 改为 `cli.flow.graph`/`cli.flow.chains`；hop 集合额外容忍字面 `skip` 不作为 hop。
 - `getSpectrumChainIds` / `getL0Ids`：
-  - `getSpectrumChainIds(topology)` 数据源 `chains` → `flow.chains`。
-  - `getL0Ids(topology)` 从 `l0_short_circuit` → `scenarios.filter(category==='短路型').map(id)`。
+  - `getSpectrumChainIds(topology)` 数据源 `chains` → `cli.flow.chains`。
+  - `getL0Ids(topology)` 从 `l0_short_circuit` → `cli.scenarios.filter(category==='短路型').map(id)`。
 
 ## 渲染（kb-topology-render）变更
 
 四张 Mermaid 图改数据源，输出应与现状**字节一致**（或等价，须重渲染并接受新 diff 作为基线）：
 
-- `renderMacroMermaid`：L0 计数 `l0_short_circuit.length` → `scenarios.filter(短路型).length`。
-- `renderMesoMermaid`：`scenarios` 分组按 `category`；短路型作为一个 category 出现，其条目 `route_to: skip` 渲染为「不走 KB」。**决策**：meso 图是否展示短路型？现状 meso 只画路由场景（l0 不在 meso，另在 macro 以计数出现）。为保持生成物稳定，**meso 渲染过滤掉 `category: 短路型`**，短路仍只在 macro 计数体现——与现状一致。
-- `renderMicroMermaid`：边 `edges` → `flow.graph`；闸门 `human_gates` → 遍历 `nodes[].gates`（`skill`=节点 id，`stage`=sub_mode）。
-- `renderChainsMermaid`：`chains` → `flow.chains`。
+- `renderMacroMermaid`：L0 计数 `l0_short_circuit.length` → `cli.scenarios.filter(短路型).length`。
+- `renderMesoMermaid`：`cli.scenarios` 分组按 `category`。为保持生成物稳定，过滤 `category: 短路型`，短路仍只在 macro 计数体现。
+- `renderMicroMermaid`：边 `edges` → `cli.flow.graph`；闸门 `human_gates` → 遍历 `skills.*.gates`（`skill`=节点 id，`stage`=sub_mode）。
+- `renderChainsMermaid`：`chains` → `cli.flow.chains`。
 
 > 生成物 diff 处理：改完先 `x-kb render` 重生成，人工核对 diff 仅为「数据源迁移导致的等价变化」而非语义漂移，再把新生成物纳入基线。
 
 ## 对账（kb-check-topology）变更
 
-- **scenarios 条数对账**（关键坑）：`reconcileTopology` 现在拿 `topology.scenarios.length` 与 README 速查表（13 行）比。短路型并入后 `scenarios` = 13 路由 + 6 短路 = 19。**必须先过滤 `category !== '短路型'` 再与 README 的 13 行逐行对账**，否则假红。`EXPECTED_SCENARIOS = 13` 语义改为「路由型场景数」。
+- **scenarios 条数对账**（关键坑）：`reconcileTopology` 改从 `topology.cli.scenarios` 取值；短路型并入后共 19 条，须先过滤 `category !== '短路型'` 再与 README 的 13 行逐行对账。
 - 短路型场景**不进 README 速查表**（README 速查表是路由场景文档，与现状一致；l0 现也不在该表）。
 - **`x-kb scenarios` 菜单**（`cli/commands/kb-topology-scenarios.mjs`）：须过滤 `category !== '短路型'`，菜单保持 13 行 `id+signal`（短路型无 `signal`，且现 l0 从不进菜单——过滤后行为与现状一致）。
-- 子模式对账（`loadSkillSubModes` vs `nodes[].sub_modes`）：`sub_modes` 纯数组不动，**零改动**。
-- 链谱对账（`extractChainSpectrumNumbers` vs `getSpectrumChainIds`）：`getSpectrumChainIds` 数据源改 `flow.chains`，逻辑不变。
-- `render.output_dir` 兜底、`checkGeneratedArtifactsSync` 逻辑不变。
+- 子模式对账（`loadSkillSubModes` vs `skills.*.sub_modes`）：`sub_modes` 纯数组不动。
+- 链谱对账（`extractChainSpectrumNumbers` vs `getSpectrumChainIds`）：`getSpectrumChainIds` 数据源改 `cli.flow.chains`，逻辑不变。
+- `cli.render.output_dir` 兜底、`checkGeneratedArtifactsSync` 逻辑不变。
 
 ## `extends` 合并语义（kb-topology-extends）变更
 
@@ -155,32 +189,34 @@ scenarios:
 
 | 段 | 合并键 | 同键行为 | 治理锁 |
 |---|---|---|---|
-| `nodes` | `id` | 数组字段(`entry_signals`/`sub_modes`)去重追加；`gates` **按 `sub_mode` upsert**，派生不得删除/削弱 base 中 `enforce` 已声明的 gate → 冲突报错（**治理锁从 human_gates 迁移至此**）；其余标量派生覆盖 | ✋ |
-| `flow.graph` | `from`+`to`+`kind` | 去重追加（无 payload_fields 可并） | — |
-| `flow.chains` | `id` | `hops` 派生整体替换；其余覆盖 | — |
-| `scenarios` | `id` | 派生整体覆盖，新键追加末尾（顺序=优先级） | — |
+| `skills` | `id` | `kind` 不可跨继承改变；数组字段(`entry_signals`/`sub_modes`)去重追加；`gates` 按 `sub_mode` 合并；其余标量由派生覆盖，展开后重新执行节点形态互斥校验 | ✋ |
+| `cli.flow.graph` | `from`+`to`+`kind` | 去重追加 | — |
+| `cli.flow.chains` | `id` | `hops` 派生整体替换；其余覆盖 | — |
+| `cli.scenarios` | `id` | 派生整体覆盖，新键追加末尾（顺序=优先级） | — |
 
 - 删除 `virtual_nodes`、`edges`、`chains`、`l0_short_circuit`、`human_gates` 的顶层合并分支。
-- `flow` 段：base 与派生各有 `flow.{graph,chains}` 时按上表逐子段合并（非整体覆盖）。
+- `cli` 不整体覆盖：`router`/`render` 按既有标量或对象规则覆盖，`flow` 与 `scenarios` 按上表合并。
 - 顶层 `version` 一致性校验不变。
+- `skills` 同 id 的治理规则：派生声明不同 `kind` 直接冲突；同 kind 时 `path/payload/run/gate/enforce` 等普通字段按派生覆盖，合并结果仍须满足 prompt 的 `path XOR payload`、script 的 `run` 必填及 `gate:true → enforce∈{soft,hook}`。派生若造成混合形态，schema 报错，不静默清理字段。
+- gate 没有 `soft/hook` 强弱排序：base 已存在某 `sub_mode` gate 时，派生对该项的任何再次声明（包括只改 `note`）均报治理锁冲突；新 `sub_mode` gate 可追加，但仍须通过 schema。删除 gate 不提供配置语义。
 
 ## 影响面清单
 
-**代码（5 文件）**
-- `cli/lib/kb-topology.mjs`：`REQUIRED_TOP_LEVEL_KEYS`、`getVirtualNodes`（推导）、`validateTopologySchema`（flow/scenarios/gates 段）、删 `DEFAULT_VIRTUAL_NODES`。
-- `cli/domain/kb-topology-resolve.mjs`：`route_to` 三态分发、短路型过滤匹配、`duplicate_recall` session 短路。
-- `cli/domain/kb-topology-validate.mjs`：flow 引用校验、`getSpectrumChainIds`/`getL0Ids`/`getRequiredHumanGates` 数据源。
+**代码（7 文件）**
+- `cli/lib/kb-topology.mjs`：`REQUIRED_TOP_LEVEL_KEYS`、`getVirtualNodes`（推导）、`validateTopologySchema`（`skills` 与 `cli` 子段）、删 `DEFAULT_VIRTUAL_NODES`。
+- `cli/domain/kb-topology-resolve.mjs`：读取 `cli.scenarios`/`cli.flow.chains`，实现 `route_to` 三态分发、短路型过滤匹配、`duplicate_recall` session 短路。
+- `cli/domain/kb-topology-validate.mjs`：读取 `skills`/`cli.flow`，迁移引用校验与各 getter 数据源。
 - `cli/render/kb-topology-render.mjs`：四图数据源迁移。
 - `cli/kb-check-topology.mjs`：scenarios 对账过滤短路型、`EXPECTED_SCENARIOS` 语义。
 - `cli/commands/kb-topology-scenarios.mjs`：菜单过滤 `category !== 短路型`。
 - `cli/lib/kb-topology-extends.mjs`：`mergeTopology` 合并表、gates 治理锁。
 
 **数据/文档**
-- `.kb-topology.base.yaml`：重写为三桶形态 + 顶部注释更新。
-- `.kb-topology.example.yaml`：改新形态（`doc-health-check` 多跳改 `flow.chains` 命名链 + `route_to`）。
+- `.kb-topology.base.yaml`：重写为 `version / skills / cli` 形态 + 顶部注释更新。
+- `.kb-topology.example.yaml`：保留根级 `extends`，其扩展内容迁入 `skills` 与 `cli`。
 - `README.md`：顶部段落/对账说明若引用旧段名则更新；场景速查表仍 13 行（不动）。
 - 生成物（`generated-topology-*.mmd.md` ×4）：`x-kb render` 重生成。
-- `routing-topology-and-chains.md`：链谱编号引用不变（`flow.chains[].source` 保留「链谱 N」）。
+- `routing-topology-and-chains.md`：链谱编号引用不变（`cli.flow.chains[].source` 保留「链谱 N」）。
 
 **测试**
 - `tests/topology.test.mjs`：schema fixtures `chain: [...]` → `route_to`；flow 段/gates 校验用例。
@@ -190,9 +226,9 @@ scenarios:
 
 ## 迁移与验收
 
-- **一次性重写**（非渐进兼容）：base/example/生成物/测试同批改。旧段名（`edges`/`chains`/`l0_short_circuit`/`human_gates`/`virtual_nodes`）不再兼容读取——本仓自持，无外部消费方，可硬切。
-- 验收门：`node cli/kb-check-topology.mjs` 全绿 + 全测试套件绿 + `x-kb render` 后 `git diff` 生成物仅等价迁移变化。
-- 行为回归重点：`x-kb resolve --text ...` 对 13 路由场景 + 6 短路判据的路由结论与迁移前逐条一致（可用现 `SCENARIO_RESOLVE_FIXTURES` + l0 fixture 对拍）。
+- **末态硬切、过程兼容**：迁移期允许加法式 upconvert 垫片保证每次提交全绿；base/example 翻成双桶后垫片变为 no-op；最终任务删除垫片及全部旧键读取分支。末态不兼容旧根段。
+- 验收门：`node cli/kb-cli.mjs render` 成功，随后 `node cli/kb-check-topology.mjs` 确认生成物与 topology 同步，最后 `pnpm run check` 全绿。人工 diff 只评审生成物的等价迁移，不以整个工作树必须干净作为验收前提。
+- 行为回归重点：将 13 个路由场景 + 6 个短路判据全部纳入确定性 fixture，对迁移前后的 `route_to`、`chain_template`、短路结论逐条对拍；其中必须覆盖虚拟节点直达 `solution-comparison → external-sources`，以及 skill/chain 与 `skip`、`skills`、动态 `cli.router` 值的碰撞负例。
 
 ## 待实现时确认的细节
 
