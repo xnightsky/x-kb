@@ -25,6 +25,13 @@ import {
   reconcileTopology,
   loadSkillSubModes,
 } from '../cli/kb-check-topology.mjs';
+import {
+  validateTopologyExtended,
+  getSpectrumChainIds,
+  getL0Ids,
+  getRequiredHumanGates,
+  MAX_CHAIN_HOPS,
+} from '../cli/domain/kb-topology-validate.mjs';
 import { readFileSync } from 'node:fs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -546,6 +553,156 @@ try {
   }
   ok('validateTopologySchema 拒绝空白 signal');
 } catch (e) { bad('schema blank signal', e); }
+
+// N+12. validateTopologyExtended 迁移后须从 skills/cli 双桶读取（纯 bucket fixture，无 legacy 镜像）
+// 覆盖：跳数硬上限、未知 hop 节点、scenario route_to 未知成员、chain id 冲突负例、router 自身作为 route_to 被拒绝。
+try {
+  const bucketOnly = {
+    version: 2,
+    skills: {
+      'kb-recall': {
+        kind: 'skill', ref: 'kb-recall',
+        responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [],
+      },
+    },
+    cli: {
+      router: 'kb-routing',
+      flow: {
+        graph: [{ from: 'kb-routing', to: 'kb-recall', kind: 'dispatch' }],
+        chains: [
+          { id: 'too-long', hops: new Array(MAX_CHAIN_HOPS + 1).fill('kb-recall') },
+          { id: 'too-long', hops: ['kb-recall', 'kb-recall'] }, // 重复 id（冲突负例）
+          { id: 'unknown-hop', hops: ['kb-recall', 'kb-nonexistent-skill'] },
+        ],
+      },
+      scenarios: [
+        { id: 'bad-route', category: '任务型', label: 'bad', signal: 'bad', signals: ['bad'], route_to: 'kb-nonexistent-skill' },
+        { id: 'router-target', category: '任务型', label: '拒绝', signal: 'router-sig', signals: ['router-sig'], route_to: 'kb-routing' },
+      ],
+    },
+  };
+  const errors = validateTopologyExtended(bucketOnly);
+  assert.ok(errors.some((e) => e.includes('硬上限')), '应从 cli.flow.chains 读出跳数硬上限');
+  assert.ok(errors.some((e) => e.includes('未知节点')), '应从 cli.flow.chains 读出未知 hop 节点');
+  assert.ok(errors.some((e) => e.includes('bad-route') && e.includes('route_to 未知成员')), '应从 cli.scenarios 读出未知 route_to 成员');
+  assert.ok(errors.some((e) => e.includes('id 重复')), 'chain id 冲突负例应被拒绝');
+  assert.ok(errors.some((e) => e.includes('router-target') && e.includes('route_to')), 'router 自身作为 route_to 应被拒绝（schema 层）');
+  assert.ok(!errors.some((e) => e.includes('route_to 未知成员: kb-routing')), 'extended 层不得对 router 目标重复报未知成员');
+  ok('validateTopologyExtended 迁移后从 skills/cli 双桶读取（无 legacy 镜像）');
+} catch (e) { bad('validateTopologyExtended bucket-only', e); }
+
+// N+13. getSpectrumChainIds 迁移后从 cli.flow.chains 读取（无 legacy chains 镜像）
+try {
+  const bucketOnly = {
+    cli: {
+      flow: {
+        chains: [
+          { id: 'alpha', source: '链谱 3' },
+          { id: 'beta', source: '链谱 1' },
+        ],
+      },
+    },
+  };
+  const spectrum = getSpectrumChainIds(bucketOnly);
+  assert.deepEqual(spectrum, [{ num: 1, id: 'beta' }, { num: 3, id: 'alpha' }]);
+  ok('getSpectrumChainIds 迁移后读 cli.flow.chains（排序正确）');
+} catch (e) { bad('getSpectrumChainIds bucket-only', e); }
+
+// N+14. getL0Ids 迁移后从 cli.scenarios 过滤短路型（无 legacy l0_short_circuit 镜像）
+try {
+  const bucketOnly = {
+    cli: {
+      scenarios: [
+        { id: 'mechanical', category: '短路型', route_to: 'skip' },
+        { id: 'normal-scenario', category: '任务型', route_to: 'kb-recall' },
+        { id: 'duplicate_recall', category: '短路型', route_to: 'skip' },
+      ],
+    },
+  };
+  assert.deepEqual(getL0Ids(bucketOnly), ['mechanical', 'duplicate_recall']);
+  ok('getL0Ids 迁移后从 cli.scenarios 过滤短路型');
+} catch (e) { bad('getL0Ids bucket-only', e); }
+
+// N+15. getRequiredHumanGates 迁移后从 skills.*.gates 摊平，对外接口 {skill,stage} 不变（无 legacy human_gates 镜像）
+try {
+  const bucketOnly = {
+    skills: {
+      'kb-curate': {
+        kind: 'script', run: 'x',
+        gates: [
+          { sub_mode: 'propose', enforce: 'soft', note: 'a' },
+          { sub_mode: 'execute', enforce: 'soft', note: 'b' },
+        ],
+      },
+      'kb-memory': {
+        kind: 'script', run: 'y',
+        gates: [{ sub_mode: 'calibrate', enforce: 'soft', note: 'c' }],
+      },
+      'kb-recall': { kind: 'skill', ref: 'kb-recall' },
+    },
+  };
+  const gates = getRequiredHumanGates(bucketOnly);
+  assert.deepEqual(gates, [
+    { skill: 'kb-curate', stage: 'propose' },
+    { skill: 'kb-curate', stage: 'execute' },
+    { skill: 'kb-memory', stage: 'calibrate' },
+  ]);
+  ok('getRequiredHumanGates 迁移后摊平 skills.*.gates，接口 {skill,stage} 不变');
+} catch (e) { bad('getRequiredHumanGates bucket-only', e); }
+
+// N+16. validateTopologyExtended chains hop 合法性须逐链自排除（而非整体禁用 chains 贡献）：
+// 虚拟 hop 若只在其它链声明，当前链引用它仍应合法；同时既有单链自证清白负例须继续报错。
+try {
+  const bucketOnly = {
+    version: 2,
+    skills: {
+      'kb-recall': { kind: 'skill', ref: 'kb-recall', responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [] },
+      'kb-plan': { kind: 'skill', ref: 'kb-plan', responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [] },
+    },
+    cli: {
+      router: 'kb-routing',
+      flow: {
+        graph: [],
+        chains: [
+          // kb-virtualhop 只在此链声明，未注册为 skill、未出现在 graph；chain-2 跨链引用它仍应合法。
+          { id: 'chain-1', hops: ['kb-recall', 'kb-virtualhop'] },
+          { id: 'chain-2', hops: ['kb-plan', 'kb-virtualhop'] },
+          // 对照组：单链自证清白负例（无其它链/graph 声明）仍须报未知节点。
+          { id: 'chain-solo-unknown', hops: ['kb-recall', 'kb-nonexistent-skill'] },
+        ],
+      },
+      scenarios: [],
+    },
+  };
+  const errors = validateTopologyExtended(bucketOnly);
+  assert.ok(!errors.some((e) => e.includes('chain-2') && e.includes('未知节点')), 'chain-2 跨链引用 chain-1 声明的虚拟 hop 不应报未知节点');
+  assert.ok(!errors.some((e) => e.includes('chain-1') && e.includes('未知节点')), 'chain-1 自身声明的虚拟 hop 也不应报未知节点');
+  assert.ok(errors.some((e) => e.includes('chain-solo-unknown') && e.includes('未知节点') && e.includes('kb-nonexistent-skill')), '单链自证清白负例仍应报未知节点');
+  ok('validateTopologyExtended chains hop 合法性逐链自排除（跨链虚拟 hop 合法，单链自证清白仍报错）');
+} catch (e) { bad('validateTopologyExtended chains per-chain self-exclusion', e); }
+
+// N+17. validateTopologyExtended edges from/to 合法性须逐边自排除（不得复用未收窄的整体 virtualSet 自证清白）。
+try {
+  const bucketOnly = {
+    version: 2,
+    skills: {
+      'kb-recall': { kind: 'skill', ref: 'kb-recall', responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [] },
+      'kb-plan': { kind: 'skill', ref: 'kb-plan', responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [] },
+    },
+    cli: {
+      router: 'kb-routing',
+      flow: {
+        // kb-bogus 只出现在这一条 edge 的 to 里，未注册为 skill、未在别处出现：不得被自身这条 edge 收编为「虚拟」。
+        graph: [{ from: 'kb-recall', to: 'kb-bogus', kind: 'handoff' }],
+        chains: [],
+      },
+      scenarios: [],
+    },
+  };
+  const errors = validateTopologyExtended(bucketOnly);
+  assert.ok(errors.some((e) => e.includes('edges') && e.includes('kb-bogus') && e.includes('未知成员')), 'edge to 陌生端点应报未知成员，不得被自身收编为虚拟节点');
+  ok('validateTopologyExtended edges 合法性逐边自排除');
+} catch (e) { bad('validateTopologyExtended edges per-edge self-exclusion', e); }
 
 console.log(`\ntopology test: ${pass} ok, ${fail} failed`);
 process.exit(fail > 0 ? 1 : 0);

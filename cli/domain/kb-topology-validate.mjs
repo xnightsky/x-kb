@@ -6,7 +6,7 @@
  * 供 kb-cli validate 与 loadTopology 消费；文档对账留在 kb-check-topology.mjs。
  */
 
-import { validateTopologySchema, getVirtualNodes, getRouterId } from '../lib/kb-topology.mjs';
+import { validateTopologySchema, getVirtualNodes, getRouterId, upconvertLegacy } from '../lib/kb-topology.mjs';
 
 /** 学 GH Actions：单链最大跳数（workflow 嵌套深度类比） */
 export const MAX_CHAIN_HOPS = 20;
@@ -42,12 +42,14 @@ export function validateTopologyExtended(data) {
   const errors = validateTopologySchema(data);
   if (!data || typeof data !== 'object') return errors;
 
+  // 兼容视图：入参既可能是 loadTopology() 已 upconvert 的 data，也可能是 config 命令直传的原始旧 YAML，
+  // 在此对齐 validateTopologySchema 已有的做法，统一得到兼容视图后只读 skills/cli 双桶。
   /** @type {Record<string, unknown>} */
-  const root = /** @type {Record<string, unknown>} */ (data);
-  const memberSet = new Set(Object.keys(/** @type {Record<string, unknown>} */ (root.nodes ?? {})));
-  const virtualSet = getVirtualNodes(root);
+  const root = /** @type {Record<string, unknown>} */ (upconvertLegacy(/** @type {object} */ (data)));
+  const memberSet = new Set(Object.keys(/** @type {Record<string, unknown>} */ (root.skills ?? {})));
+  const cli = /** @type {Record<string, any>} */ (root.cli ?? {});
 
-  const chains = root.chains;
+  const chains = cli.flow?.chains;
   if (Array.isArray(chains)) {
     if (chains.length > MAX_CHAINS) {
       errors.push(`chains 条目数 ${chains.length} 超过硬上限 ${MAX_CHAINS}`);
@@ -56,6 +58,14 @@ export function validateTopologyExtended(data) {
       const id = c?.id ?? '?';
       const hops = c?.hops;
       if (!Array.isArray(hops)) continue;
+      // hop 合法性须排除候选链自身对 virtualSet 的自证清白：getVirtualNodes 会把 cli.flow.chains
+      // 的全部 hops 也计入扫描源，若直接拿它验证同一批 chains，「未知 hop」检测对被检验对象恒真。
+      // 逐链自排除（而非整体禁用 chains 贡献）：只剔除当前链自己，其它链声明的合法虚拟 hop 仍受信任，
+      // 从而既堵住「链拿自身 hop 自证清白」，又保留「虚拟节点可仅由 chains 声明」这条既有契约。
+      const chainVirtualSet = getVirtualNodes({
+        ...root,
+        cli: { ...cli, flow: { graph: cli.flow?.graph ?? [], chains: chains.filter((o) => o.id !== c.id) } },
+      });
       if (hops.length > MAX_CHAIN_HOPS) {
         errors.push(`chains.${id} 跳数 ${hops.length} 超过硬上限 ${MAX_CHAIN_HOPS}`);
       }
@@ -65,7 +75,7 @@ export function validateTopologyExtended(data) {
           errors.push(`chains.${id} hops[${i}] 必须是字符串`);
           continue;
         }
-        if (!isValidHopNode(hop, memberSet, virtualSet)) {
+        if (!isValidHopNode(hop, memberSet, chainVirtualSet)) {
           errors.push(`chains.${id} hops[${i}] 未知节点: ${hop}`);
         }
         if (FORBID_ADJACENT_DUPLICATE_HOPS && i > 0 && hops[i] === hops[i - 1]) {
@@ -75,23 +85,30 @@ export function validateTopologyExtended(data) {
     }
   }
 
-  const edges = root.edges;
+  const edges = cli.flow?.graph;
   if (Array.isArray(edges)) {
     for (const e of edges) {
       const from = e?.from;
       const to = e?.to;
-      if (from && from.startsWith('kb-') && !virtualSet.has(from) && !memberSet.has(from)) {
+      // 与 chains 同一原则：edges 自身同样是 getVirtualNodes 的扫描源之一，直接复用未收窄的
+      // virtualSet 会让陌生端点靠「出现在自己这条 edge 里」逃过检测。逐边自排除：只剔除当前
+      // edge 自己（chains 贡献照常保留），其它 edge/chain 声明的合法虚拟端点仍受信任。
+      const edgeVirtualSet = getVirtualNodes({
+        ...root,
+        cli: { ...cli, flow: { graph: edges.filter((o) => o !== e), chains: cli.flow?.chains ?? [] } },
+      });
+      if (from && from.startsWith('kb-') && !edgeVirtualSet.has(from) && !memberSet.has(from)) {
         errors.push(`edges from 引用未知成员: ${from}`);
       }
-      if (to && to.startsWith('kb-') && !virtualSet.has(to) && !memberSet.has(to)
+      if (to && to.startsWith('kb-') && !edgeVirtualSet.has(to) && !memberSet.has(to)
           && to !== 'external-sources' && to !== 'nodes') {
         errors.push(`edges to 引用未知成员: ${to}`);
       }
     }
   }
 
-  if (Array.isArray(root.scenarios)) {
-    for (const s of root.scenarios) {
+  if (Array.isArray(cli.scenarios)) {
+    for (const s of cli.scenarios) {
       const route = s?.route_to;
       if (!route) continue;
       if (getRouterId(root) === route) continue;
@@ -111,7 +128,7 @@ export function validateTopologyExtended(data) {
  * @returns {{ num: number, id: string }[]}
  */
 export function getSpectrumChainIds(topology) {
-  return (topology.chains ?? [])
+  return (topology.cli?.flow?.chains ?? [])
     .map((c) => {
       const m = String(c.source ?? '').match(/链谱\s+(\d+)/);
       return m ? { num: Number(m[1]), id: c.id } : null;
@@ -121,21 +138,31 @@ export function getSpectrumChainIds(topology) {
 }
 
 /**
- * 从 topology 读取 L0 判据 id 列表。
+ * 从 topology 读取 L0 判据 id 列表（`cli.scenarios` 中 `category:'短路型'` 的条目）。
  *
  * @param {object} topology
  * @returns {string[]}
  */
 export function getL0Ids(topology) {
-  return (topology.l0_short_circuit ?? []).map((x) => x.id);
+  return (topology.cli?.scenarios ?? [])
+    .filter((s) => s.category === '短路型')
+    .map((x) => x.id);
 }
 
 /**
- * 从 topology 读取人批闸门 skill.stage 列表。
+ * 从 topology 读取人批闸门 skill.stage 列表（摊平 `skills.<id>.gates[]`）。
+ * 对外接口 `{ skill, stage }` 保持不变（旧 `stage` 对应新 `gate.sub_mode`）。
  *
  * @param {object} topology
  * @returns {{ skill: string, stage: string }[]}
  */
 export function getRequiredHumanGates(topology) {
-  return (topology.human_gates ?? []).map((g) => ({ skill: g.skill, stage: g.stage }));
+  const skills = topology.skills ?? {};
+  const out = [];
+  for (const [id, skill] of Object.entries(skills)) {
+    for (const gate of skill?.gates ?? []) {
+      out.push({ skill: id, stage: gate.sub_mode });
+    }
+  }
+  return out;
 }

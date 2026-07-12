@@ -29,6 +29,7 @@ import {
 } from '../cli/kb-check-topology.mjs';
 import {
   resolveRouting,
+  resolveChainTemplate,
   SCENARIO_RESOLVE_FIXTURES,
 } from '../cli/domain/kb-topology-resolve.mjs';
 import { instantiateChainFromTopology } from '../cli/domain/kb-topology-flow.mjs';
@@ -331,6 +332,88 @@ try {
   assert.equal(r.sub_mode, 'comparison');
   ok('solution-comparison route_to = external-sources（hook 腿不悬空）');
 } catch (e) { bad('solution-comparison route_to', e); }
+
+// 13e. resolveRouting 迁移后须从 topology.cli 双桶读取（纯 bucket fixture，无 legacy scenarios/l0_short_circuit 镜像）
+// 覆盖：skill 单跳、虚拟节点单跳、命名链展开、短路优先于普通场景、duplicate_recall session 短路。
+const BUCKET_ONLY_RESOLVE_FIXTURE = {
+  cli: {
+    router: 'kb-routing',
+    flow: {
+      graph: [],
+      chains: [{ id: 'named-chain', hops: ['hop-a', 'hop-b'] }],
+    },
+    scenarios: [
+      { id: 'mechanical', category: '短路型', label: '机械操作', signals: ['rename-op'], route_to: 'skip' },
+      { id: 'duplicate_recall', category: '短路型', label: '重复召回', signals: ['dup-signal'], route_to: 'skip' },
+      {
+        id: 'single-hop', category: '任务型', label: '单跳', signal: 'single', signals: ['single-sig'],
+        route_to: 'hop-a', sub_mode: null, default_depth: 'L1',
+      },
+      {
+        id: 'virtual-hop', category: '分析型', label: '虚拟节点', signal: 'virtual', signals: ['virtual-sig'],
+        route_to: 'external-sources', sub_mode: 'comparison', default_depth: 'E2',
+      },
+      {
+        id: 'named-chain-scenario', category: '任务型', label: '命名链', signal: 'chain', signals: ['chain-sig'],
+        route_to: 'named-chain', sub_mode: null, default_depth: 'L2',
+      },
+      // 短路信号词与普通场景信号词重叠：验证短路优先
+      { id: 'overlap-scenario', category: '任务型', label: '重叠', signal: 'overlap', signals: ['rename-op'], route_to: 'hop-a' },
+    ],
+  },
+};
+
+try {
+  const r = resolveRouting(BUCKET_ONLY_RESOLVE_FIXTURE, { text: 'single-sig' });
+  assert.equal(r.match, true);
+  assert.equal(r.kind, 'scenario');
+  assert.equal(r.scenario_id, 'single-hop');
+  assert.equal(r.route_to, 'hop-a');
+  assert.deepEqual(r.chain_template, ['hop-a']);
+  ok('resolveRouting bucket-only：skill 单跳');
+} catch (e) { bad('resolveRouting bucket skill hop', e); }
+
+try {
+  const r = resolveRouting(BUCKET_ONLY_RESOLVE_FIXTURE, { text: 'virtual-sig' });
+  assert.equal(r.scenario_id, 'virtual-hop');
+  assert.equal(r.route_to, 'external-sources');
+  assert.deepEqual(r.chain_template, ['external-sources']);
+  assert.equal(r.sub_mode, 'comparison');
+  ok('resolveRouting bucket-only：虚拟节点单跳 external-sources');
+} catch (e) { bad('resolveRouting bucket virtual hop', e); }
+
+try {
+  const r = resolveRouting(BUCKET_ONLY_RESOLVE_FIXTURE, { text: 'chain-sig' });
+  assert.equal(r.scenario_id, 'named-chain-scenario');
+  assert.equal(r.route_to, 'named-chain');
+  assert.deepEqual(r.chain_template, ['hop-a', 'hop-b']);
+  ok('resolveRouting bucket-only：命名链展开');
+} catch (e) { bad('resolveRouting bucket named chain', e); }
+
+try {
+  const r = resolveRouting(BUCKET_ONLY_RESOLVE_FIXTURE, { text: 'rename-op' });
+  assert.equal(r.match, true);
+  assert.equal(r.kind, 'l0');
+  assert.equal(r.l0_id, 'mechanical');
+  assert.equal(r.skip_kb, true);
+  ok('resolveRouting bucket-only：短路优先于信号词重叠的普通场景');
+} catch (e) { bad('resolveRouting bucket short circuit priority', e); }
+
+try {
+  const r = resolveRouting(BUCKET_ONLY_RESOLVE_FIXTURE, { text: '随便什么未命中文本', sessionRecallDone: true });
+  assert.equal(r.match, true);
+  assert.equal(r.kind, 'l0');
+  assert.equal(r.l0_id, 'duplicate_recall');
+  assert.equal(r.skip_kb, true);
+  ok('resolveRouting bucket-only：duplicate_recall session 短路');
+} catch (e) { bad('resolveRouting bucket duplicate recall', e); }
+
+// 13f. resolveChainTemplate：命中链 id 展开 hops；未命中 fallback 为 [routeTo]
+try {
+  assert.deepEqual(resolveChainTemplate(BUCKET_ONLY_RESOLVE_FIXTURE, 'named-chain'), ['hop-a', 'hop-b']);
+  assert.deepEqual(resolveChainTemplate(BUCKET_ONLY_RESOLVE_FIXTURE, 'hop-a'), ['hop-a']);
+  ok('resolveChainTemplate 命名链展开 / 单跳 fallback');
+} catch (e) { bad('resolveChainTemplate', e); }
 
 // 14. flow --chain 实例化
 // 经 kb-cli 入口驱动，状态落到临时目录，断言 stdout 含 websearch 与 2 跳。

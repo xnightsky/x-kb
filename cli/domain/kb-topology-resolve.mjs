@@ -74,12 +74,27 @@ export function buildScenarioAnnouncement(scenario, matchedSignal, depth, router
 }
 
 /**
+ * 三态展开 route_to → chain_template：命中命名链 id 则展开其 hops；否则回退为单跳 `[routeTo]`。
+ *
+ * @param {object} topology
+ * @param {string} routeTo
+ * @returns {string[]}
+ */
+export function resolveChainTemplate(topology, routeTo) {
+  const chain = (topology.cli?.flow?.chains ?? []).find((item) => item.id === routeTo);
+  return chain ? [...chain.hops] : [routeTo];
+}
+
+/**
  * 确定性 resolve（规则级联：L0 → 会话标记 → 场景信号词）。
  *
  * 单子模式路由时 `chain_template` 仅含 `route_to`；多跳链由 kb-routing 排链或
  * `flow --chain` 另行实例化（不在此函数内展开 sub_mode）。
  *
  * depth 回退优先级：`input.depth` → `scenario.default_depth` → `'L1'`。
+ *
+ * 短路与普通场景均只读 `topology.cli.scenarios`：短路型（`category:'短路型'`）判据优先，
+ * 普通信号词匹配须过滤掉短路型（避免短路项被当作普通场景重复命中）。
  *
  * @param {object} topology
  * @param {{ text?: string, depth?: string, sessionRecallDone?: boolean }} input
@@ -89,13 +104,16 @@ export function resolveRouting(topology, input = {}) {
   const text = String(input.text ?? '').trim();
   const inputDepth = input.depth ?? null;
   const routerId = getRouterId(topology);
+  const scenarios = topology.cli?.scenarios ?? [];
+  const shortCircuits = scenarios.filter((s) => s.category === '短路型');
+  const normalScenarios = scenarios.filter((s) => s.category !== '短路型');
 
   if (!text && !input.sessionRecallDone) {
     return { match: false, blank: true, message: BLANK_MESSAGE };
   }
 
   if (text) {
-    const l0 = matchL0ShortCircuit(text, topology.l0_short_circuit ?? []);
+    const l0 = matchL0ShortCircuit(text, shortCircuits);
     if (l0) {
       return {
         match: true,
@@ -109,7 +127,7 @@ export function resolveRouting(topology, input = {}) {
   }
 
   if (input.sessionRecallDone && text) {
-    const dup = (topology.l0_short_circuit ?? []).find((r) => r.id === 'duplicate_recall');
+    const dup = shortCircuits.find((r) => r.id === 'duplicate_recall');
     if (dup) {
       return {
         match: true,
@@ -126,17 +144,14 @@ export function resolveRouting(topology, input = {}) {
     return { match: false, blank: true, message: BLANK_MESSAGE };
   }
 
-  const hit = matchScenarioBySignals(text, topology.scenarios ?? []);
+  const hit = matchScenarioBySignals(text, normalScenarios);
   if (!hit) {
     return { match: false, blank: true, message: BLANK_MESSAGE };
   }
 
   const { scenario, matched_signal } = hit;
   const depth = inputDepth ?? scenario.default_depth ?? 'L1';
-  const chain = (Array.isArray(scenario.chain) && scenario.chain.length > 0)
-    ? scenario.chain
-    : [scenario.route_to];
-  const chainTemplate = [...chain];
+  const chainTemplate = resolveChainTemplate(topology, scenario.route_to);
 
   return {
     match: true,
