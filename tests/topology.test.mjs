@@ -18,6 +18,8 @@ import {
   validateTopologySchema,
   baseTopologyPath,
   exampleTopologyPath,
+  isKbEnabled,
+  getEnabledScenarios,
 } from '../cli/lib/kb-topology.mjs';
 import { parse as parseYamlRaw } from 'yaml';
 import {
@@ -1095,6 +1097,82 @@ try {
   assert.ok(errors.some((e) => e.includes('超过硬上限 50')), errors.join('; '));
   ok('validateTopologyExtended machines 条目数超过硬上限 50 报错');
 } catch (e) { bad('machines max count', e); }
+
+// N+45. isKbEnabled：总闸判据——absent/true→true，显式 false→false
+try {
+  assert.equal(isKbEnabled({ cli: {} }), true, 'cli.enable 缺省应视为启用');
+  assert.equal(isKbEnabled({ cli: { enable: true } }), true);
+  assert.equal(isKbEnabled({ cli: { enable: false } }), false);
+  ok('isKbEnabled 缺省/true→true，显式 false→false');
+} catch (e) { bad('isKbEnabled', e); }
+
+// N+46. getEnabledScenarios：per-scenario enable 默认 true，仅显式 false 剔除，顺序保持
+try {
+  const topology = {
+    cli: {
+      scenarios: [
+        { id: 'a', enable: false },
+        { id: 'b', enable: true },
+        { id: 'c' },
+      ],
+    },
+  };
+  const enabled = getEnabledScenarios(topology);
+  assert.deepEqual(enabled.map((s) => s.id), ['b', 'c']);
+  ok('getEnabledScenarios 剔除 enable:false，保留 true/缺省，顺序不变');
+} catch (e) { bad('getEnabledScenarios', e); }
+
+// N+47. schema 负例：cli.enable 非布尔报错
+try {
+  const errors = validateTopologySchema({
+    version: 2, skills: {},
+    cli: {
+      router: 'router',
+      enable: 'yes',
+      flow: { machines: [] },
+      scenarios: [],
+    },
+  });
+  assert.ok(errors.some((e) => e.includes('cli.enable 必须是布尔')), errors.join('; '));
+  ok('validateTopologySchema cli.enable 非布尔报错');
+} catch (e) { bad('schema cli.enable non-boolean', e); }
+
+// N+48. schema 负例：scenario.enable 非布尔报错
+try {
+  const errors = validateTopologySchema({
+    version: 2, skills: {},
+    cli: {
+      router: 'router',
+      flow: { machines: [] },
+      scenarios: [{ id: 's', category: '短路型', label: 'test', signal: 'test', signals: ['test'], route_to: 'skip', enable: 1 }],
+    },
+  });
+  assert.ok(errors.some((e) => e.includes('cli.scenarios.s enable 必须是布尔')), errors.join('; '));
+  ok('validateTopologySchema scenario.enable 非布尔报错');
+} catch (e) { bad('schema scenario.enable non-boolean', e); }
+
+// N+49. schema 正例/兼容：合法 cli.enable:false + scenario.enable:false → 就 enable 而言 0 错误
+try {
+  const errors = validateTopologySchema({
+    version: 2, skills: {},
+    cli: {
+      router: 'router',
+      enable: false,
+      flow: { machines: [] },
+      scenarios: [{ id: 's', category: '短路型', label: 'test', signal: 'test', signals: ['test'], route_to: 'skip', enable: false }],
+    },
+  });
+  assert.ok(!errors.some((e) => e.includes('enable 必须是布尔')), errors.join('; '));
+  ok('validateTopologySchema 合法 cli.enable:false + scenario.enable:false 通过（就 enable 而言）');
+} catch (e) { bad('schema enable valid combo', e); }
+
+// N+50. schema 兼容：既有 base/example 真实拓扑不写 enable 字段，仍 0 错误
+try {
+  const data = parseTopology(baseTopologyPath);
+  const errors = validateTopologySchema(data);
+  assert.equal(errors.length, 0, errors.join('; '));
+  ok('validateTopologySchema 既有 base 拓扑无 enable 字段仍 0 错误（向后兼容）');
+} catch (e) { bad('schema backward compat no enable field', e); }
 
 console.log(`\ntopology test: ${pass} ok, ${fail} failed`);
 process.exit(fail > 0 ? 1 : 0);

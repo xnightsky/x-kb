@@ -21,6 +21,16 @@ export function getRouterId(topology) {
   return topology?.cli?.router ?? 'kb-routing'; // boundary-allow
 }
 
+/** KB 路由是否启用（总闸；cli.enable 默认 true，仅显式 false 关闭）。 */
+export function isKbEnabled(topology) {
+  return topology?.cli?.enable !== false;
+}
+
+/** 启用中的场景（per-scenario enable 默认 true，仅显式 false 剔除）。 */
+export function getEnabledScenarios(topology) {
+  return (topology?.cli?.scenarios ?? []).filter((s) => s?.enable !== false);
+}
+
 /** @param {object} topology @returns {Set<string>} 虚拟 hop 节点集（含调度器 id，供 hop 合法性判断） */
 export function getVirtualNodes(topology) {
   const skills = new Set(Object.keys(topology?.skills ?? {}));
@@ -183,6 +193,9 @@ export function validateTopologySchema(data) {
   }
 
   const cli = /** @type {Record<string, any>} */ (root.cli ?? {});
+  if ('enable' in cli && typeof cli.enable !== 'boolean') {
+    errors.push('cli.enable 必须是布尔');
+  }
   if (!cli.router) errors.push('cli.router 必填');
   if (!cli.flow || !Array.isArray(cli.flow.machines)) {
     errors.push('cli.flow.machines 必填且须为数组');
@@ -258,6 +271,9 @@ export function validateTopologySchema(data) {
 
   for (const scenario of cli.scenarios ?? []) {
     const name = scenario?.id ?? '?';
+    if (scenario && typeof scenario === 'object' && 'enable' in scenario && typeof scenario.enable !== 'boolean') {
+      errors.push(`cli.scenarios.${name} enable 必须是布尔`);
+    }
     if (!scenario?.label) errors.push(`cli.scenarios.${name} 缺少 label`);
     if (scenario?.category === '短路型' && scenario?.route_to !== 'skip') {
       errors.push(`cli.scenarios.${name} 短路型必须 route_to: skip`);
