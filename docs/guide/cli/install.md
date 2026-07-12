@@ -27,8 +27,10 @@ pnpm link --global
 
 ```bash
 # 在 x-kb 仓库内直接通过 pnpm scripts 调用
-npx --package=@skill/kb kb validate
+npx --package=@skill/kb x-kb validate
 ```
+
+> `package.json` 的 `bin` 字段只声明了一个命令名 `x-kb`（`{"x-kb": "cli/kb-cli.mjs"}`），`npx --package=<包> <命令>` 里的 `<命令>` 必须与 bin 名一致。
 
 x-kb 仓库本身也提供了 npm scripts 快捷方式：
 
