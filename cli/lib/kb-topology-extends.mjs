@@ -103,6 +103,59 @@ function mergeNodes(base = {}, derived = {}) {
   return out;
 }
 
+/**
+ * `skills.<id>.gates` 治理锁：同 `sub_mode` 任何重声明（哪怕只改 note/enforce）都报错；
+ * 新 `sub_mode` 的 gate 可追加。没有 soft/hook 强弱排序——gate 没有可覆盖的概念。
+ */
+function mergeSkillGates(id, base = [], derived = []) {
+  const bySubMode = new Map(base.map((g) => [g.sub_mode, g]));
+  const errors = [];
+  const out = [...base];
+  for (const dg of derived) {
+    if (bySubMode.has(dg.sub_mode)) {
+      errors.push(`skills.${id}.gates sub_mode ${dg.sub_mode} 重复声明（治理锁：同 sub_mode 禁止再声明）`);
+      continue;
+    }
+    out.push(dg);
+    bySubMode.set(dg.sub_mode, dg);
+  }
+  return { gates: out, errors };
+}
+
+/**
+ * `skills` 桶合并（新结构）：`kind` 不可跨继承改变（冲突则报错、拒绝该 id 的派生覆盖）；
+ * `entry_signals`/`sub_modes` 去重追加；`gates` 按 `sub_mode` 治理锁合并；其余标量派生覆盖。
+ * 派生造成的节点形态混合（如 payload+path 并存）不在此重复实现 schema，由最终
+ * `validateTopologySchema` 兜底报错。
+ *
+ * @returns {{ skills: object, errors: string[] }}
+ */
+function mergeSkills(base = {}, derived = {}) {
+  const out = { ...base };
+  const errors = [];
+  for (const [id, dn] of Object.entries(derived)) {
+    const bn = out[id];
+    if (!bn) { out[id] = dn; continue; }
+    if (bn.kind !== undefined && dn.kind !== undefined && bn.kind !== dn.kind) {
+      errors.push(`skills.${id} kind 不可跨继承改变（base=${bn.kind} derived=${dn.kind}）`);
+      continue;
+    }
+    const merged = { ...bn, ...dn };
+    for (const f of NODE_ARRAY_FIELDS) {
+      if (Array.isArray(bn[f]) || Array.isArray(dn[f])) {
+        merged[f] = dedupe(bn[f] || [], dn[f] || []);
+      }
+    }
+    if (Array.isArray(bn.gates) || Array.isArray(dn.gates)) {
+      const { gates, errors: gateErrors } = mergeSkillGates(id, bn.gates || [], dn.gates || []);
+      merged.gates = gates;
+      errors.push(...gateErrors);
+    }
+    out[id] = merged;
+  }
+  return { skills: out, errors };
+}
+
 /** 通用「按键 upsert 数组」：同键 → 覆盖标量 + 指定数组字段去重追加；新键追加。 */
 function mergeKeyedList(base = [], derived = [], keyOf, arrayFields = []) {
   const map = new Map(base.map((x) => [keyOf(x), x]));
@@ -133,10 +186,14 @@ function mergeScenarios(base = [], derived = []) {
   return out;
 }
 
+/**
+ * `cli` 桶合并：禁止整体 spread 覆盖，逐子段分别合并——
+ * `router` 标量派生覆盖；`render` 对象浅合并；`flow.graph`/`flow.chains` 按键 upsert；
+ * `scenarios` 同 id 整项替换、新 id 追加末尾。
+ */
 function mergeCli(base = {}, derived = {}) {
   return {
-    ...base,
-    ...derived,
+    router: derived.router ?? base.router,
     render: { ...(base.render ?? {}), ...(derived.render ?? {}) },
     flow: {
       graph: mergeKeyedList(base.flow?.graph, derived.flow?.graph, (e) => `${e.from}|${e.to}|${e.kind}`),
@@ -175,11 +232,13 @@ export function mergeTopology(base, derived) {
   }
   const { gates, errors: gateErrors } = mergeGates(base.human_gates, derived.human_gates);
   errors.push(...gateErrors);
+  const { skills, errors: skillErrors } = mergeSkills(base.skills, derived.skills);
+  errors.push(...skillErrors);
   const data = {
     ...base,
     ...derived,
     version: base.version ?? derived.version,
-    skills: mergeNodes(base.skills, derived.skills),
+    skills,
     cli: mergeCli(base.cli, derived.cli),
     // legacy 字段仅在输入真实拥有时继续合并，避免纯双桶展开制造 stale 镜像。
     ...(('virtual_nodes' in base || 'virtual_nodes' in derived) ? { virtual_nodes: dedupe(base.virtual_nodes, derived.virtual_nodes) } : {}),
