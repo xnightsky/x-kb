@@ -74,9 +74,9 @@ export function runChainConfigCli(args, opts = {}) {
   }
 
   const doc = parseDocument(raw);
-  const chains = doc.get('chains');
+  const chains = doc.getIn(['cli', 'flow', 'chains']);
   if (!chains || !isSeq(chains)) {
-    console.error('[kb-cli chain] 拓扑文件缺少 chains 序列');
+    console.error('[kb-cli chain] 拓扑文件缺少 cli.flow.chains 序列');
     return 1;
   }
 
@@ -188,7 +188,7 @@ function hasFlag(args, flag) {
 /**
  * 运行 node 配置子命令（add / edit / rm）。
  *
- * nodes 是 mapping（非 seq），处理与 chains 不同。
+ * skills 是 mapping（非 seq），处理与 chains 不同。
  * 流程同 chain：内存中编辑 YAML 文档 → 转字符串 → 双重校验 → 通过才落盘并重新渲染生成物。
  *
  * @param {string[]} args - 子命令及其参数，如 ['add', 'my-node', '--kind', 'prompt', '--payload', '...']
@@ -219,14 +219,14 @@ export function runNodeConfigCli(args, opts = {}) {
   }
 
   const doc = parseDocument(raw);
-  const nodes = doc.get('nodes');
-  if (!nodes || !isMap(nodes)) {
-    console.error('[kb-cli node] 拓扑文件缺少 nodes 映射');
+  const skills = doc.get('skills');
+  if (!skills || !isMap(skills)) {
+    console.error('[kb-cli node] 拓扑文件缺少 skills 映射');
     return 1;
   }
 
   if (subCmd === 'add') {
-    if (nodes.has(id)) {
+    if (skills.has(id)) {
       console.error(`[kb-cli node add] id 已存在: ${id}`);
       return 1;
     }
@@ -274,9 +274,9 @@ export function runNodeConfigCli(args, opts = {}) {
       entry.ref = ref;
     }
 
-    nodes.set(id, doc.createNode(entry));
+    skills.set(id, doc.createNode(entry));
   } else if (subCmd === 'edit') {
-    if (!nodes.has(id)) {
+    if (!skills.has(id)) {
       console.error(`[kb-cli node edit] id 不存在: ${id}`);
       return 1;
     }
@@ -301,7 +301,7 @@ export function runNodeConfigCli(args, opts = {}) {
       return 1;
     }
 
-    const node = nodes.get(id);
+    const node = skills.get(id);
     if (kind !== undefined) node.set('kind', kind);
     if (payload !== undefined) node.set('payload', payload);
     if (path !== undefined) node.set('path', path);
@@ -312,11 +312,11 @@ export function runNodeConfigCli(args, opts = {}) {
     }
     if (enforce !== undefined) node.set('enforce', enforce);
   } else if (subCmd === 'rm') {
-    if (!nodes.has(id)) {
+    if (!skills.has(id)) {
       console.error(`[kb-cli node rm] id 不存在: ${id}`);
       return 1;
     }
-    /** 必需 skill 成员（生产真相源 = .kb-topology.base.yaml 的 nodes 段，不受当前编辑文件影响） */
+    /** 必需 skill 成员（生产真相源 = .kb-topology.base.yaml 的 skills 段，不受当前编辑文件影响） */
     let memberSet;
     try {
       memberSet = new Set(getMemberIds(parseTopology(baseTopologyPath)));
@@ -328,7 +328,7 @@ export function runNodeConfigCli(args, opts = {}) {
       console.error(`[kb-cli node rm] 拒绝删除必需 skill 成员: ${id}（会破坏校验）`);
       return 1;
     }
-    nodes.delete(id);
+    skills.delete(id);
   }
 
   const candidate = doc.toString();

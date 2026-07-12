@@ -202,7 +202,7 @@ cli:
 
 ## 影响面清单
 
-**代码（11 文件）**
+**代码（12 文件）**
 - `cli/lib/kb-topology.mjs`：`REQUIRED_TOP_LEVEL_KEYS`、`getVirtualNodes`（推导）、`validateTopologySchema`（`skills` 与 `cli` 子段）、删 `DEFAULT_VIRTUAL_NODES`。
 - `cli/domain/kb-topology-resolve.mjs`：读取 `cli.scenarios`/`cli.flow.chains`，实现 `route_to` 三态分发、短路型过滤匹配、`duplicate_recall` session 短路。
 - `cli/domain/kb-topology-validate.mjs`：读取 `skills`/`cli.flow`，迁移引用校验与各 getter 数据源。
@@ -214,6 +214,7 @@ cli:
 - `cli/commands/kb-topology-chains.mjs`：catalog 迁到 `skills`、`cli.flow.chains` 与短路型 scenarios。
 - `cli/commands/kb-topology-run-node.mjs`：可执行节点查询迁到 `skills`。
 - `cli/commands/kb-topology-attention.mjs`：当前节点查询迁到 `skills`。
+- `cli/commands/kb-topology-config.mjs`：`chain`/`node` add/edit/rm 写入器，`doc.get('nodes')`/`doc.get('chains')` → `doc.get('skills')`/`doc.getIn(['cli','flow','chains'])`（原 11 文件清单遗漏的消费方，Task 5 执行期发现：它直接用 `yaml.parseDocument` 编辑顶层键，与 base/example 真实数据翻转强耦合，翻转当场即会打断此消费方，故补入影响面）。
 
 **数据/文档**
 - `.kb-topology.base.yaml`：重写为 `version / skills / cli` 形态 + 顶部注释更新。

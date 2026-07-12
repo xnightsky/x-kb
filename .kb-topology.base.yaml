@@ -4,6 +4,10 @@
 # 13 生产场景特征规则、人批闸门。被 .kb-topology.example.yaml 与运行时
 # .kb-topology.yaml 通过 `extends: .kb-topology.base.yaml` 继承。
 #
+# 根级只有三段：version（本文件元数据）、skills（可执行节点注册表，人批闸门以
+# skills.<id>.gates 下沉形式承载）、cli（确定性编排数据：router / render / flow / scenarios）。
+# 派生文件（如 .kb-topology.example.yaml）另可出现根级 extends，本文件不得含 extends。
+#
 # 成员节点形态：以相对 `path` 读 skills-def/<id>/SKILLS.md 提示词（kind:prompt），
 #   不依赖 KB 安装/harness 激活；提示词正文承载职责/IO/约束维度/进入信号，
 #   本文件只保留调度对账所需的 sub_modes。
@@ -13,24 +17,7 @@
 
 version: 2
 
-# 调度器节点 id（skills 腿的编排器；不是成员、不是可路由目的地）
-router: kb-routing
-
-# 渲染生成物写盘目录（相对 kb 包根）；被 extends 派生文件继承。
-render:
-  output_dir: skills-def/kb-routing/references
-
-# 抽象 wiring 节点：出现在 chains/edges/scenarios 里但不是成员 skill 也不是调度器
-virtual_nodes:
-  - external-sources
-  - external-sources-cross
-  - comparison-matrix
-  - business-implement
-  - business-fix
-  - business-spike
-  - persist
-
-nodes:
+skills:
   kb-recall:
     kind: prompt
     path: skills-def/kb-recall/SKILLS.md
@@ -72,6 +59,13 @@ nodes:
       - scan
       - propose
       - execute
+    gates:
+      - sub_mode: propose
+        enforce: soft
+        note: 清理提案须人发起，任何路径不可绕过
+      - sub_mode: execute
+        enforce: soft
+        note: 破坏性写改须人逐项批准
 
   kb-doctor:
     kind: prompt
@@ -88,430 +82,381 @@ nodes:
       - recall
       - capture
       - calibrate
+    gates:
+      - sub_mode: calibrate
+        enforce: soft
+        note: 记忆校准/破坏性写改须人批
 
-edges:
-  - from: kb-recall
-    to: external-sources
-    kind: handoff
-    payload_fields:
-      - question
-      - internal_context
-      - conflicts
+cli:
+  # 调度器节点 id（skills 腿的编排器；不是成员、不是可路由目的地）
+  router: kb-routing
 
-  - from: kb-recall
-    to: kb-plan
-    kind: handoff
-    payload_fields:
-      - current_todo_exists
-      - active_items
-      - conflicts
-      - unread_but_relevant
+  # 渲染生成物写盘目录（相对 kb 包根）；被 extends 派生文件继承。
+  render:
+    output_dir: skills-def/kb-routing/references
 
-  - from: external-sources
-    to: kb-plan
-    kind: handoff
-    payload_fields:
-      - findings
-      - gaps
-      - queries_used
-      - persist_path
+  flow:
+    graph:
+      - from: kb-recall
+        to: external-sources
+        kind: handoff
 
-  - from: kb-plan
-    to: external-sources
-    kind: handoff
-    payload_fields:
-      - question
-      - known_constraints
+      - from: kb-recall
+        to: kb-plan
+        kind: handoff
 
-  - from: kb-doctor
-    to: kb-curate
-    kind: linkage
-    payload_fields:
-      - scan_candidates
+      - from: external-sources
+        to: kb-plan
+        kind: handoff
 
-  - from: kb-routing
-    to: nodes
-    kind: dispatch
-    payload_fields:
-      - chain_announcement
-      - target_skill
+      - from: kb-plan
+        to: external-sources
+        kind: handoff
 
-chains:
-  - id: tech-selection
-    name: 技术选型
-    source: skills-def/kb-routing/SKILLS.md 常见组合
-    hops:
-      - kb-recall
-      - external-sources
-      - comparison-matrix
-      - kb-plan
+      - from: kb-doctor
+        to: kb-curate
+        kind: linkage
 
-  - id: library-development
-    name: 库开发
-    source: skills-def/kb-routing/SKILLS.md 常见组合
-    hops:
-      - kb-recall
-      - kb-ext-deepwiki
-      - kb-ext-context7
-      - business-implement
+      - from: kb-routing
+        to: skills
+        kind: dispatch
 
-  - id: spike
-    name: Spike
-    source: skills-def/kb-routing/SKILLS.md 常见组合
-    hops:
-      - kb-websearch
-      - kb-plan
+    chains:
+      - id: tech-selection
+        name: 技术选型
+        source: skills-def/kb-routing/SKILLS.md 常见组合
+        hops:
+          - kb-recall
+          - external-sources
+          - comparison-matrix
+          - kb-plan
 
-  - id: capability-roadmap
-    name: 能力规划
-    source: skills-def/kb-routing/SKILLS.md 常见组合
-    hops:
-      - external-sources
-      - kb-plan
+      - id: library-development
+        name: 库开发
+        source: skills-def/kb-routing/SKILLS.md 常见组合
+        hops:
+          - kb-recall
+          - kb-ext-deepwiki
+          - kb-ext-context7
+          - business-implement
 
-  - id: conflict-remediation
-    name: 冲突处理
-    source: skills-def/kb-routing/SKILLS.md 常见组合
-    hops:
-      - kb-doctor
-      - kb-curate
+      - id: spike
+        name: Spike
+        source: skills-def/kb-routing/SKILLS.md 常见组合
+        hops:
+          - kb-websearch
+          - kb-plan
 
-  - id: deep-research
-    name: 深度调研
-    source: skills-def/kb-routing/SKILLS.md 常见组合
-    hops:
-      - kb-recall
-      - external-sources-cross
-      - persist
+      - id: capability-roadmap
+        name: 能力规划
+        source: skills-def/kb-routing/SKILLS.md 常见组合
+        hops:
+          - external-sources
+          - kb-plan
 
-  - id: third-party-integration
-    name: 接入第三方依赖/上游能力
-    source: skills-def/kb-routing/references/routing-topology-and-chains.md 链谱 1
-    hops:
-      - kb-recall
-      - kb-ext-context7
-      - business-implement
-      - kb-websearch
-      - kb-plan
+      - id: conflict-remediation
+        name: 冲突处理
+        source: skills-def/kb-routing/SKILLS.md 常见组合
+        hops:
+          - kb-doctor
+          - kb-curate
 
-  - id: defect-remediation
-    name: 缺陷治理
-    source: skills-def/kb-routing/references/routing-topology-and-chains.md 链谱 2
-    hops:
-      - kb-recall
-      - kb-websearch
-      - kb-plan
-      - business-fix
-      - kb-plan
+      - id: deep-research
+        name: 深度调研
+        source: skills-def/kb-routing/SKILLS.md 常见组合
+        hops:
+          - kb-recall
+          - external-sources-cross
+          - persist
 
-  - id: tech-selection-spike
-    name: 技术选型嵌套 spike（comparison 全谱）
-    source: skills-def/kb-routing/references/routing-topology-and-chains.md 链谱 3
-    hops:
-      - kb-recall
-      - kb-websearch
-      - kb-ext-deepwiki
-      - business-spike
-      - comparison-matrix
-      - kb-plan
+      - id: third-party-integration
+        name: 接入第三方依赖/上游能力
+        source: skills-def/kb-routing/references/routing-topology-and-chains.md 链谱 1
+        hops:
+          - kb-recall
+          - kb-ext-context7
+          - business-implement
+          - kb-websearch
+          - kb-plan
 
-  - id: kb-maintenance-loop
-    name: KB 维护环
-    source: skills-def/kb-routing/references/routing-topology-and-chains.md 链谱 4
-    hops:
-      - kb-doctor
-      - kb-curate
-      - kb-plan
+      - id: defect-remediation
+        name: 缺陷治理
+        source: skills-def/kb-routing/references/routing-topology-and-chains.md 链谱 2
+        hops:
+          - kb-recall
+          - kb-websearch
+          - kb-plan
+          - business-fix
+          - kb-plan
 
-  - id: large-refactor
-    name: 大型重构/改造
-    source: skills-def/kb-routing/references/routing-topology-and-chains.md 链谱 5
-    hops:
-      - kb-recall
-      - kb-websearch
-      - kb-plan
-      - business-implement
-      - kb-plan
+      - id: tech-selection-spike
+        name: 技术选型嵌套 spike（comparison 全谱）
+        source: skills-def/kb-routing/references/routing-topology-and-chains.md 链谱 3
+        hops:
+          - kb-recall
+          - kb-websearch
+          - kb-ext-deepwiki
+          - business-spike
+          - comparison-matrix
+          - kb-plan
 
-  - id: recall-external-plan
-    name: recall → 外部源 → plan
-    source: skills-def/kb-routing 决策表 + 共享协议
-    hops:
-      - kb-recall
-      - external-sources
-      - kb-plan
+      - id: kb-maintenance-loop
+        name: KB 维护环
+        source: skills-def/kb-routing/references/routing-topology-and-chains.md 链谱 4
+        hops:
+          - kb-doctor
+          - kb-curate
+          - kb-plan
 
-l0_short_circuit:
-  - id: mechanical
-    label: 机械操作
-    signals:
-      - rename
-      - move
-      - format
-      - 删移单个明确文件
-    detection: verb-match
+      - id: large-refactor
+        name: 大型重构/改造
+        source: skills-def/kb-routing/references/routing-topology-and-chains.md 链谱 5
+        hops:
+          - kb-recall
+          - kb-websearch
+          - kb-plan
+          - business-implement
+          - kb-plan
 
-  - id: confidence_sufficient
-    label: 确信度充足
-    signals:
-      - 无疑问词
-      - 不涉规则边界
-    detection: no-uncertainty
+      - id: recall-external-plan
+        name: recall → 外部源 → plan
+        source: skills-def/kb-routing 决策表 + 共享协议
+        hops:
+          - kb-recall
+          - external-sources
+          - kb-plan
 
-  - id: duplicate_recall
-    label: 重复召回
-    signals:
-      - 同 session 已完成相同召回检索
-    detection: session-cache
+  scenarios:
+    - id: mechanical
+      label: 机械操作
+      category: 短路型
+      signals:
+        - rename
+        - move
+        - format
+        - 删移单个明确文件
+      route_to: skip
 
-  - id: user_declined
-    label: 用户拒绝
-    signals:
-      - 不用查了
-    detection: explicit-negation
+    - id: confidence_sufficient
+      label: 确信度充足
+      category: 短路型
+      signals:
+        - 无疑问词
+        - 不涉规则边界
+      route_to: skip
 
-  - id: pure_output
-    label: 纯输出阶段
-    signals:
-      - 正在生成已有结论
-    detection: output-phase
+    - id: duplicate_recall
+      label: 重复召回
+      category: 短路型
+      signals:
+        - 同 session 已完成相同召回检索
+      route_to: skip
 
-  - id: small_known_change
-    label: 小范围已知改动
-    signals:
-      - 单文件
-      - 无跨模块依赖
-    detection: impact-scope
+    - id: user_declined
+      label: 用户拒绝
+      category: 短路型
+      signals:
+        - 不用查了
+      route_to: skip
 
-scenarios:
-  - id: implement-feature
-    label: 实现功能
-    category: 任务型
-    signal: 用户说「新增/实现/开发」
-    signals:
-      - add
-      - create
-      - build
-      - implement
-      - 新增
-      - 实现
-      - 开发
-    route_to: kb-plan
-    chain:
-      - kb-plan
-    sub_mode: null
-    default_depth: L2
+    - id: pure_output
+      label: 纯输出阶段
+      category: 短路型
+      signals:
+        - 正在生成已有结论
+      route_to: skip
 
-  - id: tech-selection
-    label: 技术选型 / 调研
-    category: 任务型
-    signal: 用户说「用什么/选哪个/调研/搜索」
-    signals:
-      - 用什么
-      - 选哪个
-      - 对比
-      - 方案
-      - 库
-      - 框架
-      - 调研
-      - 搜索
-      - 了解
-      - 查找
-      - research
-    route_to: kb-websearch
-    chain:
-      - kb-websearch
-    sub_mode: null
-    default_depth: E1
+    - id: small_known_change
+      label: 小范围已知改动
+      category: 短路型
+      signals:
+        - 单文件
+        - 无跨模块依赖
+      route_to: skip
 
-  - id: write-plan
-    label: 写执行计划
-    category: 任务型
-    signal: 用户说「写计划/拆分/TODO」
-    signals:
-      - 计划
-      - 拆分
-      - 阶段
-      - 步骤
-      - TODO
-    route_to: kb-plan
-    chain:
-      - kb-plan
-    sub_mode: plan-write
-    default_depth: L2
+    - id: implement-feature
+      label: 实现功能
+      category: 任务型
+      signal: 用户说「新增/实现/开发」
+      signals:
+        - add
+        - create
+        - build
+        - implement
+        - 新增
+        - 实现
+        - 开发
+      route_to: kb-plan
+      sub_mode: null
+      default_depth: L2
 
-  - id: fix-bug
-    label: 修 Bug
-    category: 任务型
-    signal: 用户说「报错/bug/fix/crash」
-    signals:
-      - fix
-      - bug
-      - 报错
-      - 失败
-      - crash
-      - error
-    route_to: kb-recall
-    chain:
-      - kb-recall
-    sub_mode: null
-    default_depth: L1
+    - id: tech-selection
+      label: 技术选型 / 调研
+      category: 任务型
+      signal: 用户说「用什么/选哪个/调研/搜索」
+      signals:
+        - 用什么
+        - 选哪个
+        - 对比
+        - 方案
+        - 库
+        - 框架
+        - 调研
+        - 搜索
+        - 了解
+        - 查找
+        - research
+      route_to: kb-websearch
+      sub_mode: null
+      default_depth: E1
 
-  - id: root-cause
-    label: 根因分析
-    category: 分析型
-    signal: 用户说「为什么/根因/排查」
-    signals:
-      - 为什么
-      - 根因
-      - 排查
-      - 原因
-      - 怎么回事
-    route_to: kb-recall
-    chain:
-      - kb-recall
-    sub_mode: history-trace
-    default_depth: L3
+    - id: write-plan
+      label: 写执行计划
+      category: 任务型
+      signal: 用户说「写计划/拆分/TODO」
+      signals:
+        - 计划
+        - 拆分
+        - 阶段
+        - 步骤
+        - TODO
+      route_to: kb-plan
+      sub_mode: plan-write
+      default_depth: L2
 
-  - id: risk-assessment
-    label: 风险评估
-    category: 分析型
-    signal: 用户说「风险/影响范围/会不会」
-    signals:
-      - 风险
-      - 影响范围
-      - 会不会
-      - 安全吗
-      - 破坏
-    route_to: kb-recall
-    chain:
-      - kb-recall
-    sub_mode: domain-understand
-    default_depth: L2
+    - id: fix-bug
+      label: 修 Bug
+      category: 任务型
+      signal: 用户说「报错/bug/fix/crash」
+      signals:
+        - fix
+        - bug
+        - 报错
+        - 失败
+        - crash
+        - error
+      route_to: kb-recall
+      sub_mode: null
+      default_depth: L1
 
-  - id: solution-comparison
-    label: 方案评估 / 对比
-    category: 分析型
-    signal: 用户说「哪个方案好/trade-off」
-    signals:
-      - 哪个方案好
-      - trade-off
-      - 优劣
-      - 对比方案
-    route_to: external-sources
-    chain:
-      - external-sources
-    sub_mode: comparison
-    default_depth: E2
+    - id: root-cause
+      label: 根因分析
+      category: 分析型
+      signal: 用户说「为什么/根因/排查」
+      signals:
+        - 为什么
+        - 根因
+        - 排查
+        - 原因
+        - 怎么回事
+      route_to: kb-recall
+      sub_mode: history-trace
+      default_depth: L3
 
-  - id: stage-summary
-    label: 阶段总结 / 收口
-    category: 报告型
-    signal: 用户说「总结/收口/汇报」
-    signals:
-      - 总结
-      - 收口
-      - 汇报
-      - 阶段完成
-      - 交付
-    route_to: kb-plan
-    chain:
-      - kb-plan
-    sub_mode: stage-summary
-    default_depth: L2
+    - id: risk-assessment
+      label: 风险评估
+      category: 分析型
+      signal: 用户说「风险/影响范围/会不会」
+      signals:
+        - 风险
+        - 影响范围
+        - 会不会
+        - 安全吗
+        - 破坏
+      route_to: kb-recall
+      sub_mode: domain-understand
+      default_depth: L2
 
-  - id: retrospective
-    label: 复盘 / 教训
-    category: 报告型
-    signal: 用户说「复盘/回顾/教训」
-    signals:
-      - 复盘
-      - 回顾
-      - 教训
-      - 反思
-      - 下次
-    route_to: kb-plan
-    chain:
-      - kb-plan
-    sub_mode: retrospective
-    default_depth: L3
+    - id: solution-comparison
+      label: 方案评估 / 对比
+      category: 分析型
+      signal: 用户说「哪个方案好/trade-off」
+      signals:
+        - 哪个方案好
+        - trade-off
+        - 优劣
+        - 对比方案
+      route_to: external-sources
+      sub_mode: comparison
+      default_depth: E2
 
-  - id: boundary-sense
-    label: 进入新模块 / 边界
-    category: 感知型
-    signal: 用户说「进入新目录/demos/packages」
-    signals:
-      - 进入新目录
-      - demos
-      - packages
-    route_to: kb-recall
-    chain:
-      - kb-recall
-    sub_mode: boundary-sense
-    default_depth: L1
+    - id: stage-summary
+      label: 阶段总结 / 收口
+      category: 报告型
+      signal: 用户说「总结/收口/汇报」
+      signals:
+        - 总结
+        - 收口
+        - 汇报
+        - 阶段完成
+        - 交付
+      route_to: kb-plan
+      sub_mode: stage-summary
+      default_depth: L2
 
-  - id: confidence-check
-    label: 出现「可能/大概」
-    category: 感知型
-    signal: 用户说「可能/大概/不确定」
-    signals:
-      - 可能
-      - 大概
-      - 不确定
-      - 应该是
-      - 如果没记错
-    route_to: kb-recall
-    chain:
-      - kb-recall
-    sub_mode: confidence-check
-    default_depth: L1
+    - id: retrospective
+      label: 复盘 / 教训
+      category: 报告型
+      signal: 用户说「复盘/回顾/教训」
+      signals:
+        - 复盘
+        - 回顾
+        - 教训
+        - 反思
+        - 下次
+      route_to: kb-plan
+      sub_mode: retrospective
+      default_depth: L3
 
-  - id: roadmap
-    label: 方向类元问题
-    category: 方向型
-    signal: 用户说「先做什么/优先级/下一步」
-    signals:
-      - 先做什么
-      - 以后做什么
-      - 优先级
-      - 下一步
-    route_to: kb-plan
-    chain:
-      - kb-plan
-    sub_mode: roadmap
-    default_depth: null
+    - id: boundary-sense
+      label: 进入新模块 / 边界
+      category: 感知型
+      signal: 用户说「进入新目录/demos/packages」
+      signals:
+        - 进入新目录
+        - demos
+        - packages
+      route_to: kb-recall
+      sub_mode: boundary-sense
+      default_depth: L1
 
-  - id: curate-maintenance
-    label: 清理/瘦身/合并文档
-    category: 维护型
-    signal: 用户说「清理/瘦身/合并文档」
-    signals:
-      - 清理
-      - 瘦身
-      - 合并
-      - 去冗余
-      - 文档烂了
-    route_to: kb-curate
-    chain:
-      - kb-curate
-    sub_mode: scan
-    default_depth: L2
+    - id: confidence-check
+      label: 出现「可能/大概」
+      category: 感知型
+      signal: 用户说「可能/大概/不确定」
+      signals:
+        - 可能
+        - 大概
+        - 不确定
+        - 应该是
+        - 如果没记错
+      route_to: kb-recall
+      sub_mode: confidence-check
+      default_depth: L1
 
-human_gates:
-  - skill: kb-curate
-    stage: propose
-    overridable: false
-    enforce: soft
-    note: 清理提案须人发起，任何路径不可绕过
+    - id: roadmap
+      label: 方向类元问题
+      category: 方向型
+      signal: 用户说「先做什么/优先级/下一步」
+      signals:
+        - 先做什么
+        - 以后做什么
+        - 优先级
+        - 下一步
+      route_to: kb-plan
+      sub_mode: roadmap
+      default_depth: null
 
-  - skill: kb-curate
-    stage: execute
-    overridable: false
-    enforce: soft
-    note: 破坏性写改须人逐项批准
-
-  - skill: kb-memory
-    stage: calibrate
-    overridable: false
-    enforce: soft
-    note: 记忆校准/破坏性写改须人批
+    - id: curate-maintenance
+      label: 清理/瘦身/合并文档
+      category: 维护型
+      signal: 用户说「清理/瘦身/合并文档」
+      signals:
+        - 清理
+        - 瘦身
+        - 合并
+        - 去冗余
+        - 文档烂了
+      route_to: kb-curate
+      sub_mode: scan
+      default_depth: L2

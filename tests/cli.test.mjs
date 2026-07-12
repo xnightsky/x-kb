@@ -82,7 +82,7 @@ try {
 try {
   const topo = parseTopology();
   const broken = structuredClone(topo);
-  broken.chains.push({
+  broken.cli.flow.chains.push({
     id: 'too-long',
     name: 'test',
     source: 'test',
@@ -97,7 +97,7 @@ try {
 try {
   const topo = parseTopology();
   const broken = structuredClone(topo);
-  broken.chains[0].hops = ['kb-recall', 'kb-nonexistent-skill', 'kb-plan'];
+  broken.cli.flow.chains[0].hops = ['kb-recall', 'kb-nonexistent-skill', 'kb-plan'];
   const errors = validateTopologyExtended(broken);
   assert.ok(errors.some((e) => e.includes('未知节点')));
   ok('validateTopologyExtended 未知 hop');
@@ -106,7 +106,7 @@ try {
 // 4b. prompt payload/path 互斥 schema 三态
 try {
   const base = parseTopology();
-  const mk = (node) => { const t = structuredClone(base); t.nodes['demo-frag'] = node; return t; };
+  const mk = (node) => { const t = structuredClone(base); t.skills['demo-frag'] = node; return t; };
   const errNeither = validateTopologySchema(mk({ kind: 'prompt' }));
   assert.ok(errNeither.some((e) => e.includes('payload 或 path')), '都缺应报错');
   const errBoth = validateTopologySchema(mk({ kind: 'prompt', payload: 'x', path: 'y.md' }));
@@ -119,7 +119,7 @@ try {
 // 4c. kind:kb 已废除，schema 应判非法
 try {
   const t = structuredClone(parseTopology());
-  t.nodes['dead-kb'] = { kind: 'kb', source: 'x' };
+  t.skills['dead-kb'] = { kind: 'kb', source: 'x' };
   const errs = validateTopologySchema(t);
   assert.ok(errs.some((e) => e.includes('kind 非法')), 'kb 应为非法 kind');
   ok('kind:kb 已废除');
@@ -128,7 +128,7 @@ try {
 // 4d. kind:skill 缺必填字段应被 schema 拒绝
 try {
   const t = structuredClone(parseTopology());
-  t.nodes['bad-skill'] = { kind: 'skill', ref: 'bad-skill' };
+  t.skills['bad-skill'] = { kind: 'skill', ref: 'bad-skill' };
   const errs = validateTopologySchema(t);
   assert.ok(errs.some((e) => e.includes('bad-skill') && e.includes('缺少字段')), 'skill 缺必填字段应报错');
   ok('kind:skill 缺必填字段被拒');
@@ -151,14 +151,14 @@ try {
   ok('checkGeneratedArtifactsSync 当前仓库零漂移');
 } catch (e) { bad('sync check', e); }
 
-// 6b. render 输出目录来自 topology.render.output_dir（非硬编码）
+// 6b. render 输出目录来自 topology.cli.render.output_dir（非硬编码）
 try {
   const { renderTopologyArtifacts } = await import('../cli/render/kb-topology-render.mjs');
   const data = parseTopology(baseTopologyPath);
   const arts = renderTopologyArtifacts(data);
   assert.ok(Object.keys(arts).length > 0, '至少产出一个生成物');
-  assert.ok(Object.keys(arts).every((k) => k.startsWith(data.render.output_dir)));
-  ok('render 输出目录来自 topology.render.output_dir');
+  assert.ok(Object.keys(arts).every((k) => k.startsWith(data.cli.render.output_dir)));
+  ok('render 输出目录来自 topology.cli.render.output_dir');
 } catch (e) { bad('render output dir', e); }
 
 // 7. 手改生成物 → check 报错（随后还原）
@@ -179,7 +179,7 @@ try {
   const r = runCli(['render']);
   assert.equal(r.status, 0, r.stderr);
   const topo = parseTopology(baseTopologyPath);
-  const outputDir = topo.render.output_dir;
+  const outputDir = topo.cli.render.output_dir;
   for (const name of Object.keys(GENERATED_ARTIFACTS)) {
     const content = readFileSync(join(kbRoot, outputDir, name), 'utf-8');
     assert.match(content, /GENERATED — 勿手改/);
@@ -246,11 +246,11 @@ try {
     const r = resolveRouting(topo, { text: fx.text });
     assert.equal(r.match, true, `fixture ${fx.scenario_id} 应命中`);
     assert.equal(r.scenario_id, fx.scenario_id, `fixture ${fx.scenario_id} id 漂移`);
-    const expected = topo.scenarios.find((s) => s.id === fx.scenario_id);
+    const expected = topo.cli.scenarios.find((s) => s.id === fx.scenario_id);
     assert.equal(r.route_to, expected?.route_to);
     assert.equal(r.sub_mode, expected?.sub_mode ?? null);
   }
-  ok('resolve 13 场景 fixture 与 topology.scenarios 一致');
+  ok('resolve 13 场景 fixture 与 topology.cli.scenarios 一致');
 } catch (e) { bad('resolve fixtures', e); }
 
 // 12. resolve 负例：无信号词 → 留白，不得命中任意场景
@@ -305,18 +305,18 @@ try {
   ok('resolve --json 机器可解析');
 } catch (e) { bad('resolve json', e); }
 
-// 13b. resolve chain_template 使用 scenario.chain（非写死 [route_to]）
+// 13b. resolve chain_template 由 route_to 三态展开（非写死 [route_to]）
 try {
   const topo = parseTopology();
-  // fix-bug 场景 chain: [kb-recall]，与 route_to 相同
+  // fix-bug 场景 route_to: kb-recall（单跳直达，非命名链）
   const r = resolveRouting(topo, { text: 'fix crash' });
   assert.equal(r.scenario_id, 'fix-bug');
   assert.deepEqual(r.chain_template, ['kb-recall']);
-  // doc-health-check 场景 chain: [doc-review, health-check]，多节点
+  // doc-health-check 场景 route_to 指向 cli.flow.chains 里的具名链 doc-health-check，hops: [doc-review, health-check]
   const r2 = resolveRouting(topo, { text: '文档体检' });
   assert.equal(r2.scenario_id, 'doc-health-check');
   assert.deepEqual(r2.chain_template, ['doc-review', 'health-check']);
-  ok('resolve chain_template 从 scenario.chain 取值');
+  ok('resolve chain_template 由 route_to 三态展开命名链');
 } catch (e) { bad('resolve chain_template', e); }
 
 // 13c. resolve 宣告前缀来自 topology.router（非硬编码 [kb-routing]）
@@ -420,6 +420,54 @@ try {
   ok('resolveChainTemplate 命名链展开 / 单跳 fallback');
 } catch (e) { bad('resolveChainTemplate', e); }
 
+// 13g. Task 5 Step1 护栏：13 路由场景 + 6 短路判据「迁移前行为基线」快照。
+// 断言迁移前（旧平铺 nodes/router/render/edges/chains/scenarios/l0_short_circuit/human_gates）与
+// 迁移后（skills/cli 双桶）对同一批输入文本产出完全相同的 kind/scenario_id|l0_id/route_to/chain_template——
+// 这是「翻数据不改行为」的确定性锚，必须含 solution-comparison → external-sources（虚拟节点单跳）。
+const SCENARIO_BEHAVIOR_BASELINE = [
+  { scenario_id: 'implement-feature', text: 'implement new api', route_to: 'kb-plan', chain_template: ['kb-plan'] },
+  { scenario_id: 'tech-selection', text: '用什么框架', route_to: 'kb-websearch', chain_template: ['kb-websearch'] },
+  { scenario_id: 'write-plan', text: '拆分任务步骤', route_to: 'kb-plan', chain_template: ['kb-plan'] },
+  { scenario_id: 'fix-bug', text: 'fix crash on startup', route_to: 'kb-recall', chain_template: ['kb-recall'] },
+  { scenario_id: 'root-cause', text: '根因是什么', route_to: 'kb-recall', chain_template: ['kb-recall'] },
+  { scenario_id: 'risk-assessment', text: '会不会破坏现有功能', route_to: 'kb-recall', chain_template: ['kb-recall'] },
+  // 必含：虚拟节点单跳，hook 腿不悬空回调度器。
+  { scenario_id: 'solution-comparison', text: 'trade-off', route_to: 'external-sources', chain_template: ['external-sources'] },
+  { scenario_id: 'stage-summary', text: '总结', route_to: 'kb-plan', chain_template: ['kb-plan'] },
+  { scenario_id: 'retrospective', text: '复盘这次迭代', route_to: 'kb-plan', chain_template: ['kb-plan'] },
+  { scenario_id: 'boundary-sense', text: '进入新目录 packages', route_to: 'kb-recall', chain_template: ['kb-recall'] },
+  { scenario_id: 'confidence-check', text: '可能不对', route_to: 'kb-recall', chain_template: ['kb-recall'] },
+  { scenario_id: 'roadmap', text: '先做什么', route_to: 'kb-plan', chain_template: ['kb-plan'] },
+  { scenario_id: 'curate-maintenance', text: '文档烂了要清理', route_to: 'kb-curate', chain_template: ['kb-curate'] },
+];
+const L0_BEHAVIOR_BASELINE = [
+  { l0_id: 'mechanical', text: 'rename' },
+  { l0_id: 'confidence_sufficient', text: '不涉规则边界' },
+  { l0_id: 'duplicate_recall', text: '同 session 已完成相同召回检索' },
+  { l0_id: 'user_declined', text: '不用查了' },
+  { l0_id: 'pure_output', text: '正在生成已有结论' },
+  { l0_id: 'small_known_change', text: '单文件' },
+];
+try {
+  const topo = parseTopology();
+  for (const fx of SCENARIO_BEHAVIOR_BASELINE) {
+    const r = resolveRouting(topo, { text: fx.text });
+    assert.equal(r.match, true, `基线场景 ${fx.scenario_id} 应命中`);
+    assert.equal(r.kind, 'scenario', `基线场景 ${fx.scenario_id} kind 应为 scenario`);
+    assert.equal(r.scenario_id, fx.scenario_id, `基线场景 ${fx.scenario_id} id 漂移`);
+    assert.equal(r.route_to, fx.route_to, `基线场景 ${fx.scenario_id} route_to 漂移`);
+    assert.deepEqual(r.chain_template, fx.chain_template, `基线场景 ${fx.scenario_id} chain_template 漂移`);
+  }
+  for (const fx of L0_BEHAVIOR_BASELINE) {
+    const r = resolveRouting(topo, { text: fx.text });
+    assert.equal(r.match, true, `基线短路 ${fx.l0_id} 应命中`);
+    assert.equal(r.kind, 'l0', `基线短路 ${fx.l0_id} kind 应为 l0`);
+    assert.equal(r.l0_id, fx.l0_id, `基线短路 ${fx.l0_id} id 漂移`);
+    assert.equal(r.skip_kb, true, `基线短路 ${fx.l0_id} 应 skip_kb`);
+  }
+  ok('13+6 行为基线：迁移前后 kind/scenario_id|l0_id/route_to/chain_template 逐条一致（含 solution-comparison→external-sources）');
+} catch (e) { bad('13+6 behavior baseline', e); }
+
 // 14. flow --chain 实例化
 // 经 kb-cli 入口驱动，状态落到临时目录，断言 stdout 含 websearch 与 2 跳。
 try {
@@ -435,7 +483,7 @@ try {
   ok('flow start --chain 从 topology 实例化');
 } catch (e) { bad('flow chain', e); }
 
-// 15. chains 默认输出含 13 链谱（12 显式 + 1 由 doc-health-check 多跳场景经 upconvert 得到的合成链）、
+// 15. chains 默认输出含 13 链谱（base 12 显式 + example 1 条具名 doc-health-check 多跳链）、
 // 12 节点、L0 节。用临时目录隔离状态，确保无活跃实例影响输出。
 try {
   const dir = mkdtempSync(join(tmpdir(), 'kbflow-chains-' + Date.now() + '-'));
@@ -450,7 +498,7 @@ try {
   for (const c of catalog.chains) assert.match(r.stdout, new RegExp(c.id));
   for (const n of catalog.nodes) assert.match(r.stdout, new RegExp(n.id));
   rmSync(dir, { recursive: true, force: true });
-  ok('chains 默认输出含 13 链谱（含合成链）、12 节点、L0 节');
+  ok('chains 默认输出含 13 链谱（含具名 doc-health-check 多跳链）、12 节点、L0 节');
 } catch (e) { bad('chains default', e); }
 
 // 16. chains --text 命中建议包含 kb-recall
@@ -477,7 +525,7 @@ try {
   assert.equal(r.status, 0, r.stderr);
   const j = JSON.parse(r.stdout);
   assert.equal(j.ok, true);
-  assert.equal(j.chains.length, 13); // 12 显式 + 1 doc-health-check 多跳场景合成链
+  assert.equal(j.chains.length, 13); // base 12 显式 + example 1 条具名 doc-health-check 多跳链
   assert.equal(j.nodes.length, 12);
   assert.equal(j.suggestion.scenario_id, 'fix-bug');
   rmSync(dir, { recursive: true, force: true });
@@ -529,7 +577,7 @@ try {
   const code = runChainConfigCli(['add', 'test-chain', '--name', '测试链', '--hops', 'kb-recall,kb-plan'], { topologyPath: topo, kbRoot: tempKbRoot });
   assert.equal(code, 0);
   const updated = parseTopology(topo);
-  assert.ok(updated.chains.some((c) => c.id === 'test-chain'));
+  assert.ok(updated.cli.flow.chains.some((c) => c.id === 'test-chain'));
   const chainsArtifact = join(tempKbRoot, 'skills-def', 'kb-routing', 'references', 'generated-chains.mmd.md');
   assert.ok(existsSync(chainsArtifact), '应生成链谱 Mermaid');
   assert.match(readFileSync(chainsArtifact, 'utf-8'), /GENERATED/);
@@ -560,7 +608,7 @@ try {
   const code = runChainConfigCli(['rm', 'test-chain'], { topologyPath: topo, kbRoot: tempKbRoot });
   assert.equal(code, 0);
   const updated = parseTopology(topo);
-  assert.equal(updated.chains.length, 12);
+  assert.equal(updated.cli.flow.chains.length, 12);
   ok('rm 恢复链谱数量');
 } catch (e) { bad('rm test-chain', e); }
 
@@ -574,7 +622,7 @@ try {
   const code = runChainConfigCli(['edit', 'test-chain', '--hops', 'kb-recall,kb-websearch,kb-plan'], { topologyPath: topo, kbRoot: tempKbRoot });
   assert.equal(code, 0);
   const updated = parseTopology(topo);
-  const chain = updated.chains.find((c) => c.id === 'test-chain');
+  const chain = updated.cli.flow.chains.find((c) => c.id === 'test-chain');
   assert.deepEqual(chain.hops, ['kb-recall', 'kb-websearch', 'kb-plan']);
   ok('edit 修改 hops');
 } catch (e) { bad('edit hops', e); }
@@ -599,7 +647,9 @@ try {
 // 验证输出格式与内容完整性。
 try {
   const topo = parseTopology();
-  const expected = (topo.scenarios ?? []).map((s) => `${s.id}\t${s.signal}`);
+  const expected = (topo.cli?.scenarios ?? [])
+    .filter((s) => s.category !== '短路型')
+    .map((s) => `${s.id}\t${s.signal}`);
   // 通过 CLI 入口验证
   const r = runCli(['scenarios']);
   assert.equal(r.status, 0, r.stderr);
@@ -682,8 +732,8 @@ try {
   const topoPath = join(dir, 'topo.yaml');
   const base = parseTopology();
   const modified = structuredClone(base);
-  modified.nodes = {
-    ...modified.nodes,
+  modified.skills = {
+    ...modified.skills,
     'test-pass': { kind: 'script', run: 'node -e "process.exit(0)"' },
   };
   writeFileSync(topoPath, stringifyYaml(modified), 'utf-8');
@@ -709,8 +759,8 @@ try {
   const topoPath = join(dir, 'topo.yaml');
   const base = parseTopology();
   const modified = structuredClone(base);
-  modified.nodes = {
-    ...modified.nodes,
+  modified.skills = {
+    ...modified.skills,
     'test-gate-fail': {
       kind: 'script',
       run: 'node -e "process.exit(1)"',
@@ -746,8 +796,8 @@ try {
   mkdirSync(instanceDir, { recursive: true });
   const base = parseTopology();
   const modified = structuredClone(base);
-  modified.nodes = {
-    ...modified.nodes,
+  modified.skills = {
+    ...modified.skills,
     'test-hook-pass': { kind: 'script', run: 'node -e "process.exit(0)"', gate: true, enforce: 'hook' },
     'test-hook-fail': { kind: 'script', run: 'node -e "process.exit(1)"', gate: true, enforce: 'hook' },
   };
@@ -788,8 +838,8 @@ try {
   const statePath = join(instanceDir, 'main.json');
   mkdirSync(instanceDir, { recursive: true });
   const modified = structuredClone(parseTopology());
-  modified.nodes = {
-    ...modified.nodes,
+  modified.skills = {
+    ...modified.skills,
     'test-hook-gate': { kind: 'script', run: 'node -e "process.exit(0)"', gate: true, enforce: 'hook' },
   };
   writeFileSync(topoPath, stringifyYaml(modified), 'utf-8');
@@ -1253,7 +1303,7 @@ try {
     const topo = join(dir, 'test-topology.yaml');
     const tempKbRoot = join(dir, 'kb-root');
     writeFileSync(topo, readFileSync(baseTopologyPath, 'utf-8'), 'utf-8');
-    const originalLen = parseTopology(topo).nodes ? Object.keys(parseTopology(topo).nodes).length : 0;
+    const originalLen = parseTopology(topo).skills ? Object.keys(parseTopology(topo).skills).length : 0;
 
     // add prompt node
     const codeAdd = runNodeConfigCli([
@@ -1262,18 +1312,18 @@ try {
     assert.equal(codeAdd, 0, 'add 应返回 0');
 
     const updated = parseTopology(topo);
-    assert.ok(updated.nodes['my-test-prompt'], 'my-test-prompt 应在 nodes 中');
-    assert.equal(updated.nodes['my-test-prompt'].kind, 'prompt');
-    assert.equal(updated.nodes['my-test-prompt'].payload, '测试用 prompt 文本');
-    assert.equal(Object.keys(updated.nodes).length, originalLen + 1, '节点数应增 1');
+    assert.ok(updated.skills['my-test-prompt'], 'my-test-prompt 应在 skills 中');
+    assert.equal(updated.skills['my-test-prompt'].kind, 'prompt');
+    assert.equal(updated.skills['my-test-prompt'].payload, '测试用 prompt 文本');
+    assert.equal(Object.keys(updated.skills).length, originalLen + 1, '节点数应增 1');
 
     // rm prompt node
     const codeRm = runNodeConfigCli(['rm', 'my-test-prompt'], { topologyPath: topo, kbRoot: tempKbRoot });
     assert.equal(codeRm, 0, 'rm 应返回 0');
 
     const restored = parseTopology(topo);
-    assert.equal(restored.nodes['my-test-prompt'], undefined, 'my-test-prompt 应已被删除');
-    assert.equal(Object.keys(restored.nodes).length, originalLen, '节点数应恢复');
+    assert.equal(restored.skills['my-test-prompt'], undefined, 'my-test-prompt 应已被删除');
+    assert.equal(Object.keys(restored.skills).length, originalLen, '节点数应恢复');
 
     rmSync(dir, { recursive: true, force: true });
     ok(testName);
@@ -1335,9 +1385,9 @@ try {
     assert.equal(code, 0, 'add 应返回 0');
 
     const updated = parseTopology(topo);
-    assert.equal(updated.nodes['ok-script'].kind, 'script');
-    assert.equal(updated.nodes['ok-script'].gate, true);
-    assert.equal(updated.nodes['ok-script'].enforce, 'soft');
+    assert.equal(updated.skills['ok-script'].kind, 'script');
+    assert.equal(updated.skills['ok-script'].gate, true);
+    assert.equal(updated.skills['ok-script'].enforce, 'soft');
 
     rmSync(dir, { recursive: true, force: true });
     ok(testName);
@@ -1385,7 +1435,7 @@ try {
       'add', 'my-frag', '--kind', 'prompt', '--path', 'docs/fragments/x.md',
     ], { topologyPath: topo, kbRoot: tempKbRoot });
     assert.equal(codePath, 0);
-    assert.equal(parseTopology(topo).nodes['my-frag'].path, 'docs/fragments/x.md');
+    assert.equal(parseTopology(topo).skills['my-frag'].path, 'docs/fragments/x.md');
 
     // 同时给 --payload 与 --path → 失败
     const codeBoth = runNodeConfigCli([
@@ -1404,9 +1454,9 @@ try {
       'add', 'my-script', '--kind', 'script', '--run', 'npm test', '--gate', '--enforce', 'hook',
     ], { topologyPath: topo, kbRoot: tempKbRoot });
     assert.equal(codeScript, 0);
-    assert.equal(parseTopology(topo).nodes['my-script'].run, 'npm test');
-    assert.equal(parseTopology(topo).nodes['my-script'].gate, true);
-    assert.equal(parseTopology(topo).nodes['my-script'].enforce, 'hook');
+    assert.equal(parseTopology(topo).skills['my-script'].run, 'npm test');
+    assert.equal(parseTopology(topo).skills['my-script'].gate, true);
+    assert.equal(parseTopology(topo).skills['my-script'].enforce, 'hook');
 
     // cleanup
     runNodeConfigCli(['rm', 'my-frag'], { topologyPath: topo, kbRoot: tempKbRoot });
@@ -1436,7 +1486,7 @@ try {
       'edit', 'editable', '--payload', 'modified',
     ], { topologyPath: topo, kbRoot: tempKbRoot });
     assert.equal(codeEdit, 0);
-    assert.equal(parseTopology(topo).nodes['editable'].payload, 'modified');
+    assert.equal(parseTopology(topo).skills['editable'].payload, 'modified');
 
     // cleanup
     runNodeConfigCli(['rm', 'editable'], { topologyPath: topo, kbRoot: tempKbRoot });

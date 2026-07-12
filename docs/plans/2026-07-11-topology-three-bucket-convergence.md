@@ -44,6 +44,7 @@ design: ../design/2026-07-11-topology-three-bucket-convergence.md
 | `cli/commands/kb-topology-chains.mjs` | catalog 迁到 skills、chains 与短路 scenarios |
 | `cli/commands/kb-topology-run-node.mjs` | script 节点查询迁到 `skills` |
 | `cli/commands/kb-topology-attention.mjs` | 当前节点查询迁到 `skills` |
+| `cli/commands/kb-topology-config.mjs` | chain/node add/edit/rm 写入器，顶层键→双桶路径迁移（执行 Task 5 时发现的原计划遗漏消费方：直接 `yaml.parseDocument` 编辑 `nodes`/`chains`，与 base/example 数据翻转强耦合，须同提交） |
 | `.kb-topology.base.yaml` | 生产真相源翻成双桶 |
 | `.kb-topology.example.yaml` | 保留根级 extends，增量移入 skills/cli |
 | `tests/topology.test.mjs` | schema、upconvert、虚拟节点、路由回归 |
@@ -266,6 +267,7 @@ git commit -m "refactor(topology): 迁移渲染对账与场景命令"
 - Modify: `skills-def/kb-routing/references/generated-topology-meso.mmd.md`
 - Modify: `skills-def/kb-routing/references/generated-topology-micro.mmd.md`
 - Modify: `skills-def/kb-routing/references/generated-chains.mmd.md`
+- Modify: `cli/commands/kb-topology-config.mjs`（执行期发现的原计划遗漏消费方，见 File Map 注记；与本任务数据翻转强耦合，须同提交）
 - Test: `tests/cli.test.mjs`
 - Test: `tests/topology.test.mjs`
 

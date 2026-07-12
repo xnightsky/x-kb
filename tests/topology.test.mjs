@@ -20,7 +20,9 @@ import {
   upconvertLegacy,
   topologyPath,
   baseTopologyPath,
+  exampleTopologyPath,
 } from '../cli/lib/kb-topology.mjs';
+import { parse as parseYamlRaw } from 'yaml';
 import {
   reconcileTopology,
   loadSkillSubModes,
@@ -53,15 +55,15 @@ const bad = (n, e) => { fail++; console.log(`FAIL ${n}: ${e.message}`); };
 try {
   const result = loadTopology();
   assert.equal(result.ok, true, result.errors.join('; '));
-  assert.equal(Object.keys(result.data.nodes).length, 12);
+  assert.equal(Object.keys(result.data.skills).length, 12);
   ok('loadTopology 默认回退加载 .kb-topology.example.yaml schema 通过');
 } catch (e) { bad('load repo topology', e); }
 
 // 2. parseTopology 便捷入口
 try {
   const data = parseTopology();
-  assert.ok(Array.isArray(data.chains) && data.chains.length >= 5);
-  ok(`parseTopology 默认回退返回 ${data.chains.length} 条链谱`);
+  assert.ok(Array.isArray(data.cli.flow.chains) && data.cli.flow.chains.length >= 5);
+  ok(`parseTopology 默认回退返回 ${data.cli.flow.chains.length} 条链谱`);
 } catch (e) { bad('parseTopology', e); }
 
 // 3. 缺失文件回退：missing 标记 + ok:false
@@ -278,9 +280,8 @@ try {
 try {
   const topology = parseTopology(baseTopologyPath);
   const broken = structuredClone(topology);
-  // reconcileTopology 的 sub_modes 对账已迁至 skills 双桶读取（Task 4），两桶均须同步删除
-  // 才能模拟「成员已删」——仅删旧顶层 nodes 时 skills 桶仍完整，无法复现漂移。
-  delete broken.nodes['kb-memory'];
+  // reconcileTopology 的 sub_modes 对账读 skills 双桶（Task 4/5 后 skills 是唯一真相源），
+  // 直接删该桶即可模拟「成员已删」。
   delete broken.skills['kb-memory'];
   const issues = reconcileTopology(broken, {
     readme: readFileSync(join(kbRoot, 'README.md'), 'utf-8'),
@@ -333,12 +334,12 @@ try {
   ok('全仓无直调 kb-flow.mjs 残留');
 } catch (e) { bad('no kb-flow.mjs direct invocation', e); }
 
-// N. getMemberIds 从 nodes 段派生成员集（不再硬编码）
+// N. getMemberIds 从 skills 段派生成员集（不再硬编码）
 try {
   const { getMemberIds } = await import('../cli/lib/kb-topology.mjs');
   const data = parseTopology(baseTopologyPath);
   const ids = getMemberIds(data);
-  assert.deepEqual(ids, Object.keys(data.nodes));
+  assert.deepEqual(ids, Object.keys(data.skills));
   assert.ok(ids.includes('kb-recall') && ids.includes('kb-memory') && !ids.includes('kb-routing'));
   ok(`getMemberIds 派生 ${ids.length} 个成员`);
 } catch (e) { bad('getMemberIds', e); }
@@ -388,6 +389,19 @@ try {
   assert.deepEqual(upconvertLegacy(modern), modern);
   ok('upconvertLegacy 纯新结构 no-op');
 } catch (e) { bad('upconvert modern no-op', e); }
+
+// N+3b. Task 5 Step5 护栏：真实 .kb-topology.base.yaml/.example.yaml 翻转为双桶后，
+// upconvertLegacy 对已加载数据严格 no-op（=== 同引用且 deepEqual），证明数据已是末态、垫片对它变 no-op。
+try {
+  const topo = parseTopology();
+  const converted = upconvertLegacy(topo);
+  assert.equal(converted, topo, 'upconvertLegacy 对纯双桶真实数据应原样返回同一引用');
+  assert.deepEqual(converted, topo, 'upconvertLegacy 对纯双桶真实数据应深等于输入');
+  for (const legacyKey of ['nodes', 'router', 'render', 'edges', 'chains', 'scenarios', 'l0_short_circuit', 'human_gates']) {
+    assert.equal(legacyKey in topo, false, `真实数据翻转后不得残留旧根键 ${legacyKey}`);
+  }
+  ok('upconvertLegacy(真实 base+example 数据) 严格 no-op（=== 且 deepEqual）');
+} catch (e) { bad('upconvert real data no-op', e); }
 
 // N+4. gates 畸形须返回 schema error，不得抛异常
 try {
@@ -451,10 +465,13 @@ try {
   const real = loadTopology();
   assert.equal(real.ok, true, real.errors.join('; '));
   assert.ok(real.data.skills);
-  assert.deepEqual(
-    real.data.cli.flow.chains.find((c) => c.id === 'legacy-scenario-doc-health-check'),
-    { id: 'legacy-scenario-doc-health-check', hops: ['doc-review', 'health-check'] },
-  );
+  // 翻转后 doc-health-check 是 .kb-topology.example.yaml 里的真实具名链（Task 5），
+  // 不再是 upconvert 合成的 legacy-scenario-* 临时链。
+  const docHealthCheckChain = real.data.cli.flow.chains.find((c) => c.id === 'doc-health-check');
+  assert.ok(docHealthCheckChain, 'doc-health-check 应为真实具名链');
+  assert.deepEqual(docHealthCheckChain.hops, ['doc-review', 'health-check']);
+  assert.ok(!real.data.cli.flow.chains.some((c) => String(c.id).startsWith('legacy-scenario-')),
+    '真实数据翻转后不得残留 legacy-scenario-* 合成链');
   const dir = mkdtempSync(join(tmpdir(), 'kb-topology-diamond-'));
   try {
     const root = 'version: 2\nnodes:\n  root: { kind: prompt, payload: root }\nrouter: router\nedges: []\nchains: []\nscenarios:\n  - { id: many, category: 任务型, label: many, signal: many, signals: [many], chain: [root, virtual] }\nl0_short_circuit: []\nhuman_gates: []\n';
@@ -706,6 +723,32 @@ try {
   assert.ok(errors.some((e) => e.includes('edges') && e.includes('kb-bogus') && e.includes('未知成员')), 'edge to 陌生端点应报未知成员，不得被自身收编为虚拟节点');
   ok('validateTopologyExtended edges 合法性逐边自排除');
 } catch (e) { bad('validateTopologyExtended edges per-edge self-exclusion', e); }
+
+// N+18. Task 5 Step3 护栏：直接 parse 原始 .kb-topology.base.yaml / .kb-topology.example.yaml
+// （不走 upconvert/extends 展开），断言末态根键与禁止旧结构残留。
+try {
+  const rawBase = parseYamlRaw(readFileSync(baseTopologyPath, 'utf-8'));
+  assert.deepEqual(Object.keys(rawBase).sort(), ['cli', 'skills', 'version'], 'base 根键须只有 version/skills/cli');
+  assert.equal('extends' in rawBase, false, 'base 不得含 extends');
+
+  const rawExample = parseYamlRaw(readFileSync(exampleTopologyPath, 'utf-8'));
+  assert.deepEqual(Object.keys(rawExample).sort(), ['cli', 'extends', 'skills'], 'example 根键只额外允许 extends');
+
+  const FORBIDDEN_ROOT_KEYS = ['nodes', 'router', 'render', 'edges', 'chains', 'scenarios', 'l0_short_circuit', 'human_gates', 'virtual_nodes'];
+  for (const raw of [rawBase, rawExample]) {
+    for (const key of FORBIDDEN_ROOT_KEYS) {
+      assert.equal(key in raw, false, `禁止残留旧根键: ${key}`);
+    }
+  }
+
+  const rawText = readFileSync(baseTopologyPath, 'utf-8') + readFileSync(exampleTopologyPath, 'utf-8');
+  assert.ok(!/\bchain:\s*\n/.test(rawText), '禁止残留 scenario.chain 字段');
+  assert.ok(!rawText.includes('payload_fields'), '禁止残留 payload_fields');
+  assert.ok(!rawText.includes('detection:'), '禁止残留 detection 判据字段');
+  assert.ok(!rawText.includes('overridable'), '禁止残留 overridable 字段');
+  assert.ok(!rawText.includes('legacy-scenario-'), '禁止残留 legacy-scenario-* 合成链 id');
+  ok('原始 base/example YAML 根键仅 version/skills/cli(+extends)，无旧结构残留');
+} catch (e) { bad('raw base/example root key shape', e); }
 
 console.log(`\ntopology test: ${pass} ok, ${fail} failed`);
 process.exit(fail > 0 ? 1 : 0);
