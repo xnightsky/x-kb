@@ -80,7 +80,7 @@ export function renderMesoMermaid(topology) {
 }
 
 /**
- * 渲染微观成员协作网（edges 驱动）。
+ * 渲染微观成员协作网：router 分发扇出 + 人批闸门（跨成员协作边 flow.graph 已于 L2 下线）。
  *
  * @param {object} topology
  * @returns {string}
@@ -92,16 +92,6 @@ export function renderMicroMermaid(topology) {
   for (const id of getMemberIds(topology)) {
     lines.push(`  ${mermaidId(id)}["${id}"]`);
     lines.push(`  routing --> ${mermaidId(id)}`);
-  }
-  lines.push('  ext["external-sources<br/>(websearch/deepwiki/context7/notion)"]');
-  for (const e of topology.cli?.flow?.graph ?? []) {
-    const from = e.from === 'external-sources' ? 'ext'
-      : e.from === routerId ? 'routing' : mermaidId(e.from);
-    const to = e.to === 'external-sources' ? 'ext'
-      : e.to === 'skills' ? null : mermaidId(e.to);
-    if (!to) continue;
-    const kind = e.kind ?? 'edge';
-    lines.push(`  ${from} -->|${kind}| ${to}`);
   }
   for (const g of getRequiredHumanGates(topology)) {
     lines.push(`  ${mermaidId(g.skill)} -.->|✋ ${g.stage}| gate_${mermaidId(g.skill)}_${g.stage}["人批闸门"]`);

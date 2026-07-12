@@ -96,31 +96,6 @@ cli:
     output_dir: skills-def/kb-routing/references
 
   flow:
-    graph:
-      - from: kb-recall
-        to: external-sources
-        kind: handoff
-
-      - from: kb-recall
-        to: kb-plan
-        kind: handoff
-
-      - from: external-sources
-        to: kb-plan
-        kind: handoff
-
-      - from: kb-plan
-        to: external-sources
-        kind: handoff
-
-      - from: kb-doctor
-        to: kb-curate
-        kind: linkage
-
-      - from: kb-routing
-        to: skills
-        kind: dispatch
-
     chains:
       - id: tech-selection
         name: 技术选型

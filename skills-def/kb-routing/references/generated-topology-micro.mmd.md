@@ -24,12 +24,6 @@ flowchart TB
   routing --> kb_doctor
   kb_memory["kb-memory"]
   routing --> kb_memory
-  ext["external-sources<br/>(websearch/deepwiki/context7/notion)"]
-  kb_recall -->|handoff| ext
-  kb_recall -->|handoff| kb_plan
-  ext -->|handoff| kb_plan
-  kb_plan -->|handoff| ext
-  kb_doctor -->|linkage| kb_curate
   kb_curate -.->|✋ propose| gate_kb_curate_propose["人批闸门"]
   kb_curate -.->|✋ execute| gate_kb_curate_execute["人批闸门"]
   kb_memory -.->|✋ calibrate| gate_kb_memory_calibrate["人批闸门"]

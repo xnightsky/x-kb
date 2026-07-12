@@ -83,32 +83,6 @@ export function validateTopologyExtended(data) {
     }
   }
 
-  const edges = cli.flow?.graph;
-  if (Array.isArray(edges)) {
-    for (const e of edges) {
-      const from = e?.from;
-      const to = e?.to;
-      // 与 chains 同一原则：edges 自身同样是 getVirtualNodes 的扫描源之一，直接复用未收窄的
-      // virtualSet 会让陌生端点靠「出现在自己这条 edge 里」逃过检测。逐边自排除：只剔除当前
-      // edge 自己（chains 贡献照常保留），其它 edge/chain 声明的合法虚拟端点仍受信任。
-      // 排除须按内容 key（from|to|kind）而非对象引用比较——graph 没有唯一性约束（不同于 chains
-      // 有 id 重复检查），两条内容完全相同的坏边若按引用排除，彼此仍互相留在对方的扫描集里，
-      // 会把陌生端点贡献进对方的 virtualSet，导致重复坏边互相担保绕过未知端点校验。
-      const edgeKey = (o) => `${o?.from}|${o?.to}|${o?.kind}`;
-      const edgeVirtualSet = getVirtualNodes({
-        ...root,
-        cli: { ...cli, flow: { graph: edges.filter((o) => edgeKey(o) !== edgeKey(e)), chains: cli.flow?.chains ?? [] } },
-      });
-      if (from && from.startsWith('kb-') && !edgeVirtualSet.has(from) && !memberSet.has(from)) {
-        errors.push(`edges from 引用未知成员: ${from}`);
-      }
-      if (to && to.startsWith('kb-') && !edgeVirtualSet.has(to) && !memberSet.has(to)
-          && to !== 'external-sources' && to !== 'skills') {
-        errors.push(`edges to 引用未知成员: ${to}`);
-      }
-    }
-  }
-
   if (Array.isArray(cli.scenarios)) {
     for (const s of cli.scenarios) {
       const route = s?.route_to;

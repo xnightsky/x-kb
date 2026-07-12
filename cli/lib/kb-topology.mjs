@@ -26,9 +26,6 @@ export function getVirtualNodes(topology) {
   const skills = new Set(Object.keys(topology?.skills ?? {}));
   const router = getRouterId(topology);
   const nodes = new Set();
-  for (const edge of topology?.cli?.flow?.graph ?? []) {
-    nodes.add(edge?.from); nodes.add(edge?.to);
-  }
   for (const chain of topology?.cli?.flow?.chains ?? []) {
     for (const hop of chain?.hops ?? []) nodes.add(hop);
   }
@@ -182,12 +179,8 @@ export function validateTopologySchema(data) {
 
   const cli = /** @type {Record<string, any>} */ (root.cli ?? {});
   if (!cli.router) errors.push('cli.router 必填');
-  if (!cli.flow || !Array.isArray(cli.flow.graph)) errors.push('cli.flow.graph 必填且须为数组');
   if (!cli.flow || !Array.isArray(cli.flow.chains)) errors.push('cli.flow.chains 必填且须为数组');
   if (!Array.isArray(cli.scenarios)) errors.push('cli.scenarios 必填且须为数组');
-  for (const edge of cli.flow?.graph ?? []) {
-    for (const field of ['from', 'to', 'kind']) if (!edge?.[field]) errors.push(`cli.flow.graph 条目缺少 ${field}`);
-  }
   const chainIds = new Set();
   for (const c of cli.flow?.chains ?? []) {
       if (!c?.id) errors.push('cli.flow.chains 条目缺少 id');

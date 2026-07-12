@@ -16,11 +16,11 @@
 
 三级档位是软约束，默认值在各 skill 内维护，也可由调用方上下文或 topology 场景参数携带。
 
-## 拓扑 · 微观：成员协作网（不是星形——成员间有边、有环、有人批闸门）
+## 拓扑 · 微观：router 分发扇出 + 人批闸门
 
 > **生成视图**：[`generated-topology-micro.mmd.md`](generated-topology-micro.mmd.md)
 
-边类型：──► 分发/再入 · ◄── handoff（成员间交接，带 payload 契约）· ✋ = 人批闸门（与调用方式无关，始终生效）· 级联受 max_cascade_depth=2 约束
+边类型：──► 分发（router → 各成员）· ✋ = 人批闸门（与调用方式无关，始终生效）。跨成员协作边（`cli.flow.graph` 的 handoff/linkage）已于 L2 下线——成员间流转由命名链（chains/machines）表达，micro 图只留分发扇出与闸门。
 
 ## 多跳链流转：kb-flow（确定性载体，治"只点第一跳"）
 

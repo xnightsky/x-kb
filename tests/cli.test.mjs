@@ -812,12 +812,12 @@ try {
   ok('renderMesoMermaid 过滤短路型仅留普通场景（bucket-only fixture）');
 } catch (e) { bad('renderMesoMermaid bucket-only', e); }
 
-// 48) renderMicroMermaid：出边读 cli.flow.graph，闸门读 skills.*.gates（摊平）
+// 48) renderMicroMermaid：router 分发扇出到成员，闸门读 skills.*.gates（摊平）；跨成员协作边已于 L2 下线
 try {
   const md = renderMicroMermaid(RENDER_BUCKET_FIXTURE);
-  assert.match(md, /routing -->\|dispatch\| skill_a/);
+  assert.match(md, /routing --> skill_a/);
   assert.match(md, /skill_a -\.->\|✋ stageA\| gate_skill_a_stageA/);
-  ok('renderMicroMermaid 从 cli.flow.graph 出边、skills.*.gates 摊平闸门（bucket-only fixture）');
+  ok('renderMicroMermaid router 分发扇出 + skills.*.gates 摊平闸门（bucket-only fixture）');
 } catch (e) { bad('renderMicroMermaid bucket-only', e); }
 
 // 49) renderChainsMermaid：链谱读 cli.flow.chains
