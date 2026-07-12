@@ -17,6 +17,7 @@ import {
   parseTopology,
   validateTopologySchema,
   getMemberIds,
+  upconvertLegacy,
   topologyPath,
   baseTopologyPath,
 } from '../cli/lib/kb-topology.mjs';
@@ -82,6 +83,7 @@ try {
 try {
   const errors = validateTopologySchema({
     version: 2,
+    router: 'kb-routing',
     nodes: {
       'kb-recall': {
         kind: 'skill', ref: 'kb-recall',
@@ -91,17 +93,17 @@ try {
     edges: [],
     chains: [{ id: 'x', hops: ['a', 'b'] }],
     l0_short_circuit: [],
-    scenarios: [{ id: 's', signal: 'test', chain: ['kb-recall'] }],
-    human_gates: [{ skill: 'kb-curate', stage: 'execute', overridable: false, enforce: 'soft' }],
+    scenarios: [{ id: 's', category: '任务型', label: 'test', signal: 'test', signals: ['test'], chain: ['kb-recall'] }],
+    human_gates: [],
   });
   assert.ok(!errors.some((e) => e.includes('nodes 缺少节点')));
   assert.equal(errors.length, 0, errors.join('; '));
   ok('validateTopologySchema 不再断言具体 skill 成员必须存在');
 } catch (e) { bad('schema missing member', e); }
 
-// 6. human_gates overridable 必须为 false
+// 6. human_gates 迁移时只保留 sub_mode / enforce / note
 try {
-  const errors = validateTopologySchema({
+  const converted = upconvertLegacy({
     version: 2,
     nodes: Object.fromEntries(MEMBER_IDS.map((id) => [id, {
       kind: 'skill', ref: id,
@@ -113,8 +115,10 @@ try {
     scenarios: [{ id: 's', signal: 'test', chain: ['kb-recall'] }],
     human_gates: [{ skill: 'kb-curate', stage: 'execute', overridable: true, enforce: 'soft' }],
   });
-  assert.ok(errors.some((e) => e.includes('overridable: false')));
-  ok('validateTopologySchema 闸门 overridable 必须为 false');
+  assert.deepEqual(converted.skills['kb-curate'].gates[0], {
+    sub_mode: 'execute', enforce: 'soft', note: undefined,
+  });
+  ok('upconvertLegacy 闸门只保留末态字段');
 } catch (e) { bad('schema human gates', e); }
 
 // 12. human_gates enforce 缺失报错
@@ -229,6 +233,7 @@ try {
 try {
   const errors = validateTopologySchema({
     version: 2,
+    router: 'kb-routing',
     nodes: Object.fromEntries([...MEMBER_IDS.map((id) => [id, {
       kind: 'skill', ref: id,
       responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [],
@@ -237,9 +242,9 @@ try {
     ]),
     edges: [],
     chains: [{ id: 'x', hops: ['a', 'b'] }],
-    l0_short_circuit: [{ id: 'mechanical' }],
-    scenarios: [{ id: 's', signal: 'test', chain: ['my-prompt', 'my-script'] }],
-    human_gates: [{ skill: 'kb-curate', stage: 'execute', overridable: false, enforce: 'soft' }],
+    l0_short_circuit: [{ id: 'mechanical', label: '机械', signals: ['move'] }],
+    scenarios: [{ id: 's', category: '任务型', label: 'test', signal: 'test', signals: ['test'], chain: ['my-prompt', 'my-script'] }],
+    human_gates: [],
   });
   assert.equal(errors.length, 0, errors.join('; '));
   ok('validateTopologySchema 新 kind（prompt+script）正例通过');
@@ -337,6 +342,210 @@ try {
   assert.ok(getVirtualNodes(data).has('kb-routing'));
   ok('getRouterId / getVirtualNodes 从 topology 配置读取');
 } catch (e) { bad('router/virtual config', e); }
+
+// N+2. legacy 键是迁移期权威源：即使双桶已存在，旧字段变化也须刷新镜像且保持幂等
+try {
+  const legacy = {
+    version: 2,
+    nodes: { worker: { kind: 'prompt', payload: 'new' } },
+    skills: { worker: { kind: 'prompt', payload: 'stale' } },
+    router: 'router',
+    edges: [{ from: 'router', to: 'skills', kind: 'dispatch' }],
+    chains: [],
+    scenarios: [{ id: 'work', category: '任务型', label: '工作', signal: 'work', signals: ['work'], route_to: 'worker', chain: [] }],
+    l0_short_circuit: [],
+    cli: { router: 'stale', flow: { graph: [], chains: [] }, scenarios: [] },
+  };
+  const converted = upconvertLegacy(legacy);
+  assert.equal(converted.skills.worker.payload, 'new');
+  assert.equal(converted.cli.router, 'router');
+  assert.deepEqual(upconvertLegacy(converted), converted);
+  assert.deepEqual(validateTopologySchema(legacy), []);
+  ok('upconvertLegacy 以 legacy 键刷新双桶且幂等');
+} catch (e) { bad('upconvert legacy authoritative', e); }
+
+// N+3. 完全不含 legacy 键的纯新结构严格 no-op
+try {
+  const modern = {
+    version: 2,
+    skills: { worker: { kind: 'prompt', payload: 'x' } },
+    cli: {
+      router: 'router',
+      flow: { graph: [{ from: 'router', to: 'skills', kind: 'dispatch' }], chains: [] },
+      scenarios: [{ id: 'work', category: '任务型', label: '工作', signal: 'work', signals: ['work'], route_to: 'worker' }],
+    },
+  };
+  assert.deepEqual(upconvertLegacy(modern), modern);
+  ok('upconvertLegacy 纯新结构 no-op');
+} catch (e) { bad('upconvert modern no-op', e); }
+
+// N+4. gates 畸形须返回 schema error，不得抛异常
+try {
+  const base = {
+    version: 2,
+    skills: { worker: { kind: 'prompt', payload: 'x', sub_modes: ['review'], gates: 'bad' } },
+    cli: {
+      router: 'router',
+      flow: { graph: [], chains: [] },
+      scenarios: [{ id: 'work', category: '任务型', label: '工作', signal: 'work', signals: ['work'], route_to: 'worker' }],
+    },
+  };
+  assert.ok(validateTopologySchema(base).some((e) => e.includes('gates 必须为数组')));
+  base.skills.worker.gates = [null, 'bad'];
+  assert.ok(validateTopologySchema(base).some((e) => e.includes('gate 必须是对象')));
+  ok('validateTopologySchema gates 畸形返回错误而不抛');
+} catch (e) { bad('schema malformed gates', e); }
+
+// N+5. legacy 未声明 router 时不得静默注入默认值
+try {
+  const converted = upconvertLegacy({ version: 2, edges: [], chains: [], scenarios: [], l0_short_circuit: [] });
+  assert.equal(converted.cli.router, undefined);
+  assert.ok(validateTopologySchema(converted).some((e) => e.includes('cli.router')));
+  ok('upconvertLegacy 不默认 legacy router');
+} catch (e) { bad('upconvert missing router', e); }
+
+// N+6. legacy 全字段映射与 scenario.chain 0/1/>1
+try {
+  const converted = upconvertLegacy({
+    version: 2,
+    nodes: { worker: { kind: 'prompt', payload: 'x', sub_modes: ['review'] }, second: { kind: 'prompt', payload: 'y' } },
+    router: 'router', render: { output_dir: 'out' },
+    edges: [{ from: 'router', to: 'skills', kind: 'dispatch', payload_fields: ['input'] }],
+    chains: [{ id: 'named', hops: ['worker', 'second'] }],
+    scenarios: [
+      { id: 'zero', category: '任务型', label: 'zero', signal: 'zero', signals: ['zero'], route_to: 'worker', chain: [] },
+      { id: 'one', category: '任务型', label: 'one', signal: 'one', signals: ['one'], chain: ['second'] },
+      { id: 'many', category: '任务型', label: 'many', signal: 'many', signals: ['many'], chain: ['worker', 'second'] },
+    ],
+    l0_short_circuit: [{ id: 'mechanical', label: '机械', signals: ['move'], detection: 'legacy' }],
+    human_gates: [{ skill: 'worker', stage: 'review', enforce: 'soft', note: '人批', overridable: false }],
+  });
+  assert.deepEqual(converted.skills.worker.gates, [{ sub_mode: 'review', enforce: 'soft', note: '人批' }]);
+  assert.deepEqual(converted.cli.render, { output_dir: 'out' });
+  assert.deepEqual(converted.cli.flow.graph, [{ from: 'router', to: 'skills', kind: 'dispatch' }]);
+  assert.ok(converted.cli.flow.chains.some((c) => c.id === 'named'));
+  assert.deepEqual(converted.cli.scenarios.slice(0, 3).map((s) => [s.id, s.route_to, 'chain' in s]), [
+    ['zero', 'worker', false], ['one', 'second', false], ['many', 'legacy-scenario-many', false],
+  ]);
+  assert.deepEqual(converted.cli.flow.chains.at(-1), { id: 'legacy-scenario-many', hops: ['worker', 'second'] });
+  assert.equal('detection' in converted.cli.scenarios.at(-1), false);
+  assert.equal(converted.cli.scenarios.at(-1).route_to, 'skip');
+  for (const key of ['nodes', 'router', 'render', 'edges', 'chains', 'scenarios', 'l0_short_circuit', 'human_gates']) {
+    assert.ok(key in converted, `upconvert 后应保留 legacy 根键 ${key}`);
+  }
+  ok('upconvertLegacy 完整映射 legacy 字段与 chain 三态');
+} catch (e) { bad('upconvert full mapping', e); }
+
+// N+7. 真实 example、多 base list 与 diamond 展开后双桶和临时链不丢
+try {
+  const real = loadTopology();
+  assert.equal(real.ok, true, real.errors.join('; '));
+  assert.ok(real.data.skills);
+  assert.deepEqual(
+    real.data.cli.flow.chains.find((c) => c.id === 'legacy-scenario-doc-health-check'),
+    { id: 'legacy-scenario-doc-health-check', hops: ['doc-review', 'health-check'] },
+  );
+  const dir = mkdtempSync(join(tmpdir(), 'kb-topology-diamond-'));
+  try {
+    const root = 'version: 2\nnodes:\n  root: { kind: prompt, payload: root }\nrouter: router\nedges: []\nchains: []\nscenarios:\n  - { id: many, category: 任务型, label: many, signal: many, signals: [many], chain: [root, virtual] }\nl0_short_circuit: []\nhuman_gates: []\n';
+    writeFileSync(join(dir, 'root.yaml'), root);
+    writeFileSync(join(dir, 'left.yaml'), 'extends: ./root.yaml\nnodes:\n  left: { kind: prompt, payload: left }\n');
+    writeFileSync(join(dir, 'right.yaml'), 'extends: ./root.yaml\nnodes:\n  right: { kind: prompt, payload: right }\n');
+    writeFileSync(join(dir, 'leaf.yaml'), 'extends: [./left.yaml, ./right.yaml]\nnodes:\n  leaf: { kind: prompt, payload: leaf }\n');
+    const diamond = loadTopology(join(dir, 'leaf.yaml'));
+    assert.equal(diamond.ok, true, diamond.errors.join('; '));
+    assert.deepEqual(Object.keys(diamond.data.skills).sort(), ['leaf', 'left', 'right', 'root']);
+    assert.ok(diamond.data.cli.flow.chains.some((c) => c.id === 'legacy-scenario-many'));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+  ok('loadTopology 真实 example/list/diamond 保留双桶与临时链');
+} catch (e) { bad('load topology migration expansion', e); }
+
+// N+8. 双桶 schema 子段、flow/gates、短路锁与命名空间矩阵
+try {
+  const valid = {
+    version: 2,
+    skills: { worker: { kind: 'prompt', payload: 'x', sub_modes: ['review'], gates: [{ sub_mode: 'review', enforce: 'soft', note: 'x' }] } },
+    cli: {
+      router: 'router',
+      flow: { graph: [{ from: 'router', to: 'skills', kind: 'dispatch' }, { from: 'worker', to: 'virtual', kind: 'handoff' }], chains: [{ id: 'named', hops: ['worker', 'virtual'] }] },
+      scenarios: [{ id: 'virtual', category: '任务型', label: '虚拟', signal: 'virtual', signals: ['virtual'], route_to: 'virtual' }],
+    },
+  };
+  assert.deepEqual(validateTopologySchema(valid), []);
+  assert.ok(validateTopologySchema({ version: 2, skills: {} }).some((e) => e.includes('cli')));
+  assert.ok(validateTopologySchema({ ...valid, cli: { router: 'router', flow: {}, scenarios: [] } }).some((e) => e.includes('flow.graph')));
+  assert.ok(validateTopologySchema({ ...valid, cli: { ...valid.cli, scenarios: [{ id: 'bad', category: '短路型', label: 'bad', signals: ['bad'], route_to: 'worker' }] } }).some((e) => e.includes('短路型')));
+  assert.ok(validateTopologySchema({ ...valid, cli: { ...valid.cli, scenarios: [{ id: 'bad', category: '任务型', label: 'bad', signal: 'bad', signals: ['bad'], route_to: 'skip' }] } }).some((e) => e.includes('skip')));
+  assert.ok(validateTopologySchema({ ...valid, cli: { ...valid.cli, scenarios: [{ id: 'bad', category: '任务型', label: 'bad', signal: 'bad', signals: ['bad'], route_to: 'router' }] } }).some((e) => e.includes('route_to')));
+  for (const id of ['router', 'skip', 'skills']) {
+    assert.ok(validateTopologySchema({ ...valid, skills: { [id]: { kind: 'prompt', payload: 'x' } } }).some((e) => e.includes('保留 id')));
+    assert.ok(validateTopologySchema({ ...valid, cli: { ...valid.cli, flow: { ...valid.cli.flow, chains: [{ id, hops: ['worker', 'virtual'] }] } } }).some((e) => e.includes('保留 id')));
+  }
+  assert.ok(validateTopologySchema({ ...valid, cli: { ...valid.cli, flow: { ...valid.cli.flow, chains: [{ id: 'worker', hops: ['worker', 'virtual'] }] } } }).some((e) => e.includes('碰撞')));
+  assert.ok(validateTopologySchema({ ...valid, cli: { ...valid.cli, flow: { ...valid.cli.flow, chains: [{ id: 'virtual', hops: ['worker', 'virtual'] }] } } }).some((e) => e.includes('直接 hop')));
+  ok('validateTopologySchema 覆盖双桶结构、短路与命名空间');
+} catch (e) { bad('schema double bucket matrix', e); }
+
+// N+9. 纯双桶 single/list/diamond extends 不得被空 legacy 镜像清空
+try {
+  const dir = mkdtempSync(join(tmpdir(), 'kb-topology-modern-extends-'));
+  try {
+    const modern = (id) => `version: 2\nskills:\n  ${id}: { kind: prompt, payload: ${id} }\ncli:\n  router: router\n  flow: { graph: [], chains: [] }\n  scenarios: []\n`;
+    writeFileSync(join(dir, 'root.yaml'), modern('root'));
+    writeFileSync(join(dir, 'single.yaml'), 'extends: ./root.yaml\nskills:\n  single: { kind: prompt, payload: single }\n');
+    writeFileSync(join(dir, 'left.yaml'), 'extends: ./root.yaml\nskills:\n  left: { kind: prompt, payload: left }\n');
+    writeFileSync(join(dir, 'right.yaml'), 'extends: ./root.yaml\nskills:\n  right: { kind: prompt, payload: right }\n');
+    writeFileSync(join(dir, 'diamond.yaml'), 'extends: [./left.yaml, ./right.yaml]\nskills:\n  leaf: { kind: prompt, payload: leaf }\n');
+    const single = loadTopology(join(dir, 'single.yaml'));
+    assert.equal(single.ok, true, single.errors.join('; '));
+    assert.deepEqual(Object.keys(single.data.skills).sort(), ['root', 'single']);
+    assert.equal(single.data.cli.router, 'router');
+    assert.deepEqual(single.data.cli.flow, { graph: [], chains: [] });
+    assert.deepEqual(single.data.cli.scenarios, []);
+    for (const key of ['nodes', 'edges', 'chains', 'scenarios']) assert.equal(key in single.data, false);
+    const diamond = loadTopology(join(dir, 'diamond.yaml'));
+    assert.equal(diamond.ok, true, diamond.errors.join('; '));
+    assert.deepEqual(Object.keys(diamond.data.skills).sort(), ['leaf', 'left', 'right', 'root']);
+    assert.equal(diamond.data.cli.router, 'router');
+    assert.deepEqual(diamond.data.cli.flow, { graph: [], chains: [] });
+    assert.deepEqual(diamond.data.cli.scenarios, []);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+  ok('loadTopology 纯双桶 single/list/diamond 不制造 legacy 键');
+} catch (e) { bad('modern extends no legacy keys', e); }
+
+// N+10. legacy scenario 临时链碰撞同 hops 复用、异 hops 使用确定性后缀
+try {
+  const legacy = (chains) => upconvertLegacy({
+    version: 2,
+    nodes: { a: { kind: 'prompt', payload: 'a' }, b: { kind: 'prompt', payload: 'b' } },
+    router: 'router', edges: [], chains,
+    scenarios: [{ id: 'work', category: '任务型', label: 'work', signal: 'work', signals: ['work'], chain: ['a', 'b'] }],
+    l0_short_circuit: [], human_gates: [],
+  });
+  const same = legacy([{ id: 'legacy-scenario-work', hops: ['a', 'b'] }]);
+  assert.equal(same.cli.flow.chains.filter((c) => c.id === 'legacy-scenario-work').length, 1);
+  assert.equal(same.cli.scenarios[0].route_to, 'legacy-scenario-work');
+  const different = legacy([
+    { id: 'legacy-scenario-work', hops: ['x', 'y'] },
+    { id: 'legacy-scenario-work-2', hops: ['x', 'z'] },
+  ]);
+  assert.deepEqual(different.cli.flow.chains.at(-1), { id: 'legacy-scenario-work-3', hops: ['a', 'b'] });
+  assert.equal(different.cli.scenarios[0].route_to, 'legacy-scenario-work-3');
+  ok('upconvertLegacy 临时链碰撞确定性复用或避让');
+} catch (e) { bad('legacy temporary chain collision', e); }
+
+// N+11. 路由型 scenario.signal 必须为 trim 后非空字符串
+try {
+  const fixture = (signal) => ({
+    version: 2,
+    skills: { worker: { kind: 'prompt', payload: 'x' } },
+    cli: { router: 'router', flow: { graph: [], chains: [] }, scenarios: [{ id: 'work', category: '任务型', label: 'work', signal, signals: ['work'], route_to: 'worker' }] },
+  });
+  for (const signal of ['', '   ', null]) {
+    assert.ok(validateTopologySchema(fixture(signal)).some((e) => e.includes('signal 必须为非空字符串')));
+  }
+  ok('validateTopologySchema 拒绝空白 signal');
+} catch (e) { bad('schema blank signal', e); }
 
 console.log(`\ntopology test: ${pass} ok, ${fail} failed`);
 process.exit(fail > 0 ? 1 : 0);

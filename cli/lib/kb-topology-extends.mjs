@@ -3,13 +3,77 @@
  * @module cli/lib/kb-topology-extends
  *
  * 合并语义逐段写死（见 docs/design/2026-07-10-topology-extends-inheritance.md）：
- * 数组字段去重追加、标量派生覆盖、hops/scenario 整体替换、human_gates overridable:false 锁死。
+ * 迁移期同时保留 legacy 段合并，并维护双桶字段，避免 extends 展开丢失 upconvert 结果。
  */
 import { readFileSync, existsSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 
 const MAX_EXTENDS_DEPTH = 5;
+
+/**
+ * 将 legacy 根级 topology 加法式转换为 `skills` / `cli` 双桶。
+ * legacy 键存在时以其为迁移期权威源刷新对应桶；完全无 legacy 键时不改写。
+ *
+ * @param {object} data 待转换 topology
+ * @returns {object} 转换后的 topology
+ */
+export function upconvertLegacy(data) {
+  if (!data || typeof data !== 'object') return data;
+  let out = data;
+  if (data.nodes) {
+    const skills = structuredClone(data.nodes);
+    for (const gate of data.human_gates ?? []) {
+      if (!skills[gate.skill]) continue;
+      skills[gate.skill].gates ??= [];
+      skills[gate.skill].gates.push({ sub_mode: gate.stage, enforce: gate.enforce, note: gate.note });
+    }
+    out = { ...out, skills };
+  }
+  const legacyCliKeys = ['router', 'render', 'edges', 'chains', 'scenarios', 'l0_short_circuit'];
+  if (legacyCliKeys.some((key) => key in data)) {
+    const chains = structuredClone(data.chains ?? []);
+    const scenarios = (data.scenarios ?? []).map((scenario) => {
+      const converted = { ...scenario };
+      const hops = Array.isArray(converted.chain) ? converted.chain : [];
+      delete converted.chain;
+      if (hops.length === 1) converted.route_to = hops[0];
+      if (hops.length > 1) {
+        const baseId = `legacy-scenario-${converted.id}`;
+        const sameHops = (chain) => Array.isArray(chain.hops)
+          && chain.hops.length === hops.length
+          && chain.hops.every((hop, index) => hop === hops[index]);
+        let id = baseId;
+        const existing = chains.find((chain) => chain.id === id);
+        if (existing && !sameHops(existing)) {
+          let suffix = 2;
+          while (chains.some((chain) => chain.id === `${baseId}-${suffix}`)) suffix++;
+          id = `${baseId}-${suffix}`;
+        }
+        if (!chains.some((chain) => chain.id === id)) chains.push({ id, hops: [...hops] });
+        converted.route_to = id;
+      }
+      return converted;
+    });
+    for (const shortCircuit of data.l0_short_circuit ?? []) {
+      const { detection: _detection, ...scenario } = shortCircuit;
+      scenarios.push({ ...scenario, category: '短路型', route_to: 'skip' });
+    }
+    out = {
+      ...out,
+      cli: {
+        router: data.router,
+        ...(data.render === undefined ? {} : { render: structuredClone(data.render) }),
+        flow: {
+          graph: (data.edges ?? []).map(({ payload_fields: _payloadFields, ...edge }) => ({ ...edge })),
+          chains,
+        },
+        scenarios,
+      },
+    };
+  }
+  return out;
+}
 
 /** 去重保序合并两个数组。 */
 function dedupe(a = [], b = []) {
@@ -69,6 +133,19 @@ function mergeScenarios(base = [], derived = []) {
   return out;
 }
 
+function mergeCli(base = {}, derived = {}) {
+  return {
+    ...base,
+    ...derived,
+    render: { ...(base.render ?? {}), ...(derived.render ?? {}) },
+    flow: {
+      graph: mergeKeyedList(base.flow?.graph, derived.flow?.graph, (e) => `${e.from}|${e.to}|${e.kind}`),
+      chains: mergeKeyedList(base.flow?.chains, derived.flow?.chains, (c) => c.id),
+    },
+    scenarios: mergeScenarios(base.scenarios, derived.scenarios),
+  };
+}
+
 function mergeGates(base = [], derived = []) {
   const key = (g) => `${g.skill}|${g.stage}`;
   const map = new Map(base.map((g) => [key(g), g]));
@@ -102,16 +179,16 @@ export function mergeTopology(base, derived) {
     ...base,
     ...derived,
     version: base.version ?? derived.version,
-    // 未声明时保持 undefined（而非 []），使 getVirtualNodes 的 ?? DEFAULT_VIRTUAL_NODES 兜底仍生效。
-    virtual_nodes: (base.virtual_nodes !== undefined || derived.virtual_nodes !== undefined)
-      ? dedupe(base.virtual_nodes, derived.virtual_nodes)
-      : undefined,
-    nodes: mergeNodes(base.nodes, derived.nodes),
-    edges: mergeKeyedList(base.edges, derived.edges, (e) => `${e.from}|${e.to}|${e.kind}`, ['payload_fields']),
-    chains: mergeKeyedList(base.chains, derived.chains, (c) => c.id, []),
-    l0_short_circuit: mergeKeyedList(base.l0_short_circuit, derived.l0_short_circuit, (x) => x.id, ['signals']),
-    scenarios: mergeScenarios(base.scenarios, derived.scenarios),
-    human_gates: gates,
+    skills: mergeNodes(base.skills, derived.skills),
+    cli: mergeCli(base.cli, derived.cli),
+    // legacy 字段仅在输入真实拥有时继续合并，避免纯双桶展开制造 stale 镜像。
+    ...(('virtual_nodes' in base || 'virtual_nodes' in derived) ? { virtual_nodes: dedupe(base.virtual_nodes, derived.virtual_nodes) } : {}),
+    ...(('nodes' in base || 'nodes' in derived) ? { nodes: mergeNodes(base.nodes, derived.nodes) } : {}),
+    ...(('edges' in base || 'edges' in derived) ? { edges: mergeKeyedList(base.edges, derived.edges, (e) => `${e.from}|${e.to}|${e.kind}`, ['payload_fields']) } : {}),
+    ...(('chains' in base || 'chains' in derived) ? { chains: mergeKeyedList(base.chains, derived.chains, (c) => c.id, []) } : {}),
+    ...(('l0_short_circuit' in base || 'l0_short_circuit' in derived) ? { l0_short_circuit: mergeKeyedList(base.l0_short_circuit, derived.l0_short_circuit, (x) => x.id, ['signals']) } : {}),
+    ...(('scenarios' in base || 'scenarios' in derived) ? { scenarios: mergeScenarios(base.scenarios, derived.scenarios) } : {}),
+    ...(('human_gates' in base || 'human_gates' in derived) ? { human_gates: gates } : {}),
   };
   delete data.extends;
   return { data, errors };
@@ -135,6 +212,7 @@ export function mergeTopology(base, derived) {
  * @returns {object} 展开后的完整 topology
  */
 export function expandExtends(data, baseDir, depth = 0, seen = new Set()) {
+  data = upconvertLegacy(data);
   if (!data || typeof data !== 'object' || data.extends === undefined) return data;
   if (depth >= MAX_EXTENDS_DEPTH) {
     throw new Error(`extends 继承深度超过上限 ${MAX_EXTENDS_DEPTH}`);
@@ -152,7 +230,7 @@ export function expandExtends(data, baseDir, depth = 0, seen = new Set()) {
     if (!existsSync(basePath)) throw new Error(`extends base 文件不存在：${basePath}`);
     const branchSeen = new Set(seen);
     branchSeen.add(basePath);
-    const baseRaw = parseYaml(readFileSync(basePath, 'utf-8'));
+    const baseRaw = upconvertLegacy(parseYaml(readFileSync(basePath, 'utf-8')));
     const baseExpanded = expandExtends(baseRaw, dirname(basePath), depth + 1, branchSeen);
     if (accumulated === null) {
       accumulated = baseExpanded;

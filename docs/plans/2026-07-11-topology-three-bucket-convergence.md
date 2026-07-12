@@ -64,7 +64,7 @@ design: ../design/2026-07-11-topology-three-bucket-convergence.md
 
 - [ ] **Step 1: 写 upconvert 失败测试**
 
-覆盖：旧 `nodes/router/render/edges/chains/scenarios/l0_short_circuit/human_gates` 补成 `skills/cli`；旧键仍保留；短路项转为 `category: 短路型 + route_to: skip`；gate 下沉；重复调用幂等；已有 `skills` 与 `cli` 时严格 no-op。
+覆盖：旧 `nodes/router/render/edges/chains/scenarios/l0_short_circuit/human_gates` 刷新为 `skills/cli`；旧键仍保留；短路项转为 `category: 短路型 + route_to: skip`；gate 下沉；legacy 未变化时重复调用幂等；旧键与 stale 双桶并存时以对应 legacy 桶为阶段性权威刷新镜像；完全无 legacy 键的纯新结构严格 no-op。
 
 - [ ] **Step 2: 运行测试确认失败**
 
@@ -78,8 +78,12 @@ Expected: FAIL，提示 `upconvertLegacy` 未导出或 `skills/cli` 不存在。
 ```js
 export function upconvertLegacy(data) {
   if (!data || typeof data !== 'object') return data;
+  const hasLegacySkills = Boolean(data.nodes);
+  const hasLegacyCli = ['router','render','edges','chains','scenarios','l0_short_circuit']
+    .some((key) => key in data);
+  if (!hasLegacySkills && !hasLegacyCli) return data;
   const out = structuredClone(data);
-  if (!out.skills && out.nodes) {
+  if (hasLegacySkills) {
     out.skills = structuredClone(out.nodes);
     for (const gate of out.human_gates ?? []) {
       const node = out.skills?.[gate.skill];
@@ -88,15 +92,16 @@ export function upconvertLegacy(data) {
       node.gates.push({ sub_mode: gate.stage, enforce: gate.enforce, note: gate.note });
     }
   }
-  const hasLegacyCli = ['router','render','edges','chains','scenarios','l0_short_circuit']
-    .some((key) => key in out);
-  if (!out.cli && hasLegacyCli) {
+  if (hasLegacyCli) {
     const chains = structuredClone(out.chains ?? []);
     const scenarios = (out.scenarios ?? []).map(({ chain, ...scenario }) => {
       if (!Array.isArray(chain) || chain.length === 0) return scenario;
       if (chain.length === 1) return { ...scenario, route_to: chain[0] };
-      const id = `legacy-scenario-${scenario.id}`;
-      chains.push({ id, name: `Legacy ${scenario.id}`, hops: [...chain] });
+      // 同 id 且 hops 相同则复用；不同则从 -2 起找首个未占用的确定性后缀。
+      const id = allocateLegacyChainId(chains, `legacy-scenario-${scenario.id}`, chain);
+      if (!chains.some((existing) => existing.id === id)) {
+        chains.push({ id, name: `Legacy ${scenario.id}`, hops: [...chain] });
+      }
       return { ...scenario, route_to: id };
     });
     out.cli = {
@@ -111,7 +116,9 @@ export function upconvertLegacy(data) {
 }
 ```
 
-接线：`expandExtends()` 读取每个 base 后调用；Task 1 期间旧 `mergeTopology()` 尚未迁移，可能丢掉中间双桶字段，因此 `loadTopology()` 必须在**整个 extends 展开完成后再次调用** `upconvertLegacy()`，再进入 schema 校验。新增真实 example、extends list、diamond 端到端测试，断言最终 `skills/cli` 和 `legacy-scenario-doc-health-check` 多跳链均未丢失。Task 3 换成正式双桶 merge 后保留此末端调用，直到 Task 6 一并删除。
+接线：`expandExtends()` 读取每个 base 后调用；Task 1 期间旧 `mergeTopology()` 尚未迁移，可能丢掉中间双桶字段，因此 `loadTopology()` 必须在**整个 extends 展开完成后再次调用** `upconvertLegacy()`，再进入 schema 校验。`validateTopologySchema(data)` 在函数入口对入参生成一次非递归 `upconvertLegacy(data)` 兼容视图，并只校验该视图；不得从 upconvert 回调 schema。这样尚未迁移的 config 命令仍可把原始旧 YAML 直接交给 schema，同时刚修改的旧 `nodes/chains` 会刷新 stale 双桶并被正确校验。新增真实 example、extends list、diamond 端到端测试，断言最终 `skills/cli` 和 `legacy-scenario-doc-health-check` 多跳链均未丢失。Task 3 换成正式双桶 merge 后保留此末端调用，直到 Task 6 一并删除；删除垫片后阶段性 legacy 权威规则一并消失。
+
+Task 1 允许给旧 `mergeTopology()` 增加最小双桶保留合并，但它只是 Task 3 的前置垫片：只保证 `skills/cli` buckets、extends list/diamond 与 `legacy-scenario-*` 临时链不丢。`skills.kind` 冲突、gates 治理锁和完整双桶 merge 表仍留给 Task 3，不在本任务提前实现或宣称完成。
 
 - [ ] **Step 4: 写双桶 schema 与命名空间失败测试**
 

@@ -14,28 +14,30 @@ import { readFileSync, existsSync } from 'node:fs';
 import { resolve, join, dirname, isAbsolute } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { findRepoRoot, repoRoot } from './kb-paths.mjs';
-import { expandExtends } from './kb-topology-extends.mjs';
-
-/** 默认虚拟 hop 节点（抽象 wiring 词汇，非 skill 名）。可被 topology.virtual_nodes 覆盖。 */
-export const DEFAULT_VIRTUAL_NODES = [
-  'external-sources',
-  'external-sources-cross',
-  'comparison-matrix',
-  'business-implement',
-  'business-fix',
-  'business-spike',
-  'persist',
-];
+import { expandExtends, upconvertLegacy } from './kb-topology-extends.mjs';
+export { upconvertLegacy } from './kb-topology-extends.mjs';
 
 /** @param {object} topology @returns {string} 调度器节点 id */
 export function getRouterId(topology) {
-  return topology?.router ?? 'kb-routing'; // boundary-allow
+  return topology?.cli?.router ?? 'kb-routing'; // boundary-allow
 }
 
 /** @param {object} topology @returns {Set<string>} 虚拟 hop 节点集（含调度器 id，供 hop 合法性判断） */
 export function getVirtualNodes(topology) {
-  const list = topology?.virtual_nodes ?? DEFAULT_VIRTUAL_NODES;
-  return new Set([...list, getRouterId(topology)]);
+  const skills = new Set(Object.keys(topology?.skills ?? {}));
+  const router = getRouterId(topology);
+  const nodes = new Set();
+  for (const edge of topology?.cli?.flow?.graph ?? []) {
+    nodes.add(edge?.from); nodes.add(edge?.to);
+  }
+  for (const chain of topology?.cli?.flow?.chains ?? []) {
+    for (const hop of chain?.hops ?? []) nodes.add(hop);
+  }
+  for (const id of [...nodes]) {
+    if (!id || skills.has(id) || id === router || id === 'skip' || id === 'skills') nodes.delete(id);
+  }
+  nodes.add(router);
+  return nodes;
 }
 
 /**
@@ -62,25 +64,21 @@ export const exampleTopologyPath = resolve(repoRoot, '.kb-topology.example.yaml'
 export const baseTopologyPath = resolve(repoRoot, '.kb-topology.base.yaml');
 
 /**
- * 成员 skill 的 canonical id 列表 —— 从加载后的 topology nodes 段派生（唯一真相源）。
- * nodes 段只含成员节点；调度器与虚拟 hop 不在其中。
+ * 成员 skill 的 canonical id 列表 —— 从加载后的 topology skills 段派生（唯一真相源）。
+ * skills 段只含成员节点；调度器与虚拟 hop 不在其中。
  *
  * @param {object} topology
  * @returns {string[]}
  */
 export function getMemberIds(topology) {
-  return Object.keys(topology?.nodes ?? {});
+  return Object.keys(topology?.skills ?? {});
 }
 
 /** schema 要求的顶层段 */
 export const REQUIRED_TOP_LEVEL_KEYS = [
   'version',
-  'nodes',
-  'edges',
-  'chains',
-  'l0_short_circuit',
-  'scenarios',
-  'human_gates',
+  'skills',
+  'cli',
 ];
 
 /**
@@ -105,7 +103,7 @@ export function validateTopologySchema(data) {
     return errors;
   }
   /** @type {Record<string, unknown>} */
-  const root = /** @type {Record<string, unknown>} */ (data);
+  const root = /** @type {Record<string, unknown>} */ (upconvertLegacy(/** @type {object} */ (data)));
 
   for (const key of REQUIRED_TOP_LEVEL_KEYS) {
     if (!(key in root)) errors.push(`缺少顶层键: ${key}`);
@@ -115,99 +113,116 @@ export function validateTopologySchema(data) {
     errors.push(`version 必须为 2，当前: ${String(root.version)}`);
   }
 
-  const nodes = root.nodes;
-  if (nodes && typeof nodes === 'object') {
+  const skills = root.skills;
+  if (skills && typeof skills === 'object') {
     const knownKinds = ['skill', 'prompt', 'script'];
-    /** @type {Record<string, unknown>} */
-    const nodeMap = /** @type {Record<string, unknown>} */ (nodes);
+    const nodeMap = /** @type {Record<string, unknown>} */ (skills);
     for (const id of Object.keys(nodeMap)) {
       const n = nodeMap[id];
       if (!n || typeof n !== 'object') continue;
       /** @type {Record<string, unknown>} */
       const entry = /** @type {Record<string, unknown>} */ (n);
       if (!('kind' in entry)) {
-        errors.push(`nodes.${id} 缺少字段: kind`);
+        errors.push(`skills.${id} 缺少字段: kind`);
         continue;
       }
       const kind = String(entry.kind);
       if (!knownKinds.includes(kind)) {
-        errors.push(`nodes.${id} kind 非法: ${kind}（合法值: ${knownKinds.join(', ')}）`);
+        errors.push(`skills.${id} kind 非法: ${kind}（合法值: ${knownKinds.join(', ')}）`);
         continue;
       }
 
       if (kind === 'skill') {
         if (entry.ref !== id) {
-          errors.push(`nodes.${id} ref 必须等于自身 id（期望 ${id}，当前: ${String(entry.ref)}）`);
+          errors.push(`skills.${id} ref 必须等于自身 id（期望 ${id}，当前: ${String(entry.ref)}）`);
         }
         for (const field of ['responsibility', 'io', 'constraint_dimension', 'entry_signals']) {
-          if (!(field in entry)) errors.push(`nodes.${id} 缺少字段: ${field}`);
+          if (!(field in entry)) errors.push(`skills.${id} 缺少字段: ${field}`);
         }
       } else if (kind === 'prompt') {
         const hasPayload = entry.payload !== undefined && String(entry.payload).trim() !== '';
         const hasPath = entry.path !== undefined && String(entry.path).trim() !== '';
         if (!hasPayload && !hasPath) {
-          errors.push(`nodes.${id} kind:prompt 需 payload 或 path 其一非空`);
+          errors.push(`skills.${id} kind:prompt 需 payload 或 path 其一非空`);
         } else if (hasPayload && hasPath) {
-          errors.push(`nodes.${id} kind:prompt 的 payload 与 path 不可同时给出`);
+          errors.push(`skills.${id} kind:prompt 的 payload 与 path 不可同时给出`);
         }
       } else if (kind === 'script') {
         if (!entry.run || String(entry.run).trim() === '') {
-          errors.push(`nodes.${id} kind:script 缺少或为空: run`);
+          errors.push(`skills.${id} kind:script 缺少或为空: run`);
         }
       }
 
       // gate 仅 script 可带
       if ('gate' in entry && kind !== 'script') {
-        errors.push(`nodes.${id} gate 仅允许 kind:script，当前 kind:${kind}`);
+        errors.push(`skills.${id} gate 仅允许 kind:script，当前 kind:${kind}`);
       }
       if (entry.gate === true) {
         if (!entry.enforce || !['soft', 'hook'].includes(String(entry.enforce))) {
-          errors.push(`nodes.${id} gate:true 但 enforce 缺失或非法（须为 soft 或 hook）`);
+          errors.push(`skills.${id} gate:true 但 enforce 缺失或非法（须为 soft 或 hook）`);
         }
       }
-    }
-  }
-
-  if (Array.isArray(root.scenarios)) {
-    // 收集所有 node id、chains id 与虚拟 hop 节点供 chain 引用校验
-    const allNodeIds = new Set(Object.keys(/** @type {Record<string,unknown>} */ (root.nodes || {})));
-    const allChainIds = new Set((root.chains || []).map((c) => c?.id).filter(Boolean));
-    const virtualNodes = getVirtualNodes(root);
-
-    for (const s of root.scenarios) {
-      if (!s.signal || typeof s.signal !== 'string' || String(s.signal).trim() === '') {
-        errors.push(`scenarios.${s?.id ?? '?'} signal 必须为非空字符串`);
-      }
-      if (!Array.isArray(s.chain) || s.chain.length === 0) {
-        errors.push(`scenarios.${s?.id ?? '?'} chain 必须为非空数组`);
+      if (entry.gates !== undefined && !Array.isArray(entry.gates)) {
+        errors.push(`skills.${id}.gates 必须为数组`);
       } else {
-        for (const cid of s.chain) {
-          if (!allNodeIds.has(cid) && !allChainIds.has(cid) && !virtualNodes.has(cid)) {
-            errors.push(`scenarios.${s?.id ?? '?'} chain 成员 ${cid} 未声明（不在 nodes、chains 或虚拟节点列表中）`);
+        for (const gate of entry.gates ?? []) {
+          if (!gate || typeof gate !== 'object' || Array.isArray(gate)) {
+            errors.push(`skills.${id}.gate 必须是对象`);
+            continue;
+          }
+          if (!Array.isArray(entry.sub_modes) || !entry.sub_modes.includes(gate.sub_mode)) {
+            errors.push(`skills.${id}.gates sub_mode ${String(gate.sub_mode)} 不在 sub_modes 中`);
+          }
+          if (!['soft', 'hook'].includes(String(gate.enforce))) {
+            errors.push(`skills.${id}.gates enforce 缺失或非法（须为 soft 或 hook）`);
           }
         }
       }
     }
   }
 
-  if (Array.isArray(root.chains)) {
-    for (const c of root.chains) {
-      if (!c?.id) errors.push('chains 条目缺少 id');
-      if (!Array.isArray(c?.hops) || c.hops.length < 2) {
-        errors.push(`chains.${c?.id ?? '?'}  hops 必须 ≥2 跳`);
-      }
-    }
+  const cli = /** @type {Record<string, any>} */ (root.cli ?? {});
+  if (!cli.router) errors.push('cli.router 必填');
+  if (!cli.flow || !Array.isArray(cli.flow.graph)) errors.push('cli.flow.graph 必填且须为数组');
+  if (!cli.flow || !Array.isArray(cli.flow.chains)) errors.push('cli.flow.chains 必填且须为数组');
+  if (!Array.isArray(cli.scenarios)) errors.push('cli.scenarios 必填且须为数组');
+  for (const edge of cli.flow?.graph ?? []) {
+    for (const field of ['from', 'to', 'kind']) if (!edge?.[field]) errors.push(`cli.flow.graph 条目缺少 ${field}`);
   }
-
-  if (Array.isArray(root.human_gates)) {
-    const validEnforce = new Set(['soft', 'hook']);
-    for (const g of root.human_gates) {
-      if (g.overridable !== false) {
-        errors.push(`human_gates ${g.skill}.${g.stage} 须标记 overridable: false`);
+  const chainIds = new Set();
+  for (const c of cli.flow?.chains ?? []) {
+      if (!c?.id) errors.push('cli.flow.chains 条目缺少 id');
+      else if (chainIds.has(c.id)) errors.push(`cli.flow.chains id 重复: ${c.id}`);
+      else chainIds.add(c.id);
+      if (!Array.isArray(c?.hops) || c.hops.length < 2) {
+        errors.push(`cli.flow.chains.${c?.id ?? '?'} hops 必须 ≥2 跳`);
       }
-      if (!g.enforce || !validEnforce.has(String(g.enforce))) {
-        errors.push(`human_gates ${g.skill}.${g.stage} enforce 缺失或非法（须为 soft 或 hook）`);
-      }
+  }
+  const skillIds = new Set(Object.keys(/** @type {Record<string, unknown>} */ (skills ?? {})));
+  const router = getRouterId(root);
+  const reserved = new Set([router, 'skip', 'skills']);
+  for (const id of skillIds) if (reserved.has(id)) errors.push(`skills id ${id} 为保留 id`);
+  const virtual = getVirtualNodes(root);
+  virtual.delete(router);
+  const directHops = new Set([...skillIds, ...virtual]);
+  for (const id of chainIds) {
+    if (reserved.has(id)) errors.push(`chain id ${id} 为保留 id`);
+    if (directHops.has(id)) errors.push(`chain id ${id} 与直接 hop id 碰撞`);
+  }
+  for (const scenario of cli.scenarios ?? []) {
+    const name = scenario?.id ?? '?';
+    if (!scenario?.label || !Array.isArray(scenario?.signals)) errors.push(`cli.scenarios.${name} 缺少 label 或 signals`);
+    if (scenario?.category !== '短路型' && (typeof scenario?.signal !== 'string' || scenario.signal.trim() === '')) {
+      errors.push(`cli.scenarios.${name} signal 必须为非空字符串`);
+    }
+    if (scenario?.category === '短路型' && scenario?.route_to !== 'skip') {
+      errors.push(`cli.scenarios.${name} 短路型必须 route_to: skip`);
+    }
+    if (scenario?.route_to === 'skip' && scenario?.category !== '短路型') {
+      errors.push(`cli.scenarios.${name} route_to: skip 仅允许短路型`);
+    }
+    if (scenario?.route_to !== 'skip' && !directHops.has(scenario?.route_to) && !chainIds.has(scenario?.route_to)) {
+      errors.push(`cli.scenarios.${name} route_to ${String(scenario?.route_to)} 未声明`);
     }
   }
 
@@ -268,6 +283,7 @@ export function loadTopology(filePath) {
   // extends 展开须在 schema 校验之前：派生文件可只写 extends + 扩展，展开后才满足强制段
   try {
     data = expandExtends(data, dirname(activePath));
+    data = upconvertLegacy(data);
   } catch (e) {
     return {
       ok: false,

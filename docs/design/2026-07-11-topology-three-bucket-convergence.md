@@ -231,9 +231,10 @@ cli:
 ## 迁移与验收
 
 - **末态硬切、过程兼容**：迁移期允许加法式 upconvert 垫片保证每次提交全绿；base/example 翻成双桶后垫片变为 no-op；最终任务删除垫片及全部旧键读取分支。末态不兼容旧根段。
-- upconvert 按旧键存在性逐桶补齐，不因只出现 `skills` 或只出现 `cli` 就整体早退：有旧 `nodes` 且缺 `skills` 才补 skills；有旧 CLI 编排键且缺 `cli` 才补 cli；纯新结构不改写。
-- upconvert 必须消化 legacy `scenarios[].chain`：长度大于 1 时在 `cli.flow.chains` 追加确定性临时链 id（如 `legacy-scenario-<scenario.id>`），并把场景 `route_to` 改指该链；长度为 1 时直接以该 hop 作为 `route_to`。这样新 resolve 停读 `scenario.chain` 后，真实数据翻转前仍保持多跳行为。临时链在真实 base/example 翻转时替换为正式命名链，最终不得残留 `legacy-scenario-*`。
-- 在正式双桶 `mergeTopology` 落地前，旧 merge 可能丢弃每层 parse 后补出的双桶字段；过渡期 `loadTopology` 须在完整 extends 展开结束后再次 upconvert，再做 schema 校验。正式 merge 仍须覆盖字符串/数组 extends 与 diamond；最终随垫片一起删除末端 upconvert 接线。
+- upconvert 按 legacy 键存在性逐桶刷新，不因已有 `skills` 或 `cli` 就整体早退：只要存在旧 `nodes`，就以它及 `human_gates` 为阶段性权威重新派生 `skills`；只要存在任一旧 CLI 编排键，就以旧编排字段为阶段性权威重新派生 `cli`。这样尚未迁移的 config 命令修改旧字段后不会被 stale 双桶镜像遮蔽。完全无 legacy 键的纯新结构严格 no-op；legacy 输入未变化时重复刷新幂等。最终任务删除垫片及旧键后，该阶段性权威规则随之消失。
+- upconvert 必须消化 legacy `scenarios[].chain`：长度大于 1 时在 `cli.flow.chains` 追加确定性临时链 id（如 `legacy-scenario-<scenario.id>`），并把场景 `route_to` 改指该链；长度为 1 时直接以该 hop 作为 `route_to`。若目标临时链 id 已存在且 hops 完全相同则复用；若 hops 不同则从 `-2` 起递增选择首个未占用后缀，并让 `route_to` 指向新 id，绝不静默复用错误 hops。这样新 resolve 停读 `scenario.chain` 后，真实数据翻转前仍保持多跳行为。临时链在真实 base/example 翻转时替换为正式命名链，最终不得残留 `legacy-scenario-*`。
+- 在正式双桶 `mergeTopology` 落地前，旧 merge 可能丢弃每层 parse 后补出的双桶字段；过渡期 `loadTopology` 须在完整 extends 展开结束后再次 upconvert，再做 schema 校验。`validateTopologySchema(data)` 也须先生成一次非递归 upconvert 兼容视图再校验，使尚未迁移的 config 命令可直接提交原始旧结构，并能校验其刚修改的旧字段。正式 merge 仍须覆盖字符串/数组 extends 与 diamond；最终随垫片一起删除末端 upconvert 接线。
+- Task 1 可在旧 `mergeTopology` 中加入最小双桶保留合并作为 Task 3 的前置垫片，但范围仅限保证 `skills/cli` buckets、extends list/diamond 与 `legacy-scenario-*` 临时链在展开中不丢失；`skills.kind` 冲突、gates 治理锁及完整双桶合并语义仍由 Task 3 实现和验收，不得在 Task 1 宣称完成。
 - 验收门：`node cli/kb-cli.mjs render` 成功，随后 `node cli/kb-check-topology.mjs` 确认生成物与 topology 同步，最后 `pnpm run check` 全绿。人工 diff 只评审生成物的等价迁移，不以整个工作树必须干净作为验收前提。
 - 行为回归重点：将 13 个路由场景 + 6 个短路判据全部纳入确定性 fixture，对迁移前后的 `route_to`、`chain_template`、短路结论逐条对拍；其中必须覆盖虚拟节点直达 `solution-comparison → external-sources`，以及 skill/chain 与 `skip`、`skills`、动态 `cli.router` 值的碰撞负例。
 
