@@ -561,6 +561,36 @@ try {
   ok('validateTopologyExtended edges 合法性逐边自排除');
 } catch (e) { bad('validateTopologyExtended edges per-edge self-exclusion', e); }
 
+// N+17b. edges 自排除须按内容 key（from|to|kind）而非对象引用比较：两条内容完全相同、
+// 指向同一未知端点的重复坏边，不得因「排除单个引用后另一条仍在扫描集里」而互相担保逃过校验。
+// （chains 侧按 id 排除已堵住该漏洞的对称场景，edges 侧此前仍靠对象引用排除，留了这个口子。）
+try {
+  const bucketOnly = {
+    version: 2,
+    skills: {
+      'kb-recall': { kind: 'skill', ref: 'kb-recall', responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [] },
+    },
+    cli: {
+      router: 'kb-routing',
+      flow: {
+        // 两条内容完全相同的坏边，均指向未知端点 kb-bogus。
+        graph: [
+          { from: 'kb-recall', to: 'kb-bogus', kind: 'handoff' },
+          { from: 'kb-recall', to: 'kb-bogus', kind: 'handoff' },
+        ],
+        chains: [],
+      },
+      scenarios: [],
+    },
+  };
+  const errors = validateTopologyExtended(bucketOnly);
+  assert.ok(
+    errors.some((e) => e.includes('edges') && e.includes('kb-bogus') && e.includes('未知成员')),
+    '重复坏边不得互相担保绕过未知端点校验（自排除须按内容 key 而非对象引用）',
+  );
+  ok('validateTopologyExtended edges 重复坏边不得互相担保绕过校验');
+} catch (e) { bad('validateTopologyExtended edges duplicate bad edges', e); }
+
 // N+18. Task 5 Step3 护栏：直接 parse 原始 .kb-topology.base.yaml / .kb-topology.example.yaml
 // （不走 extends 展开），断言末态根键与禁止旧结构残留。
 try {

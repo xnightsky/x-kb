@@ -57,7 +57,7 @@ x-kb render --stdout   # 只打印，不写盘（调试/查看）
 
 ## `resolve` — 场景特征确定性匹配
 
-`resolve` 根据 `topology.yaml` 里的 `scenarios` 和 `l0_short_circuit` 做规则级匹配，无命中时输出 `留白：交 AI 判断`。
+`resolve` 根据 `topology.yaml` 里的 `scenarios` 做规则级匹配（含 `category: 短路型` 的短路判据项，`l0_short_circuit` 顶层段已废除、并入 scenarios），无命中时输出 `留白：交 AI 判断`。
 
 ```bash
 x-kb resolve --text "拆分任务步骤"

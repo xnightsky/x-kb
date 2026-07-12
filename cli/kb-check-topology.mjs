@@ -142,7 +142,7 @@ export function reconcileTopology(topology, sources) {
     issues.push(`README 场景速查表行数异常: ${readmeScenarios.length}（期望 ${EXPECTED_SCENARIOS}）`);
   }
   if (topoScenarios.length !== EXPECTED_SCENARIOS) {
-    issues.push(`topology.scenarios 行数: ${topoScenarios.length}（期望 ${EXPECTED_SCENARIOS}）`);
+    issues.push(`cli.scenarios 行数: ${topoScenarios.length}（期望 ${EXPECTED_SCENARIOS}）`);
   }
   for (let i = 0; i < Math.min(readmeScenarios.length, topoScenarios.length); i++) {
     const r = readmeScenarios[i];
@@ -177,7 +177,7 @@ export function reconcileTopology(topology, sources) {
   const spectrumByNum = new Map(getSpectrumChainIds(topology).map((s) => [s.num, s.id]));
   for (const num of chainNums) {
     if (!spectrumByNum.has(num)) {
-      issues.push(`topology.chains 缺少链谱 ${num} 对应条目（source 须含「链谱 ${num}」）`);
+      issues.push(`cli.flow.chains 缺少链谱 ${num} 对应条目（source 须含「链谱 ${num}」）`);
     }
   }
 
