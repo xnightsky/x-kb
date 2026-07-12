@@ -6,6 +6,7 @@
 
 import { getMemberIds, getRouterId } from '../lib/kb-topology.mjs';
 import { getSpectrumChainIds, getL0Ids, getRequiredHumanGates } from '../domain/kb-topology-validate.mjs';
+import { getLinearChains } from '../domain/kb-topology-resolve.mjs';
 
 /** 非短路型（13 路由场景）过滤：meso/菜单类消费方只关心可路由场景，短路型另计（见 getL0Ids）。
  * @param {object} topology @returns {object[]} */
@@ -110,10 +111,9 @@ export function renderChainsMermaid(topology) {
   const spectrum = getSpectrumChainIds(topology);
   const spectrumNums = new Set(spectrum.map((s) => s.num));
   const lines = ['```mermaid', 'flowchart TB'];
-  for (const c of topology.cli?.flow?.chains ?? []) {
+  for (const c of getLinearChains(topology)) {
     const cid = mermaidId(c.id);
-    const m = String(c.source ?? '').match(/链谱\s+(\d+)/);
-    const label = m ? `链谱 ${m[1]} · ${c.name}` : c.name;
+    const label = typeof c.spectrum === 'number' ? `链谱 ${c.spectrum} · ${c.name}` : c.name;
     lines.push(`  subgraph ${cid}["${label}"]`);
     lines.push('    direction LR');
     const hops = c.hops ?? [];
