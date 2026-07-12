@@ -36,6 +36,7 @@ import { instantiateChainFromTopology, listChainIds } from '../cli/domain/kb-top
 import { buildChainsCatalog } from '../cli/commands/kb-topology-chains.mjs';
 
 import { runChainConfigCli, runNodeConfigCli } from '../cli/commands/kb-topology-config.mjs';
+import { runToggleCli } from '../cli/commands/kb-topology-toggle.mjs';
 import { runScenariosCli, runScenarioCli } from '../cli/commands/kb-topology-scenarios.mjs';
 import { runNodeCli } from '../cli/commands/kb-topology-run-node.mjs';
 import { runAttentionCli, ATTENTION_STALL_MS } from '../cli/commands/kb-topology-attention.mjs';
@@ -1572,6 +1573,78 @@ try {
   assert.ok(dirs.includes('kb-routing'));
   ok(`discoverSkillDirs 约定发现 ${dirs.length} 个 skill 目录`);
 } catch (e) { bad('discoverSkillDirs', e); }
+
+// 46) enable/disable round-trip：写运行时 cli.enable，不动 base
+{
+  const testName = 'toggle enable/disable round-trip';
+  try {
+    const dir = mkdtempSync(join(tmpdir(), 'kbtoggle-' + Date.now() + '-'));
+    const topo = join(dir, 'test-topology.yaml');
+    writeFileSync(topo, readFileSync(baseTopologyPath, 'utf-8'), 'utf-8');
+
+    const codeOff = runToggleCli(false, { topologyPath: topo });
+    assert.equal(codeOff, 0, 'disable 应返回 0');
+    assert.equal(parseTopology(topo).cli.enable, false, 'disable 后 cli.enable 应为 false');
+
+    const codeOn = runToggleCli(true, { topologyPath: topo });
+    assert.equal(codeOn, 0, 'enable 应返回 0');
+    assert.equal(parseTopology(topo).cli.enable, true, 'enable 后 cli.enable 应为 true');
+
+    rmSync(dir, { recursive: true, force: true });
+    ok(testName);
+  } catch (e) { bad(testName, e); }
+}
+
+// 47) toggle 幂等且结构保留：skills/flow.machines/scenarios 不变、头注释保留
+{
+  const testName = 'toggle preserves structure and comments';
+  try {
+    const dir = mkdtempSync(join(tmpdir(), 'kbtoggle-' + Date.now() + '-'));
+    const topo = join(dir, 'test-topology.yaml');
+    writeFileSync(topo, readFileSync(baseTopologyPath, 'utf-8'), 'utf-8');
+    const before = parseTopology(topo);
+
+    const code = runToggleCli(false, { topologyPath: topo });
+    assert.equal(code, 0);
+    const after = parseTopology(topo);
+
+    assert.deepEqual(Object.keys(after.skills).sort(), Object.keys(before.skills).sort(), 'skills 应不变');
+    assert.deepEqual(
+      after.cli.flow.machines.map((m) => m.id).sort(),
+      before.cli.flow.machines.map((m) => m.id).sort(),
+      'flow.machines 应不变',
+    );
+    assert.deepEqual(
+      after.cli.scenarios.map((s) => s.id).sort(),
+      before.cli.scenarios.map((s) => s.id).sort(),
+      'scenarios 应不变',
+    );
+
+    const text = readFileSync(topo, 'utf-8');
+    assert.match(text, /scenarios 顺序即匹配优先级/, '头注释应保留');
+
+    rmSync(dir, { recursive: true, force: true });
+    ok(testName);
+  } catch (e) { bad(testName, e); }
+}
+
+// 48) toggle 缺 cli 段 → 返回 1 且不写坏
+{
+  const testName = 'toggle rejects file missing cli section';
+  try {
+    const dir = mkdtempSync(join(tmpdir(), 'kbtoggle-' + Date.now() + '-'));
+    const topo = join(dir, 'test-topology.yaml');
+    const malformed = 'version: 2\nskills: {}\n';
+    writeFileSync(topo, malformed, 'utf-8');
+
+    const code = runToggleCli(true, { topologyPath: topo });
+    assert.notEqual(code, 0, '缺 cli 段应返回非零');
+    assert.equal(readFileSync(topo, 'utf-8'), malformed, '缺 cli 段不应写坏文件');
+
+    rmSync(dir, { recursive: true, force: true });
+    ok(testName);
+  } catch (e) { bad(testName, e); }
+}
 
 console.log(`\ncli test: ${pass} ok, ${fail} failed`);
 process.exit(fail > 0 ? 1 : 0);

@@ -30,7 +30,7 @@ const wantJson = rest.includes('--json');
 const filteredRest = rest.filter((a) => a !== '--json');
 
 if (!cmd || cmd === '--help' || cmd === '-h') {
-  console.log(`用法: x-kb <validate|render|flow|chains|chain|scenarios|scenario|run-node> [options]
+  console.log(`用法: x-kb <validate|render|flow|chains|chain|scenarios|scenario|run-node|enable|disable> [options]
 
   validate   拓扑 schema + 结构约束（无环/跳数/成员/闸门）
   render     .kb-topology.yaml → Mermaid 生成物（默认写 topology.render.output_dir 指定目录）
@@ -41,7 +41,9 @@ if (!cmd || cmd === '--help' || cmd === '-h') {
   scenarios  场景菜单（仅 id+label，省 token；供 hook 注入）
   scenario   按 id 精确取一个场景，吐编排链（每节点标注 kind 及披露/执行）
   run-node   执行族节点：以 shell 跑其 run 命令，输出结果与 pass/fail：以 shell 跑其 run 命令，输出结果与 pass/fail
-  attention   hook 载荷决策入口：空闲→场景菜单 / 有实例僵住→催办 pump（只读，不写 sync）`);
+  attention   hook 载荷决策入口：空闲→场景菜单 / 有实例僵住→催办 pump（只读，不写 sync）
+  enable     开启 KB 路由总闸（写运行时 cli.enable:true）
+  disable    关闭 KB 路由总闸（cli.enable:false → 不再召回场景）`);
   process.exit(0);
 }
 
@@ -107,5 +109,11 @@ if (cmd === 'attention') {
   process.exit(runAttentionCli(statusFiltered, { wantJson }));
 }
 
-console.error(`[kb-cli] 未知子命令: ${cmd}；可用: validate / render / flow / chains / chain / scenarios / scenario / run-node / attention`);
+if (cmd === 'enable' || cmd === 'disable') {
+  writeSyncMarker();
+  const { runToggleCli } = await import('./commands/kb-topology-toggle.mjs');
+  process.exit(runToggleCli(cmd === 'enable', {}));
+}
+
+console.error(`[kb-cli] 未知子命令: ${cmd}；可用: validate / render / flow / chains / chain / scenarios / scenario / run-node / attention / enable / disable`);
 process.exit(1);
