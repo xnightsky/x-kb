@@ -12,7 +12,7 @@ import { readFileSync, writeFileSync, mkdtempSync, rmSync, existsSync, mkdirSync
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseTopology, validateTopologySchema, baseTopologyPath, getRouterId } from '../cli/lib/kb-topology.mjs';
+import { parseTopology, validateTopologySchema, baseTopologyPath, getRouterId, isKbEnabled } from '../cli/lib/kb-topology.mjs';
 import {
   validateTopologyExtended,
   MAX_MACHINE_STATES,
@@ -1589,6 +1589,34 @@ try {
     const codeOn = runToggleCli(true, { topologyPath: topo });
     assert.equal(codeOn, 0, 'enable 应返回 0');
     assert.equal(parseTopology(topo).cli.enable, true, 'enable 后 cli.enable 应为 true');
+
+    rmSync(dir, { recursive: true, force: true });
+    ok(testName);
+  } catch (e) { bad(testName, e); }
+}
+
+// 46b) toggle 作用于「真 extends 运行时文件」——load 展开后 cli.enable 反映（Critical 原始失败场景回归）
+// 回归：mergeCli 曾丢 cli.enable，致对 extends:base 的运行时文件 disable「假成功」失效。
+{
+  const testName = 'toggle on extends-based runtime file propagates cli.enable';
+  try {
+    const dir = mkdtempSync(join(tmpdir(), 'kbtoggle-ext-' + Date.now() + '-'));
+    const baseCopy = join(dir, 'base.yaml');
+    const runtime = join(dir, 'runtime.yaml');
+    writeFileSync(baseCopy, readFileSync(baseTopologyPath, 'utf-8'), 'utf-8');
+    // 运行时文件 = extends base + 只有增量（推荐的官方形态）
+    writeFileSync(runtime, 'extends: ./base.yaml\nversion: 2\nskills: {}\ncli:\n  flow:\n    machines: []\n  scenarios: []\n', 'utf-8');
+
+    const codeOff = runToggleCli(false, { topologyPath: runtime });
+    assert.equal(codeOff, 0, 'disable extends 运行时文件应返回 0');
+    // 关键：经 extends 展开后 cli.enable 仍为 false（旧 mergeCli 会丢成 undefined）
+    assert.equal(parseTopology(runtime).cli.enable, false, 'extends 展开后 cli.enable 应反映 false');
+    assert.equal(isKbEnabled(parseTopology(runtime)), false, 'isKbEnabled 应为 false');
+
+    const codeOn = runToggleCli(true, { topologyPath: runtime });
+    assert.equal(codeOn, 0, 'enable extends 运行时文件应返回 0');
+    assert.equal(parseTopology(runtime).cli.enable, true, 'extends 展开后 cli.enable 应反映 true');
+    assert.equal(isKbEnabled(parseTopology(runtime)), true, 'isKbEnabled 应为 true');
 
     rmSync(dir, { recursive: true, force: true });
     ok(testName);
