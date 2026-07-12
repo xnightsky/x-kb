@@ -29,6 +29,7 @@ import {
   getSpectrumChainIds,
   getL0Ids,
   getRequiredHumanGates,
+  MAX_MACHINES,
 } from '../cli/domain/kb-topology-validate.mjs';
 import { getLinearChains } from '../cli/domain/kb-topology-resolve.mjs';
 import { readFileSync } from 'node:fs';
@@ -757,6 +758,47 @@ try {
   ok('validateTopologySchema machines id 撞保留 id 报错');
 } catch (e) { bad('machine id reserved', e); }
 
+// N+28b. machine id 撞已注册 skill id（直接 hop）报碰撞
+try {
+  const errors = validateTopologySchema({
+    version: 2,
+    skills: {
+      'kb-recall': { kind: 'skill', ref: 'kb-recall', responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [] },
+    },
+    cli: {
+      router: 'router',
+      flow: { machines: [{ id: 'kb-recall', initial: 'a', states: { a: { final: true } } }] },
+      scenarios: [],
+    },
+  });
+  assert.ok(errors.some((e) => e.includes('碰撞')));
+  ok('validateTopologySchema machine id 撞已注册 skill id 报碰撞');
+} catch (e) { bad('machine id collide skill', e); }
+
+// N+28c. machine id 撞虚拟节点 id（另一 machine 的无-node state key）报碰撞
+try {
+  const errors = validateTopologySchema({
+    version: 2,
+    skills: {},
+    cli: {
+      router: 'router',
+      flow: {
+        machines: [
+          { id: 'external-sources', initial: 'a', states: { a: { final: true } } },
+          {
+            id: 'other-machine',
+            initial: 'external-sources',
+            states: { 'external-sources': { next: 'end' }, end: { final: true } },
+          },
+        ],
+      },
+      scenarios: [],
+    },
+  });
+  assert.ok(errors.some((e) => e.includes('碰撞')));
+  ok('validateTopologySchema machine id 撞虚拟节点 id 报碰撞');
+} catch (e) { bad('machine id collide virtual node', e); }
+
 // N+29. 两 machine id 重复报错
 try {
   const errors = validateTopologySchema({
@@ -1035,6 +1077,24 @@ try {
   assert.ok(badErrors.some((e) => e.includes('未知节点')), badErrors.join('; '));
   ok('validateTopologyExtended 别名 state effective node 合法通过、未知报错');
 } catch (e) { bad('validateTopologyExtended alias state', e); }
+
+// N+44. validateTopologyExtended machines 条目数超过硬上限 MAX_MACHINES（50）报错
+try {
+  const machines = [];
+  for (let i = 0; i <= MAX_MACHINES; i++) {
+    machines.push({ id: `m${i}`, initial: 'kb-recall', states: { 'kb-recall': { final: true } } });
+  }
+  const data = {
+    version: 2,
+    skills: {
+      'kb-recall': { kind: 'skill', ref: 'kb-recall', responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [] },
+    },
+    cli: { router: 'kb-routing', flow: { machines }, scenarios: [] },
+  };
+  const errors = validateTopologyExtended(data);
+  assert.ok(errors.some((e) => e.includes('超过硬上限 50')), errors.join('; '));
+  ok('validateTopologyExtended machines 条目数超过硬上限 50 报错');
+} catch (e) { bad('machines max count', e); }
 
 console.log(`\ntopology test: ${pass} ok, ${fail} failed`);
 process.exit(fail > 0 ? 1 : 0);

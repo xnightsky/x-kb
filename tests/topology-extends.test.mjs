@@ -100,6 +100,18 @@ try {
   ok('cli.flow.machines 同 id 整体替换');
 } catch (e) { bad('cli flow machines', e); }
 
+// 6b. cli.flow.machines 新 id 追加合并（非替换）：base m1 + derived 不同 id m2 → 合并后两者并存
+try {
+  const base = {
+    version: 2, skills: {},
+    cli: { router: 'r', flow: { graph: [], machines: [{ id: 'm1', initial: 'a', states: { a: { next: 'b' }, b: { final: true } } }] }, scenarios: [] },
+  };
+  const derived = { cli: { flow: { machines: [{ id: 'm2', initial: 'x', states: { x: { final: true } } }] } } };
+  const { data } = mergeTopology(base, derived);
+  assert.deepEqual(data.cli.flow.machines.map((m) => m.id).sort(), ['m1', 'm2'], '新 id 追加，非替换 base 原有 m1');
+  ok('cli.flow.machines 新 id 追加合并（base m1 + derived m2 并存）');
+} catch (e) { bad('cli flow machines new id append', e); }
+
 // 7. cli.scenarios 同 id → 整项替换
 try {
   const base = {

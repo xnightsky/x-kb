@@ -316,6 +316,15 @@ try {
   ok('resolveChainTemplate 别名 machine effective node 保真（重复节点不因 seen 误停）');
 } catch (e) { bad('resolveChainTemplate alias machine', e); }
 
+// 11j. 回边自环终止性：a↔b 无 final 回边环，seen 守 key 应在重访 a 处止步，不死循环/不爆栈
+try {
+  const fixture = {
+    cli: { flow: { machines: [{ id: 'm-cyc', initial: 'a', states: { a: { next: 'b' }, b: { next: 'a' } } }] } },
+  };
+  assert.deepEqual(resolveChainTemplate(fixture, 'm-cyc'), ['a', 'b']);
+  ok('resolveChainTemplate 回边自环终止（seen 守 key，不死循环/不爆栈）');
+} catch (e) { bad('resolveChainTemplate cycle termination', e); }
+
 // resolve 确定性场景/短路匹配（resolveRouting、matchScenarioBySignals、x-kb resolve、13+6 行为基线、
 // bucket-only 路由用例）已随「拆掉确定性预路由」整体删除：触发是 AI 经 kb-routing/SKILLS.md 的活，
 // CLI 不做确定性触发。仅保留命名链模板展开测试（见上方 resolveChainTemplate）。
@@ -462,6 +471,26 @@ try {
   assert.deepEqual(chain.hops, ['kb-recall', 'kb-websearch', 'kb-plan']);
   ok('edit 修改 hops');
 } catch (e) { bad('edit hops', e); }
+
+// 23b) add round-trip：重复 hop（同一 hop 在同一链内出现两次）端到端生成别名 state
+// （hopsToMachineFields 为第二次出现生成 `kb-recall-2: { node: kb-recall }`），
+// resolveChainTemplate 展开 effective node 序列须保真为 [kb-recall, kb-plan, kb-recall]。
+try {
+  const dir = mkdtempSync(join(tmpdir(), 'kbchain-' + Date.now() + '-'));
+  const topo = join(dir, 'test-topology.yaml');
+  const tempKbRoot = join(dir, 'kb-root');
+  writeFileSync(topo, readFileSync(baseTopologyPath, 'utf-8'), 'utf-8');
+  mkdirSync(join(tempKbRoot, 'skills-def', 'kb-routing', 'references'), { recursive: true });
+  const code = runChainConfigCli(
+    ['add', 'dup-flow', '--name', '重复演示', '--hops', 'kb-recall,kb-plan,kb-recall'],
+    { topologyPath: topo, kbRoot: tempKbRoot },
+  );
+  assert.equal(code, 0);
+  const updated = parseTopology(topo);
+  assert.deepEqual(resolveChainTemplate(updated, 'dup-flow'), ['kb-recall', 'kb-plan', 'kb-recall']);
+  rmSync(dir, { recursive: true, force: true });
+  ok('add round-trip 重复 hop 端到端生成别名保真');
+} catch (e) { bad('add round-trip duplicate hop alias', e); }
 
 // 24) 负例：add 单跳 → 返回 1 且临时拓扑文件字节不变；add 重复 id（spike）→ 返回 1
 try {
