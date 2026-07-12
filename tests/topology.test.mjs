@@ -383,14 +383,14 @@ try {
     assert.equal(single.ok, true, single.errors.join('; '));
     assert.deepEqual(Object.keys(single.data.skills).sort(), ['root', 'single']);
     assert.equal(single.data.cli.router, 'router');
-    assert.deepEqual(single.data.cli.flow, { graph: [], machines: [] });
+    assert.deepEqual(single.data.cli.flow, { machines: [] });
     assert.deepEqual(single.data.cli.scenarios, []);
     for (const key of ['nodes', 'edges', 'scenarios']) assert.equal(key in single.data, false);
     const diamond = loadTopology(join(dir, 'diamond.yaml'));
     assert.equal(diamond.ok, true, diamond.errors.join('; '));
     assert.deepEqual(Object.keys(diamond.data.skills).sort(), ['leaf', 'left', 'right', 'root']);
     assert.equal(diamond.data.cli.router, 'router');
-    assert.deepEqual(diamond.data.cli.flow, { graph: [], machines: [] });
+    assert.deepEqual(diamond.data.cli.flow, { machines: [] });
     assert.deepEqual(diamond.data.cli.scenarios, []);
   } finally { rmSync(dir, { recursive: true, force: true }); }
   ok('loadTopology 纯双桶 single/list/diamond 不制造 legacy 键');

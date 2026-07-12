@@ -118,13 +118,11 @@ function mergeScenarios(base = [], derived = []) {
 
 /**
  * `cli` 桶合并：禁止整体 spread 覆盖，逐子段分别合并——
- * `router` 标量派生覆盖；`render` 对象浅合并；`flow.graph`/`flow.machines` 按键 upsert；
+ * `router` 标量派生覆盖；`render` 对象浅合并；`flow.machines` 按键 upsert；
  * `scenarios` 同 id 整项替换、新 id 追加末尾。
  */
 function mergeCli(base = {}, derived = {}) {
-  const flow = {
-    graph: mergeKeyedList(base.flow?.graph, derived.flow?.graph, (e) => `${e.from}|${e.to}|${e.kind}`),
-  };
+  const flow = {};
   // 仅当 base 或 derived 任一方实际声明了 machines 才产出该键，
   // 避免在两侧皆无 machines 时给 flow 平白添出一个空数组键（破坏既有 deepEqual 断言）。
   if (Array.isArray(base.flow?.machines) || Array.isArray(derived.flow?.machines)) {

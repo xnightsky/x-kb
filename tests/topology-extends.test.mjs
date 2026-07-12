@@ -16,7 +16,7 @@ try {
   const base = {
     version: 2,
     skills: { a: { kind: 'skill', ref: 'a', io: 'read-only', entry_signals: ['x', 'y'], sub_modes: ['m1'] } },
-    cli: { router: 'kb-routing', flow: { graph: [], machines: [] }, scenarios: [] },
+    cli: { router: 'kb-routing', flow: { machines: [] }, scenarios: [] },
   };
   const derived = {
     skills: {
@@ -38,7 +38,7 @@ try {
   const base = {
     version: 2,
     skills: { a: { kind: 'skill', ref: 'a', io: 'read-only' } },
-    cli: { router: 'kb-routing', flow: { graph: [], machines: [] }, scenarios: [] },
+    cli: { router: 'kb-routing', flow: { machines: [] }, scenarios: [] },
   };
   const derived = { skills: { a: { kind: 'prompt', payload: 'x' } } };
   const { errors } = mergeTopology(base, derived);
@@ -51,7 +51,7 @@ try {
   const base = {
     version: 2,
     skills: { a: { kind: 'prompt', payload: 'hi' } },
-    cli: { router: 'kb-routing', flow: { graph: [], machines: [] }, scenarios: [] },
+    cli: { router: 'kb-routing', flow: { machines: [] }, scenarios: [] },
   };
   const derived = { skills: { a: { kind: 'prompt', path: 'skills-def/a/SKILLS.md' } } };
   const { data, errors } = mergeTopology(base, derived);
@@ -65,33 +65,21 @@ try {
 try {
   const base = {
     version: 2, skills: {},
-    cli: { router: 'kb-routing', render: { output_dir: 'a/b' }, flow: { graph: [], machines: [] }, scenarios: [] },
+    cli: { router: 'kb-routing', render: { output_dir: 'a/b' }, flow: { machines: [] }, scenarios: [] },
   };
   const derived = { cli: { router: 'kb-routing-2', render: { output_dir: 'c/d' } } };
   const { data } = mergeTopology(base, derived);
   assert.equal(data.cli.router, 'kb-routing-2', 'router 覆盖');
   assert.equal(data.cli.render.output_dir, 'c/d', 'render 覆盖');
-  assert.deepEqual(data.cli.flow, { graph: [], machines: [] }, 'flow 未被 derived 缺省清空');
+  assert.deepEqual(data.cli.flow, { machines: [] }, 'flow 未被 derived 缺省清空');
   ok('cli.router/render 覆盖');
 } catch (e) { bad('cli router/render', e); }
-
-// 5. cli.flow.graph 去重（同 from|to|kind 去重，新增追加）
-try {
-  const base = {
-    version: 2, skills: {},
-    cli: { router: 'r', flow: { graph: [{ from: 'a', to: 'b', kind: 'handoff' }], machines: [] }, scenarios: [] },
-  };
-  const derived = { cli: { flow: { graph: [{ from: 'a', to: 'b', kind: 'handoff' }, { from: 'c', to: 'd', kind: 'dispatch' }] } } };
-  const { data } = mergeTopology(base, derived);
-  assert.equal(data.cli.flow.graph.length, 2, '同边去重，新边追加');
-  ok('cli.flow.graph 去重');
-} catch (e) { bad('cli flow graph', e); }
 
 // 6. cli.flow.machines 同 id → states/initial 整体替换
 try {
   const base = {
     version: 2, skills: {},
-    cli: { router: 'r', flow: { graph: [], machines: [{ id: 'm1', initial: 'a', states: { a: { next: 'b' }, b: { final: true } } }] }, scenarios: [] },
+    cli: { router: 'r', flow: { machines: [{ id: 'm1', initial: 'a', states: { a: { next: 'b' }, b: { final: true } } }] }, scenarios: [] },
   };
   const derived = { cli: { flow: { machines: [{ id: 'm1', initial: 'x', states: { x: { final: true } } }] } } };
   const { data } = mergeTopology(base, derived);
@@ -104,7 +92,7 @@ try {
 try {
   const base = {
     version: 2, skills: {},
-    cli: { router: 'r', flow: { graph: [], machines: [{ id: 'm1', initial: 'a', states: { a: { next: 'b' }, b: { final: true } } }] }, scenarios: [] },
+    cli: { router: 'r', flow: { machines: [{ id: 'm1', initial: 'a', states: { a: { next: 'b' }, b: { final: true } } }] }, scenarios: [] },
   };
   const derived = { cli: { flow: { machines: [{ id: 'm2', initial: 'x', states: { x: { final: true } } }] } } };
   const { data } = mergeTopology(base, derived);
@@ -117,7 +105,7 @@ try {
   const base = {
     version: 2, skills: {},
     cli: {
-      router: 'r', flow: { graph: [], machines: [] },
+      router: 'r', flow: { machines: [] },
       scenarios: [{ id: 's1', label: 'x', signal: 'a', signals: ['a'], route_to: 'skip' }],
     },
   };
@@ -138,7 +126,7 @@ try {
         gates: [{ sub_mode: 'p1', enforce: 'soft', note: 'n1' }],
       },
     },
-    cli: { router: 'r', flow: { graph: [], machines: [] }, scenarios: [] },
+    cli: { router: 'r', flow: { machines: [] }, scenarios: [] },
   };
   const derivedRedeclare = { skills: { s: { gates: [{ sub_mode: 'p1', enforce: 'hook', note: 'n2' }] } } };
   const { errors: e1 } = mergeTopology(base, derivedRedeclare);
@@ -155,10 +143,10 @@ try {
 // 9. skills.gates diamond 幂等豁免：共享祖先声明的 gate 经两条分支合并到同一 sub_mode，内容相同 → 静默 no-op，不报错、不重复
 try {
   const dir = mkdtempSync(join(tmpdir(), 'gate-diamond-'));
-  const g = 'version: 2\nskills:\n  shared:\n    kind: prompt\n    payload: shared-g\n    gates:\n      - sub_mode: execute\n        enforce: soft\n        note: shared gate from ancestor\ncli:\n  flow:\n    graph: []\n    machines: []\n  scenarios: []\n';
+  const g = 'version: 2\nskills:\n  shared:\n    kind: prompt\n    payload: shared-g\n    gates:\n      - sub_mode: execute\n        enforce: soft\n        note: shared gate from ancestor\ncli:\n  flow:\n    machines: []\n  scenarios: []\n';
   writeFileSync(join(dir, 'g.yaml'), g);
-  writeFileSync(join(dir, 'a2.yaml'), "extends: './g.yaml'\nversion: 2\nskills:\n  a:\n    kind: prompt\n    payload: from-a\ncli:\n  flow:\n    graph: []\n    machines: []\n  scenarios: []\n");
-  writeFileSync(join(dir, 'b2.yaml'), "extends: './g.yaml'\nversion: 2\nskills:\n  b:\n    kind: prompt\n    payload: from-b\ncli:\n  flow:\n    graph: []\n    machines: []\n  scenarios: []\n");
+  writeFileSync(join(dir, 'a2.yaml'), "extends: './g.yaml'\nversion: 2\nskills:\n  a:\n    kind: prompt\n    payload: from-a\ncli:\n  flow:\n    machines: []\n  scenarios: []\n");
+  writeFileSync(join(dir, 'b2.yaml'), "extends: './g.yaml'\nversion: 2\nskills:\n  b:\n    kind: prompt\n    payload: from-b\ncli:\n  flow:\n    machines: []\n  scenarios: []\n");
   const dia = expandExtends({ extends: ['./a2.yaml', './b2.yaml'] }, dir);
   assert.ok(dia.skills.shared && dia.skills.a && dia.skills.b, 'diamond 合并含共同祖先与两支');
   assert.equal(dia.skills.shared.gates.length, 1, '共享祖先 gate 经两条分支到达，幂等去重不重复');
@@ -170,10 +158,10 @@ try {
 // 10. skills.gates 真实冲突仍报错：两条独立分支各自对同一新 sub_mode 声明不同内容的 gate（非共同祖先继承）
 try {
   const dir = mkdtempSync(join(tmpdir(), 'gate-conflict-'));
-  const gg = 'version: 2\nskills:\n  shared:\n    kind: prompt\n    payload: shared-gg\ncli:\n  flow:\n    graph: []\n    machines: []\n  scenarios: []\n';
+  const gg = 'version: 2\nskills:\n  shared:\n    kind: prompt\n    payload: shared-gg\ncli:\n  flow:\n    machines: []\n  scenarios: []\n';
   writeFileSync(join(dir, 'gg.yaml'), gg);
-  writeFileSync(join(dir, 'aa2.yaml'), "extends: './gg.yaml'\nversion: 2\nskills:\n  shared:\n    gates:\n      - sub_mode: review\n        enforce: soft\n        note: n1\ncli:\n  flow:\n    graph: []\n    machines: []\n  scenarios: []\n");
-  writeFileSync(join(dir, 'bb2.yaml'), "extends: './gg.yaml'\nversion: 2\nskills:\n  shared:\n    gates:\n      - sub_mode: review\n        enforce: hook\n        note: n2\ncli:\n  flow:\n    graph: []\n    machines: []\n  scenarios: []\n");
+  writeFileSync(join(dir, 'aa2.yaml'), "extends: './gg.yaml'\nversion: 2\nskills:\n  shared:\n    gates:\n      - sub_mode: review\n        enforce: soft\n        note: n1\ncli:\n  flow:\n    machines: []\n  scenarios: []\n");
+  writeFileSync(join(dir, 'bb2.yaml'), "extends: './gg.yaml'\nversion: 2\nskills:\n  shared:\n    gates:\n      - sub_mode: review\n        enforce: hook\n        note: n2\ncli:\n  flow:\n    machines: []\n  scenarios: []\n");
   assert.throws(() => expandExtends({ extends: ['./aa2.yaml', './bb2.yaml'] }, dir), /review/, '同 sub_mode 不同内容仍报治理锁冲突');
   rmSync(dir, { recursive: true, force: true });
   ok('skills.gates 真实冲突仍报错（幂等豁免未放行真冲突）');
@@ -183,7 +171,7 @@ try {
 try {
   const dir = mkdtempSync(join(tmpdir(), 'ext-'));
   writeFileSync(join(dir, 'base.yaml'),
-    'version: 2\nskills:\n  a:\n    kind: skill\n    ref: a\n    io: read-only\ncli:\n  flow: { graph: [], machines: [] }\n  scenarios: []\n');
+    'version: 2\nskills:\n  a:\n    kind: skill\n    ref: a\n    io: read-only\ncli:\n  flow: { machines: [] }\n  scenarios: []\n');
   const derived = { extends: './base.yaml', skills: { b: { kind: 'prompt', payload: 'hi' } } };
   const expanded = expandExtends(derived, dir);
   assert.ok(expanded.skills.a && expanded.skills.b, '含 base.a 与 derived.b');
@@ -199,7 +187,7 @@ try {
 try {
   const dir = mkdtempSync(join(tmpdir(), 'extlist-'));
   const mkBase = (extra) =>
-    `version: 2\nskills:\n${extra}cli:\n  flow: { graph: [], machines: [] }\n  scenarios: []\n`;
+    `version: 2\nskills:\n${extra}cli:\n  flow: { machines: [] }\n  scenarios: []\n`;
   writeFileSync(join(dir, 'a.yaml'), mkBase('  a:\n    kind: prompt\n    payload: from-a\n  shared:\n    kind: prompt\n    payload: a-shared\n'));
   writeFileSync(join(dir, 'b.yaml'), mkBase('  b:\n    kind: prompt\n    payload: from-b\n  shared:\n    kind: prompt\n    payload: b-shared\n'));
   const derived = { extends: ['./a.yaml', './b.yaml'], skills: { c: { kind: 'prompt', payload: 'from-c' } } };
@@ -231,7 +219,7 @@ try {
 
 // 14. version 冲突报错
 try {
-  const base = { version: 2, skills: {}, cli: { router: 'r', flow: { graph: [], machines: [] }, scenarios: [] } };
+  const base = { version: 2, skills: {}, cli: { router: 'r', flow: { machines: [] }, scenarios: [] } };
   const { errors } = mergeTopology(base, { version: 3 });
   assert.ok(errors.some((e) => e.includes('version')), 'version 冲突报错');
   ok('version 冲突报错');
