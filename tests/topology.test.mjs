@@ -832,5 +832,164 @@ try {
   ok('validateTopologySchema cli.flow 两者皆缺报错');
 } catch (e) { bad('flow both missing', e); }
 
+// N+33. validateTopologyExtended machines 正例1：线性 machine（真实 member skill id）0 相关错误
+try {
+  const data = {
+    version: 2,
+    skills: {
+      'kb-recall': { kind: 'skill', ref: 'kb-recall', responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [] },
+      'kb-plan': { kind: 'skill', ref: 'kb-plan', responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [] },
+    },
+    cli: {
+      router: 'kb-routing',
+      flow: { machines: [{ id: 'm-linear', initial: 'kb-recall', states: { 'kb-recall': { next: 'kb-plan' }, 'kb-plan': { final: true } } }] },
+      scenarios: [{ id: 's', category: '任务型', label: 'test', signal: 'test', signals: ['test'], route_to: 'kb-recall' }],
+    },
+  };
+  const errors = validateTopologyExtended(data);
+  assert.equal(errors.length, 0, errors.join('; '));
+  ok('validateTopologyExtended machines 线性正例（真实 member id）0 错误');
+} catch (e) { bad('machines extended linear positive', e); }
+
+// N+34. 正例2：树 machine（root state 分支到不同 state，各以 final 收尾）
+try {
+  const data = {
+    version: 2,
+    skills: {},
+    cli: {
+      router: 'router',
+      flow: {
+        machines: [{
+          id: 'm-tree', initial: 'root-state',
+          states: {
+            'root-state': { branches: [{ when: 'a', next: 'leaf-a' }, { when: 'b', next: 'leaf-b' }] },
+            'leaf-a': { final: true },
+            'leaf-b': { final: true },
+          },
+        }],
+      },
+      scenarios: [],
+    },
+  };
+  const errors = validateTopologyExtended(data);
+  assert.equal(errors.length, 0, errors.join('; '));
+  ok('validateTopologyExtended machines 树正例（分支各自 final）0 错误');
+} catch (e) { bad('machines extended tree positive', e); }
+
+// N+35. 正例3：图 machine（含回边），有可达 final 不报错（回边合法，只在无可达 final 时才报）
+try {
+  const data = {
+    version: 2,
+    skills: {},
+    cli: {
+      router: 'router',
+      flow: {
+        machines: [{
+          id: 'm-graph', initial: 'start',
+          states: {
+            start: { branches: [{ when: 'go', next: 'mid' }] },
+            mid: { branches: [{ when: 'loop-back', next: 'start' }, { when: 'done', final: true }] },
+          },
+        }],
+      },
+      scenarios: [],
+    },
+  };
+  const errors = validateTopologyExtended(data);
+  assert.equal(errors.length, 0, errors.join('; '));
+  ok('validateTopologyExtended machines 图正例（回边合法，有可达 final）0 错误');
+} catch (e) { bad('machines extended graph positive with back edge', e); }
+
+// N+36. 负例：孤儿 state（未被任何转移指向）→ 不可达/孤儿
+try {
+  const data = {
+    version: 2,
+    skills: {},
+    cli: {
+      router: 'router',
+      flow: {
+        machines: [{
+          id: 'm-orphan', initial: 'start',
+          states: { start: { next: 'end' }, end: { final: true }, 'orphan-state': { final: true } },
+        }],
+      },
+      scenarios: [],
+    },
+  };
+  const errors = validateTopologyExtended(data);
+  assert.ok(errors.some((e) => e.includes('不可达') || e.includes('孤儿')), errors.join('; '));
+  ok('validateTopologyExtended machines 孤儿 state 报不可达');
+} catch (e) { bad('machines extended orphan', e); }
+
+// N+37. 负例：无出口环（a↔b 无 final）→ 无可达终点
+try {
+  const data = {
+    version: 2,
+    skills: {},
+    cli: {
+      router: 'router',
+      flow: { machines: [{ id: 'm-loop', initial: 'a', states: { a: { next: 'b' }, b: { next: 'a' } } }] },
+      scenarios: [],
+    },
+  };
+  const errors = validateTopologyExtended(data);
+  assert.ok(errors.some((e) => e.includes('无可达终点')), errors.join('; '));
+  ok('validateTopologyExtended machines 无出口环报无可达终点');
+} catch (e) { bad('machines extended no-exit loop', e); }
+
+// N+38. 负例：转移目标未声明 state
+try {
+  const data = {
+    version: 2,
+    skills: {},
+    cli: {
+      router: 'router',
+      flow: { machines: [{ id: 'm-undeclared', initial: 's1', states: { s1: { next: 'nowhere' } } }] },
+      scenarios: [],
+    },
+  };
+  const errors = validateTopologyExtended(data);
+  assert.ok(errors.some((e) => e.includes('转移目标未声明') && e.includes('nowhere')), errors.join('; '));
+  ok('validateTopologyExtended machines 转移目标未声明报错');
+} catch (e) { bad('machines extended undeclared target', e); }
+
+// N+39. 负例：state key 未知节点（kb- 前缀但非 skill 非他处虚拟）
+try {
+  const data = {
+    version: 2,
+    skills: {},
+    cli: {
+      router: 'router',
+      flow: { machines: [{ id: 'm-unknown', initial: 'start', states: { start: { next: 'kb-nonexistent' }, 'kb-nonexistent': { final: true } } }] },
+      scenarios: [],
+    },
+  };
+  const errors = validateTopologyExtended(data);
+  assert.ok(errors.some((e) => e.includes('未知节点') && e.includes('kb-nonexistent')), errors.join('; '));
+  ok('validateTopologyExtended machines state key 未知节点报错');
+} catch (e) { bad('machines extended unknown state key', e); }
+
+// N+40. 并存不回归：合法 chains 与合法 machines 同时存在，validateTopologyExtended 0 错误
+try {
+  const data = {
+    version: 2,
+    skills: {
+      'kb-recall': { kind: 'skill', ref: 'kb-recall', responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [] },
+      'kb-plan': { kind: 'skill', ref: 'kb-plan', responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [] },
+    },
+    cli: {
+      router: 'kb-routing',
+      flow: {
+        chains: [{ id: 'c1', hops: ['kb-recall', 'kb-plan'] }],
+        machines: [{ id: 'm1', initial: 'kb-recall', states: { 'kb-recall': { next: 'kb-plan' }, 'kb-plan': { final: true } } }],
+      },
+      scenarios: [{ id: 's', category: '任务型', label: 'test', signal: 'test', signals: ['test'], route_to: 'kb-recall' }],
+    },
+  };
+  const errors = validateTopologyExtended(data);
+  assert.equal(errors.length, 0, errors.join('; '));
+  ok('validateTopologyExtended chains 与 machines 并存 0 错误（无回归）');
+} catch (e) { bad('machines extended coexist with chains no regression', e); }
+
 console.log(`\ntopology test: ${pass} ok, ${fail} failed`);
 process.exit(fail > 0 ? 1 : 0);

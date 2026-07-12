@@ -17,6 +17,12 @@ export const MAX_CHAINS = 50;
 /** 链内相邻重复 hop 视为自环（禁止） */
 export const FORBID_ADJACENT_DUPLICATE_HOPS = true;
 
+/** machine 条目总数硬上限 */
+export const MAX_MACHINES = 50;
+
+/** 单 machine 状态数硬上限 */
+export const MAX_MACHINE_STATES = 30;
+
 /**
  * 判断 hop 是否为合法节点（成员 skill、调度器或已知虚拟节点）。
  *
@@ -78,6 +84,98 @@ export function validateTopologyExtended(data) {
         }
         if (FORBID_ADJACENT_DUPLICATE_HOPS && i > 0 && hops[i] === hops[i - 1]) {
           errors.push(`chains.${id} hops[${i}] 与前一跳相同（自环）: ${hop}`);
+        }
+      }
+    }
+  }
+
+  // machines（statechart）图语义校验：引用完整、可达性、终止性。与 chains 校验并存，互不干扰。
+  // schema 层（kb-topology.mjs validateTopologySchema）已保证结构形状（三态互斥、initial 存在、
+  // initial 是字符串等），本块只做「跑得通」层面的图语义检查。
+  const machines = cli.flow?.machines;
+  if (Array.isArray(machines)) {
+    if (machines.length > MAX_MACHINES) {
+      errors.push(`machines 条目数 ${machines.length} 超过硬上限 ${MAX_MACHINES}`);
+    }
+    for (const m of machines) {
+      const mid = m?.id ?? '?';
+      const states = m?.states;
+      if (!states || typeof states !== 'object') continue; // schema 层已报「states 必须是对象」
+
+      const stateKeys = Object.keys(states);
+      const keySet = new Set(stateKeys);
+
+      if (stateKeys.length > MAX_MACHINE_STATES) {
+        errors.push(`machines.${mid} 状态数 ${stateKeys.length} 超过硬上限 ${MAX_MACHINE_STATES}`);
+      }
+
+      // state key 节点合法性须逐 machine 自排除（同 chains 的逐链自排除套路，见上）：
+      // getVirtualNodes 会把本 machine 自己的 state key 也计入虚拟节点源，若直接拿它校验
+      // 同一批 state key，「未知节点」检测对被检对象恒真（自证清白）。只剔当前 machine 自己，
+      // 其它 machine/chain 声明的合法虚拟节点仍受信。
+      const machineVirtualSet = getVirtualNodes({
+        ...root,
+        cli: { ...cli, flow: { ...cli.flow, machines: machines.filter((o) => o.id !== m.id) } },
+      });
+      for (const key of stateKeys) {
+        if (!isValidHopNode(key, memberSet, machineVirtualSet)) {
+          errors.push(`machines.${mid} state ${key} 未知节点`);
+        }
+      }
+
+      // 收集转移边（next / branches[].next）；branches[].when 的真假由 AI 判分支，确定性层不评估。
+      const edges = [];
+      for (const [key, st] of Object.entries(states)) {
+        if (!st || typeof st !== 'object') continue;
+        if (typeof st.next === 'string') edges.push([key, st.next]);
+        if (Array.isArray(st.branches)) {
+          for (const b of st.branches) {
+            if (b && typeof b.next === 'string') edges.push([key, b.next]);
+          }
+        }
+      }
+
+      // 引用完整性：每个转移目标须是本 machine 已声明的 state。
+      for (const [, to] of edges) {
+        if (!keySet.has(to)) {
+          errors.push(`machines.${mid} 转移目标未声明 state: ${to}`);
+        }
+      }
+
+      // 可达性 + 终止性：仅当 initial 合法（字符串且在 states 中）时才做；非法 initial 已由 schema 报，
+      // 此处跳过避免重复噪音。回边合法（不因存在环报错），只在「无任何可达 final」时报无终点。
+      if (typeof m?.initial === 'string' && keySet.has(m.initial)) {
+        const adjacency = new Map();
+        for (const [from, to] of edges) {
+          if (!keySet.has(to)) continue; // 只走 keySet 内目标，未声明目标已在上面报过
+          if (!adjacency.has(from)) adjacency.set(from, []);
+          adjacency.get(from).push(to);
+        }
+        const seen = new Set();
+        const stack = [m.initial];
+        while (stack.length) {
+          const cur = stack.pop();
+          if (seen.has(cur)) continue;
+          seen.add(cur);
+          for (const next of adjacency.get(cur) ?? []) {
+            if (!seen.has(next)) stack.push(next);
+          }
+        }
+        for (const key of stateKeys) {
+          if (!seen.has(key)) {
+            errors.push(`machines.${mid} state ${key} 从 initial 不可达（孤儿）`);
+          }
+        }
+
+        const hasReachableFinal = [...seen].some((key) => {
+          const st = states[key];
+          if (!st || typeof st !== 'object') return false;
+          if (st.final === true) return true;
+          if (Array.isArray(st.branches)) return st.branches.some((b) => b?.final === true);
+          return false;
+        });
+        if (!hasReachableFinal) {
+          errors.push(`machines.${mid} 无可达终点（final）`);
         }
       }
     }
