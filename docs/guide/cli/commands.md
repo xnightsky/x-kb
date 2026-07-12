@@ -55,7 +55,7 @@ x-kb render --stdout   # 只打印，不写盘（调试/查看）
 | 命令 | 作用 |
 | --- | --- |
 | `start "<链>" [--as <名>]` | 手写链播种（逗号分隔，每项 `node` 或 `node:arg`，≥2 跳） |
-| `start --chain <id> [--as <名>]` | 从 `topology.yaml` 的 `chains` 实例化 |
+| `start --chain <id> [--as <名>]` | 从 `topology.yaml` 的 `machines`（线性路径）实例化 |
 | `next --on <名> --result "..."` | 当前跳标 done，推进到下一跳 |
 | `amend --on <名> "<新余链>"` | 替换 cursor 起的余链（保留已 done） |
 | `status --on <名>` | 只读重打印当前链路态 |
@@ -127,7 +127,9 @@ x-kb chain edit my-flow --name "改名后的链路" --hops "kb-recall,kb-plan"
 x-kb chain rm my-flow
 ```
 
-`--hops` 接受逗号分隔的短名，支持 `node:arg` 形式（如 `kb-recall:L3`）。修改后 `topology.yaml` 里的注释和格式会被尽量保留（基于 `yaml.parseDocument` 文档级编辑）。
+链谱在 `topology.yaml` 里以 `cli.flow.machines`（statechart）承载：一条"链"即一台**线性 machine**（`initial` + `states` 单 `next` 链、末跳 `final`）。`--hops` 接受逗号分隔的短名（≥2 跳），落盘时展开成线性 `states`；重复节点自动生成 `<node>-N` 别名 state（`node:` 指回原 skill）保真。修改后 `topology.yaml` 里的注释和格式会被尽量保留（基于 `yaml.parseDocument` 文档级编辑）。
+
+> **格式迁移提示**：编排层已从旧 `cli.flow.chains`/`hops` 切换为 `cli.flow.machines`/`states`（不兼容旧格式）。若你本机有旧 `chains` 格式的运行时 `.kb-topology.yaml`（含 `X_KB_CONFIG` 指向的文件），需手动迁为 `machines`，否则默认 `loadTopology()` 会报 `cli.flow.machines 必填`。
 
 节点配置类似：
 

@@ -4,6 +4,8 @@ date: 2026-07-10
 ---
 
 > **2026-07-10 落地**：base+example 分层、六段合并、展开后校验、对账真相源切 base、生成物真相源切 base（`kb-cli render` 无参默认渲染 base）。`extends` 已扩展为支持 `str | list[str]`（多 base 从左到右折叠合并，后者覆盖前者）。
+>
+> **⚠ 历史存档（2026-07-12 标注）**：本文 `chains`（`hops` 整体替换）合并样例以撰写时形态为准——编排层已经 **machines-only cutover** 切换为 `cli.flow.machines`/`states`（statechart，不兼容旧格式），`extends` 合并相应改为 `machines` 按 id upsert。末态见 `2026-07-12-nonlinear-orchestration-graph-native-flows.md`。
 
 # Topology `extends` yaml 继承机制 设计
 

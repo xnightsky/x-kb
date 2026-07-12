@@ -315,7 +315,7 @@ skills-def/kb/
 │   ├── domain/                  # 领域逻辑
 │   │   ├── kb-topology-validate.mjs  # topology 扩展校验（schema + 结构约束）
 │   │   ├── kb-topology-resolve.mjs   # 命名链模板展开（route_to → hops）
-│   │   ├── kb-topology-flow.mjs      # topology.cli.flow.chains → kb-flow 链字符串实例化
+│   │   ├── kb-topology-flow.mjs      # topology.cli.flow.machines（线性路径）→ kb-flow 链字符串实例化
 │   │   └── kb-flow.mjs               # 多跳链 reducer 状态机（内部库，入口为 kb-cli flow）
 │   ├── render/                  # 渲染层
 │   │   └── kb-topology-render.mjs    # topology.yaml → Mermaid 生成物

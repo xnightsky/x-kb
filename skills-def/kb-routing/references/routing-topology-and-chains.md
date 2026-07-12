@@ -41,7 +41,7 @@ CLI 驱动模式下，多跳链的流转可不靠 AI 记：调用方排出链后
 > 这是给 AI 的**参考谱**，不是强制流程：AI 可按自己的思路简化或改道（留白原则），但简化的前提是看过完整谱，且宣告随行。每条链都体现「KB→业务→KB→业务」嵌套——KB 不是前菜，固定业务动作（读源码/写实现/跑验证/修缺陷）应嵌在 KB 流程里循环穿插。
 > 场景全部是**通用范式**（动作类型层），不点名具体工件；图例：`◆业务` =非 KB 业务动作 · `↩` =再入 routing · `⏭/⛔` =源跳过/禁用 · `✋` =人批闸门
 >
-> **链谱 hop 序列（生成物）**：[`generated-chains.mmd.md`](generated-chains.mmd.md) — 完整叙事分支见各链原文注释；线性 hop 真相源为 `topology.yaml` `chains:`。
+> **链谱 hop 序列（生成物）**：[`generated-chains.mmd.md`](generated-chains.mmd.md) — 完整叙事分支见各链原文注释；线性 hop 真相源为 `topology.yaml` `cli.flow.machines`（statechart 线性 machine：`initial` + `states` 单 `next` 链，`resolveChainTemplate` 取其线性路径）。
 
 **链谱 1 · 接入第三方依赖/上游能力**（`third-party-integration`）
 

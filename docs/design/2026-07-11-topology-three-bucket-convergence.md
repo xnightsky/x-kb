@@ -5,7 +5,7 @@ date: 2026-07-11
 
 # Topology 根级收敛到 skills / cli 双桶设计
 
-> **⚠ 历史存档（2026-07-12 标注）**：本文聚焦「根级收敛为 skills/cli 双桶」这一维度；其 scenarios/flow 内部字段样例（`signals`/`sub_mode`/`default_depth`、`flow.graph`、`resolveRouting` 三态分发）以撰写时形态为准，其中部分已被后续 **L1**（拆确定性预路由）/ **L2**（删 `flow.graph`）删除，**勿照抄**。末态见 `2026-07-12-topology-l1-prune-deterministic-router.md` 与 `2026-07-12-nonlinear-orchestration-graph-native-flows.md`。
+> **⚠ 历史存档（2026-07-12 标注）**：本文聚焦「根级收敛为 skills/cli 双桶」这一维度；其 scenarios/flow 内部字段样例（`signals`/`sub_mode`/`default_depth`、`flow.graph`、`resolveRouting` 三态分发）以撰写时形态为准，其中部分已被后续 **L1**（拆确定性预路由）/ **L2**（删 `flow.graph`）/ **machines-only cutover**（`cli.flow.chains`/`hops` 整体切换为 statechart `cli.flow.machines`/`states`，不兼容旧格式）删除或取代，**勿照抄本文配置样例**。末态见 `2026-07-12-topology-l1-prune-deterministic-router.md` 与 `2026-07-12-nonlinear-orchestration-graph-native-flows.md`。
 
 > 动机来源：用户希望 `.kb-topology*.yaml` 的根级先表达职责边界，而不是平铺实现段。根级只保留文件元数据 `version`、可选继承元数据 `extends`，以及 `skills`（可执行节点注册表）与 `cli`（确定性编排数据）两个内容桶，消除重复维护面与退化字段。
 
