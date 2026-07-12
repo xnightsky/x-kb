@@ -244,6 +244,66 @@ try {
   ok('resolveChainTemplate 命名链展开 / 单跳 fallback');
 } catch (e) { bad('resolveChainTemplate', e); }
 
+// 11b. resolveChainTemplate 也认线性 machine（machines 优先，与 chains 并存）
+try {
+  const fixture = {
+    cli: {
+      flow: {
+        chains: [{ id: 'named-chain', hops: ['hop-a', 'hop-b'] }],
+        machines: [
+          { id: 'm-lin', initial: 'a', states: { a: { next: 'b' }, b: { next: 'c' }, c: { final: true } } },
+        ],
+      },
+    },
+  };
+  assert.deepEqual(resolveChainTemplate(fixture, 'm-lin'), ['a', 'b', 'c']);
+  // machines 与 chains 并存互不干扰：chains 用例仍命中
+  assert.deepEqual(resolveChainTemplate(fixture, 'named-chain'), ['hop-a', 'hop-b']);
+  ok('resolveChainTemplate 线性 machine 取链 / 与 chains 并存互不干扰');
+} catch (e) { bad('resolveChainTemplate machine linear', e); }
+
+// 11c. machines 优先于同 id chain（并存期）
+try {
+  const fixture = {
+    cli: {
+      flow: {
+        chains: [{ id: 'm-x', hops: ['chain-hop'] }],
+        machines: [
+          { id: 'm-x', initial: 'p', states: { p: { next: 'q' }, q: { final: true } } },
+        ],
+      },
+    },
+  };
+  assert.deepEqual(resolveChainTemplate(fixture, 'm-x'), ['p', 'q']);
+  ok('resolveChainTemplate machines 优先于同 id chain');
+} catch (e) { bad('resolveChainTemplate machines priority', e); }
+
+// 11d. 非线性 machine：遇分叉 branches state 即停，返回线性前缀（不评估 when、不选分支）
+try {
+  const fixture = {
+    cli: {
+      flow: {
+        machines: [
+          {
+            id: 'm-branch',
+            initial: 'a',
+            states: { a: { next: 'b' }, b: { branches: [{ when: 'x', final: true }] } },
+          },
+        ],
+      },
+    },
+  };
+  assert.deepEqual(resolveChainTemplate(fixture, 'm-branch'), ['a', 'b']);
+  ok('resolveChainTemplate 非线性 machine 遇分叉即止（线性前缀）');
+} catch (e) { bad('resolveChainTemplate machine branch prefix', e); }
+
+// 11e. 未命中 machines 与 chains：fallback 为 [routeTo]
+try {
+  const fixture = { cli: { flow: { chains: [{ id: 'named-chain', hops: ['hop-a', 'hop-b'] }] } } };
+  assert.deepEqual(resolveChainTemplate(fixture, 'zzz'), ['zzz']);
+  ok('resolveChainTemplate 未命中 machines/chains 单跳 fallback');
+} catch (e) { bad('resolveChainTemplate machine miss fallback', e); }
+
 // resolve 确定性场景/短路匹配（resolveRouting、matchScenarioBySignals、x-kb resolve、13+6 行为基线、
 // bucket-only 路由用例）已随「拆掉确定性预路由」整体删除：触发是 AI 经 kb-routing/SKILLS.md 的活，
 // CLI 不做确定性触发。仅保留命名链模板展开测试（见上方 resolveChainTemplate）。
