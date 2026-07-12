@@ -1,9 +1,9 @@
 ---
-status: draft
+status: implemented
 date: 2026-07-12
 research: ../research/2026-07-12-nonlinear-orchestration-state-mgmt-survey.md
 plan: ../plans/2026-07-12-nonlinear-orchestration-flows.md
-note: 本稿已按调研定论从自造的 `orchestrations`/`steps` 语法重写为 statechart 对齐的 `flow.machines`，解掉「设计稿 vs 计划」的内部不一致。开放决策 D1/D2/D3 归口计划 Task 0.1，本稿按其推荐默认成文。
+note: 本稿已按调研定论从自造的 `orchestrations`/`steps` 语法重写为 statechart 对齐的 `flow.machines`，解掉「设计稿 vs 计划」的内部不一致。开放决策 D1/D2/D3 归口计划 Task 0.1，本稿按其推荐默认成文。**Phase 1 已实现落地（machines-only，chains 彻底删）**；实现期新增了 `node` 别名字段（见「要素定义 · state 的运行节点与别名」）——本稿已据实回填。
 ---
 
 # 非线性编排：statechart 对齐的 `flow.machines`（chain / tree / graph 归一）
@@ -66,8 +66,22 @@ flow:
 **要素定义**
 - `id` / `name`：同今。`spectrum`（可选整数）：显式化原 `source:"…链谱 N"` 的正则抠数字 hack。
 - `initial`：起始 state id（[SCXML initial](https://www.w3.org/TR/scxml/)）。
-- `states: { <skillId>: <state> }`：状态表，key 引用一个 skill 成员 id 或推导虚拟节点 id（如 `external-sources`）——**只引用、不重定义节点**（节点定义仍独立维护在 `skills` 注册表）。
-- state 三选一：`{ next: <id> }`（**单个**无条件后继，顺序推进；不用列表——kb-flow 单游标无并行，多路走 `branches`）∨ `{ branches: [{ when, next|final }] }`（分叉唯一入口）∨ `{ final: true }`（终点）。
+- `states: { <stateKey>: <state> }`：状态表。**key = 流程里的一个位置**（在此 machine 内唯一），它*运行*哪个节点由「运行节点」决定（见下）——**只引用、不重定义节点**（节点定义仍独立维护在 `skills` 注册表）。
+- state 三选一（转移形态）：`{ next: <stateKey> }`（**单个**无条件后继，顺序推进；不用列表——kb-flow 单游标无并行，多路走 `branches`）∨ `{ branches: [{ when, next|final }] }`（分叉唯一入口）∨ `{ final: true }`（终点）。**转移目标 `next`/`branch.next` 指向的是 state key（位置），不是节点 id。**
+
+**要素定义 · state 的运行节点与别名（`node`，实现期新增）**
+
+一个 state 是流程里的**位置**，它*运行*的 skill/虚拟节点由 **effective node = `state.node ?? key`** 决定（SCXML 里 `<state id>` 与它 `<invoke>` 的 actor 本就分离）：
+
+- **缺省**：不写 `node` 时，state key 本身即运行节点（`kb-recall: { next: … }` 就是「在 kb-recall 这一步」）。绝大多数 state 如此。
+- **别名（`node: <skillId>`，可选）**：当**同一节点要在一条链里出现在多个位置**时（statechart state key 须唯一），给重复的那次一个不同的 key + `node` 指回真实节点。例：`defect-remediation`（缺陷治理）是 `kb-recall→kb-websearch→kb-plan→business-fix→kb-plan`（计划→干活→再计划），第二次计划用别名 state：
+  ```yaml
+  kb-plan:      { next: business-fix }
+  business-fix: { next: kb-plan-reprise }
+  kb-plan-reprise: { node: kb-plan, final: true }   # 位置独立、运行的仍是 kb-plan
+  ```
+  `resolveChainTemplate`/`machineLinearPath` 展开时取 **effective node**（`kb-plan-reprise → kb-plan`），故线性化保真为原 5 跳含两次 kb-plan；而图的位置/转移/可达性/终止性全部按 **key** 判（两个 key 不同，不构成自环）。这也让「同一 skill 出现在树/图的多个决策位置」成为一等能力。
+- `node` 与 `next`/`branches`/`final` **正交**（不参与三态互斥），可选布尔外的校验只要求它是非空字符串且 effective node 合法。
 - `branches[].when`：**人/AI 可读的散文判据**，**不是确定性匹配器**——运行时 AI 读当前 state + 可选转移 + guard，自选一条并宣告。
 - **汇合**（多前驱→同一 state）自然发生：多个 state 的 `next`/`branch.next` 指向同一 state 即可。
 - 回边（`next`/`branch.next` 指向已声明 state）合法 = 再入环，与 kb-routing「再入是常态」一致。
@@ -113,7 +127,7 @@ AI 读上下文+可选 branches → 选一条 →      stepper 读 AI 的选择(
 
 图结构给确定性校验更实的着力点：
 - `initial` 存在且 ∈ `states`。
-- 每个 state key / `next` / `branch.next` 引用**已知** skill 成员、推导虚拟节点、或同 machine 内已声明 state；`final` 是终点。
+- 每个 state 的 **effective node（`node ?? key`）**须是**已知** skill 成员或推导虚拟节点；`next` / `branch.next` 须指向**同 machine 内已声明的 state key**；`final` 是终点。
 - **可达性**：所有 state 从 `initial` 可达（无孤儿）。
 - **终止性**：至少一条路径抵 `final`（防纯死环）；回边合法但不得构成「无出口环」。
 - state 是 `next`∨`branches`∨`final` 三者之一且互斥；`branches` 每条须非空 `when` + (`next`∨`final`)。
