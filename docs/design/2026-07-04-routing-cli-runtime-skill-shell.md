@@ -4,6 +4,8 @@ status: completed（2026-07-04 实施完成：645e35e → 65404ee 共 5 个实�
 date: 2026-07-04
 ---
 
+> **⚠ 历史存档（2026-07-12 标注）**：本文含 `--text` resolve 命中建议等描述——`resolveRouting`/`x-kb resolve`/命中建议已被 **L1** 删除（触发/场景匹配归 AI）。以当时形态为准，**勿照抄**。末态见 `2026-07-12-topology-l1-prune-deterministic-router.md`。
+
 > 承接 Phase 1/2：[`../plans/2026-07-03-routing-topology-phase1.md`](../plans/2026-07-03-routing-topology-phase1.md) / [`../plans/2026-07-03-routing-topology-phase2.md`](../plans/2026-07-03-routing-topology-phase2.md)。
 > 调研源：[`../research/routing-topology-dynamization.md`](../research/routing-topology-dynamization.md)；hook 侧痛点实证：[`2026-06-16-kb-routing-hook-resync-injection.md`](2026-06-16-kb-routing-hook-resync-injection.md)。
 

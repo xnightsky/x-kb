@@ -6,6 +6,8 @@ design: ../design/2026-07-11-topology-three-bucket-convergence.md
 
 # Topology skills / cli 双桶收敛 Implementation Plan
 
+> **⚠ 历史存档（2026-07-12 标注）**：本计划任务里的配置/伪代码样例（`sub_mode`、`scenario.route_to/chain`、`graph` 去重、`resolveRouting` 等）以当时形态为准，其中部分字段/逻辑已被后续 **L1**（拆确定性预路由）/ **L2**（删 `flow.graph`）删除，**勿照抄**。末态见 `../design/2026-07-12-topology-l1-prune-deterministic-router.md` 与 `../design/2026-07-12-nonlinear-orchestration-graph-native-flows.md`。
+
 > **For agentic workers:** REQUIRED: Use superpowers:subagent-driven-development (if subagents available) or superpowers:executing-plans to implement this plan. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 把 `.kb-topology*.yaml` 从平铺旧结构迁移为根级 `version / extends? / skills / cli`，删除重复镜像与退化字段，同时保持现有路由、渲染、对账和 CLI 行为不变。

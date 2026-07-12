@@ -235,7 +235,7 @@ node cli/kb-resolve.mjs plans
 | `kb-check-consistency.mjs` | `cli/` | 一致性检测:TODO.md 归档链接、plans/ status、superseded_by 指向 |
 | `kb-check-routing.mjs` | `cli/` | 路由结构静态校验:触发词互斥、子模式 fixture 覆盖、级联引用闭合 |
 | `kb-cli.mjs` | `cli/` | KB 路由 CLI 总入口:`validate/render/chains/flow/chain add|edit|rm`;`kb-flow` 已收编为内部 reducer 库,不再直调 |
-| `kb-topology-chains.mjs` | `cli/commands/` | 构建 `kb-cli chains` 运行时目录（链谱模板、成员、L0、活跃实例、命中建议） |
+| `kb-topology-chains.mjs` | `cli/commands/` | 构建 `kb-cli chains` 运行时目录（链谱模板、成员、L0、活跃实例） |
 | `kb-topology-config.mjs` | `cli/commands/` | `kb-cli chain add/edit/rm` 配置动词:写 topology.yaml→自动 validate→自动 render |
 
 ---
@@ -283,7 +283,7 @@ expected:
 | `docs/design/2026-05-29-kb-skill-v2.md` | v2 改版方案:子模式/深度协议/级联/路径变量化 |
 | `docs/subagent-replay-protocol.md` | 隔离子代理回放验证协议(被 kb-recall 引用) |
 | `docs/design/2026-06-09-recall-eval-migration.md` | 行为测试迁移 recall-eval(decision 具名裁决,取代 behavior-test.md) |
-| `docs/kb-cli-guide.md` | kb-cli 人类操作教程:路由目录、拓扑校验与渲染、场景匹配、flow 多跳链、独立脚本与 CI 接入 |
+| `docs/guide/cli/` | kb-cli 人类操作教程（quickstart/commands/internals/standalone/install）:路由目录、拓扑校验与渲染、flow 多跳链、独立脚本与 CI 接入 |
 
 ---
 

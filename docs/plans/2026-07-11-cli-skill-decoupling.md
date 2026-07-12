@@ -1,5 +1,7 @@
 # CLI ↔ Skill 解耦改造计划（opaque-id 防火墙落地）
 
+> **⚠ 历史存档（2026-07-12 标注）**：本计划的测试/代码样例含 `import { resolveRouting } from '../cli/domain/kb-topology-resolve.mjs'` 等——`resolveRouting` 已被 **L1** 删除，该 import 现在会失败；`nodes` 段亦已在双桶收敛中改名 `skills`。样例以当时形态为准，**勿照抄**。末态见 `../design/2026-07-12-topology-l1-prune-deterministic-router.md`。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 把 CLI 源码里所有 skill 名字面量/枚举/路径清出去，让 CLI 只经 topology 配置数据认识成员（opaque id），并补一条静态守卫锁死边界。

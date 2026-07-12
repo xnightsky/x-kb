@@ -5,6 +5,8 @@ date: 2026-07-09
 
 # prompt 支持 `path` 引用 + 废除 `kind: kb` — 实现计划
 
+> **⚠ 历史存档（2026-07-12 标注）**：本计划的 scenario 样例含 `signal/signals/route_to/chain/sub_mode/default_depth` 全字段及 `edges:` 锚点——其中 `signals/sub_mode/default_depth` 已被 **L1** 删除、`edges`/`flow.graph` 已被 **L2** 删除。样例以当时形态为准，**勿照抄**。末态见 `2026-07-12-topology-l1-prune-deterministic-router.md` 与 `2026-07-12-nonlinear-orchestration-graph-native-flows.md`。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 让 `kind: prompt` 除内联 `payload` 外可用 `path` 引用 MD 文件（片段化消费），并废除冗余的 `kind: kb`。
