@@ -1,5 +1,5 @@
 ---
-status: draft
+status: approved
 date: 2026-07-11
 ---
 
@@ -202,7 +202,7 @@ cli:
 
 ## 影响面清单
 
-**代码（7 文件）**
+**代码（11 文件）**
 - `cli/lib/kb-topology.mjs`：`REQUIRED_TOP_LEVEL_KEYS`、`getVirtualNodes`（推导）、`validateTopologySchema`（`skills` 与 `cli` 子段）、删 `DEFAULT_VIRTUAL_NODES`。
 - `cli/domain/kb-topology-resolve.mjs`：读取 `cli.scenarios`/`cli.flow.chains`，实现 `route_to` 三态分发、短路型过滤匹配、`duplicate_recall` session 短路。
 - `cli/domain/kb-topology-validate.mjs`：读取 `skills`/`cli.flow`，迁移引用校验与各 getter 数据源。
@@ -210,6 +210,10 @@ cli:
 - `cli/kb-check-topology.mjs`：scenarios 对账过滤短路型、`EXPECTED_SCENARIOS` 语义。
 - `cli/commands/kb-topology-scenarios.mjs`：菜单过滤 `category !== 短路型`。
 - `cli/lib/kb-topology-extends.mjs`：`mergeTopology` 合并表、gates 治理锁。
+- `cli/domain/kb-topology-flow.mjs`：命名链查询迁到 `cli.flow.chains`。
+- `cli/commands/kb-topology-chains.mjs`：catalog 迁到 `skills`、`cli.flow.chains` 与短路型 scenarios。
+- `cli/commands/kb-topology-run-node.mjs`：可执行节点查询迁到 `skills`。
+- `cli/commands/kb-topology-attention.mjs`：当前节点查询迁到 `skills`。
 
 **数据/文档**
 - `.kb-topology.base.yaml`：重写为 `version / skills / cli` 形态 + 顶部注释更新。
@@ -227,6 +231,9 @@ cli:
 ## 迁移与验收
 
 - **末态硬切、过程兼容**：迁移期允许加法式 upconvert 垫片保证每次提交全绿；base/example 翻成双桶后垫片变为 no-op；最终任务删除垫片及全部旧键读取分支。末态不兼容旧根段。
+- upconvert 按旧键存在性逐桶补齐，不因只出现 `skills` 或只出现 `cli` 就整体早退：有旧 `nodes` 且缺 `skills` 才补 skills；有旧 CLI 编排键且缺 `cli` 才补 cli；纯新结构不改写。
+- upconvert 必须消化 legacy `scenarios[].chain`：长度大于 1 时在 `cli.flow.chains` 追加确定性临时链 id（如 `legacy-scenario-<scenario.id>`），并把场景 `route_to` 改指该链；长度为 1 时直接以该 hop 作为 `route_to`。这样新 resolve 停读 `scenario.chain` 后，真实数据翻转前仍保持多跳行为。临时链在真实 base/example 翻转时替换为正式命名链，最终不得残留 `legacy-scenario-*`。
+- 在正式双桶 `mergeTopology` 落地前，旧 merge 可能丢弃每层 parse 后补出的双桶字段；过渡期 `loadTopology` 须在完整 extends 展开结束后再次 upconvert，再做 schema 校验。正式 merge 仍须覆盖字符串/数组 extends 与 diamond；最终随垫片一起删除末端 upconvert 接线。
 - 验收门：`node cli/kb-cli.mjs render` 成功，随后 `node cli/kb-check-topology.mjs` 确认生成物与 topology 同步，最后 `pnpm run check` 全绿。人工 diff 只评审生成物的等价迁移，不以整个工作树必须干净作为验收前提。
 - 行为回归重点：将 13 个路由场景 + 6 个短路判据全部纳入确定性 fixture，对迁移前后的 `route_to`、`chain_template`、短路结论逐条对拍；其中必须覆盖虚拟节点直达 `solution-comparison → external-sources`，以及 skill/chain 与 `skip`、`skills`、动态 `cli.router` 值的碰撞负例。
 
