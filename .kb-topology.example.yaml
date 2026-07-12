@@ -22,6 +22,8 @@ skills:
     path: docs/fragments/recall-cheatsheet.md
 
 cli:
+  enable: true
+
   flow:
     machines:
       - id: doc-health-check
@@ -41,3 +43,4 @@ cli:
       label: 片段化消费（示例）
       category: 感知型
       route_to: fragment-recall
+      enable: false

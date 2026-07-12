@@ -1174,5 +1174,18 @@ try {
   ok('validateTopologySchema 既有 base 拓扑无 enable 字段仍 0 错误（向后兼容）');
 } catch (e) { bad('schema backward compat no enable field', e); }
 
+// N+51. example.yaml 真实演示：cli.enable:true + fragment-consume enable:false → per-scenario 过滤生效
+try {
+  const data = parseTopology(exampleTopologyPath);
+  assert.equal(data.cli.enable, true, 'example cli.enable 应为 true（演示字段经 extends 展开后仍在）');
+  const fragmentConsume = data.cli.scenarios.find((s) => s.id === 'fragment-consume');
+  assert.ok(fragmentConsume, 'example 应含 fragment-consume 场景');
+  assert.equal(fragmentConsume.enable, false, 'fragment-consume 应演示 enable:false');
+  const enabledIds = getEnabledScenarios(data).map((s) => s.id);
+  assert.ok(!enabledIds.includes('fragment-consume'), 'getEnabledScenarios 应剔除 fragment-consume');
+  assert.ok(enabledIds.includes('doc-health-check'), 'getEnabledScenarios 应保留 doc-health-check');
+  ok('example.yaml 真实演示：cli.enable + per-scenario enable 对真实数据生效');
+} catch (e) { bad('example.yaml enable demo', e); }
+
 console.log(`\ntopology test: ${pass} ok, ${fail} failed`);
 process.exit(fail > 0 ? 1 : 0);
