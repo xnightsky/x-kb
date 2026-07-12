@@ -14,8 +14,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { resolve, join, dirname, isAbsolute } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { findRepoRoot, repoRoot } from './kb-paths.mjs';
-import { expandExtends, upconvertLegacy } from './kb-topology-extends.mjs';
-export { upconvertLegacy } from './kb-topology-extends.mjs';
+import { expandExtends } from './kb-topology-extends.mjs';
 
 /** @param {object} topology @returns {string} 调度器节点 id */
 export function getRouterId(topology) {
@@ -103,7 +102,7 @@ export function validateTopologySchema(data) {
     return errors;
   }
   /** @type {Record<string, unknown>} */
-  const root = /** @type {Record<string, unknown>} */ (upconvertLegacy(/** @type {object} */ (data)));
+  const root = /** @type {Record<string, unknown>} */ (data);
 
   for (const key of REQUIRED_TOP_LEVEL_KEYS) {
     if (!(key in root)) errors.push(`缺少顶层键: ${key}`);
@@ -283,7 +282,6 @@ export function loadTopology(filePath) {
   // extends 展开须在 schema 校验之前：派生文件可只写 extends + 扩展，展开后才满足强制段
   try {
     data = expandExtends(data, dirname(activePath));
-    data = upconvertLegacy(data);
   } catch (e) {
     return {
       ok: false,

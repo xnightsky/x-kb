@@ -3,77 +3,13 @@
  * @module cli/lib/kb-topology-extends
  *
  * 合并语义逐段写死（见 docs/design/2026-07-10-topology-extends-inheritance.md）：
- * 迁移期同时保留 legacy 段合并，并维护双桶字段，避免 extends 展开丢失 upconvert 结果。
+ * 根级只有 `version` / `skills` / `cli` 双桶，逐段合并（`mergeSkills` / `mergeCli`），无遗留旧结构镜像。
  */
 import { readFileSync, existsSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 
 const MAX_EXTENDS_DEPTH = 5;
-
-/**
- * 将 legacy 根级 topology 加法式转换为 `skills` / `cli` 双桶。
- * legacy 键存在时以其为迁移期权威源刷新对应桶；完全无 legacy 键时不改写。
- *
- * @param {object} data 待转换 topology
- * @returns {object} 转换后的 topology
- */
-export function upconvertLegacy(data) {
-  if (!data || typeof data !== 'object') return data;
-  let out = data;
-  if (data.nodes) {
-    const skills = structuredClone(data.nodes);
-    for (const gate of data.human_gates ?? []) {
-      if (!skills[gate.skill]) continue;
-      skills[gate.skill].gates ??= [];
-      skills[gate.skill].gates.push({ sub_mode: gate.stage, enforce: gate.enforce, note: gate.note });
-    }
-    out = { ...out, skills };
-  }
-  const legacyCliKeys = ['router', 'render', 'edges', 'chains', 'scenarios', 'l0_short_circuit'];
-  if (legacyCliKeys.some((key) => key in data)) {
-    const chains = structuredClone(data.chains ?? []);
-    const scenarios = (data.scenarios ?? []).map((scenario) => {
-      const converted = { ...scenario };
-      const hops = Array.isArray(converted.chain) ? converted.chain : [];
-      delete converted.chain;
-      if (hops.length === 1) converted.route_to = hops[0];
-      if (hops.length > 1) {
-        const baseId = `legacy-scenario-${converted.id}`;
-        const sameHops = (chain) => Array.isArray(chain.hops)
-          && chain.hops.length === hops.length
-          && chain.hops.every((hop, index) => hop === hops[index]);
-        let id = baseId;
-        const existing = chains.find((chain) => chain.id === id);
-        if (existing && !sameHops(existing)) {
-          let suffix = 2;
-          while (chains.some((chain) => chain.id === `${baseId}-${suffix}`)) suffix++;
-          id = `${baseId}-${suffix}`;
-        }
-        if (!chains.some((chain) => chain.id === id)) chains.push({ id, hops: [...hops] });
-        converted.route_to = id;
-      }
-      return converted;
-    });
-    for (const shortCircuit of data.l0_short_circuit ?? []) {
-      const { detection: _detection, ...scenario } = shortCircuit;
-      scenarios.push({ ...scenario, category: '短路型', route_to: 'skip' });
-    }
-    out = {
-      ...out,
-      cli: {
-        router: data.router,
-        ...(data.render === undefined ? {} : { render: structuredClone(data.render) }),
-        flow: {
-          graph: (data.edges ?? []).map(({ payload_fields: _payloadFields, ...edge }) => ({ ...edge })),
-          chains,
-        },
-        scenarios,
-      },
-    };
-  }
-  return out;
-}
 
 /** 去重保序合并两个数组。 */
 function dedupe(a = [], b = []) {
@@ -88,21 +24,6 @@ function dedupe(a = [], b = []) {
 
 const NODE_ARRAY_FIELDS = ['entry_signals', 'sub_modes'];
 
-function mergeNodes(base = {}, derived = {}) {
-  const out = { ...base };
-  for (const [id, dn] of Object.entries(derived)) {
-    if (!out[id]) { out[id] = dn; continue; }
-    const merged = { ...out[id], ...dn };
-    for (const f of NODE_ARRAY_FIELDS) {
-      if (Array.isArray(out[id][f]) || Array.isArray(dn[f])) {
-        merged[f] = dedupe(out[id][f] || [], dn[f] || []);
-      }
-    }
-    out[id] = merged;
-  }
-  return out;
-}
-
 /** 逐字段判定两个 gate 是否内容完全相同（sub_mode + enforce + note 全等）。 */
 function gatesEqual(a, b) {
   return a.sub_mode === b.sub_mode && a.enforce === b.enforce && (a.note ?? null) === (b.note ?? null);
@@ -112,7 +33,7 @@ function gatesEqual(a, b) {
  * `skills.<id>.gates` 治理锁：同 `sub_mode` 且内容完全相同（sub_mode+enforce+note 全等）
  * → 视为共享祖先经 diamond 多路径到达同一声明，静默幂等 no-op（保留 base 那份，不报错不重复追加）；
  * 同 `sub_mode` 但内容不同 → 视为真实覆盖冲突，报错。新 `sub_mode` 的 gate 可追加。
- * 没有 soft/hook 强弱排序——gate 没有可覆盖的概念，不为旧 `overridable` 语义开特例。
+ * 没有 soft/hook 强弱排序——gate 没有可覆盖的概念，不为「是否可覆盖」的旧语义开特例。
  */
 function mergeSkillGates(id, base = [], derived = []) {
   const bySubMode = new Map(base.map((g) => [g.sub_mode, g]));
@@ -212,26 +133,9 @@ function mergeCli(base = {}, derived = {}) {
   };
 }
 
-function mergeGates(base = [], derived = []) {
-  const key = (g) => `${g.skill}|${g.stage}`;
-  const map = new Map(base.map((g) => [key(g), g]));
-  const order = base.map((g) => key(g));
-  const errors = [];
-  for (const dg of derived) {
-    const k = key(dg);
-    if (map.has(k)) {
-      if (map.get(k).overridable === false) {
-        errors.push(`human_gate ${dg.skill}/${dg.stage} 不可覆盖（overridable:false，治理锁）`);
-        continue;
-      }
-      map.set(k, { ...map.get(k), ...dg });
-    } else { map.set(k, dg); order.push(k); }
-  }
-  return { gates: order.filter((k) => map.has(k)).map((k) => map.get(k)), errors };
-}
-
 /**
  * 合并 base 与派生 topology（派生为覆盖端）。
+ * 末态根级只有 `version` / `skills` / `cli`，逐段合并，不整体 spread base/derived（避免带出非法键）。
  * @returns {{ data: object, errors: string[] }}
  */
 export function mergeTopology(base, derived) {
@@ -239,26 +143,13 @@ export function mergeTopology(base, derived) {
   if (derived.version !== undefined && base.version !== undefined && derived.version !== base.version) {
     errors.push(`extends version 冲突：base=${base.version} derived=${derived.version}`);
   }
-  const { gates, errors: gateErrors } = mergeGates(base.human_gates, derived.human_gates);
-  errors.push(...gateErrors);
   const { skills, errors: skillErrors } = mergeSkills(base.skills, derived.skills);
   errors.push(...skillErrors);
   const data = {
-    ...base,
-    ...derived,
     version: base.version ?? derived.version,
     skills,
     cli: mergeCli(base.cli, derived.cli),
-    // legacy 字段仅在输入真实拥有时继续合并，避免纯双桶展开制造 stale 镜像。
-    ...(('virtual_nodes' in base || 'virtual_nodes' in derived) ? { virtual_nodes: dedupe(base.virtual_nodes, derived.virtual_nodes) } : {}),
-    ...(('nodes' in base || 'nodes' in derived) ? { nodes: mergeNodes(base.nodes, derived.nodes) } : {}),
-    ...(('edges' in base || 'edges' in derived) ? { edges: mergeKeyedList(base.edges, derived.edges, (e) => `${e.from}|${e.to}|${e.kind}`, ['payload_fields']) } : {}),
-    ...(('chains' in base || 'chains' in derived) ? { chains: mergeKeyedList(base.chains, derived.chains, (c) => c.id, []) } : {}),
-    ...(('l0_short_circuit' in base || 'l0_short_circuit' in derived) ? { l0_short_circuit: mergeKeyedList(base.l0_short_circuit, derived.l0_short_circuit, (x) => x.id, ['signals']) } : {}),
-    ...(('scenarios' in base || 'scenarios' in derived) ? { scenarios: mergeScenarios(base.scenarios, derived.scenarios) } : {}),
-    ...(('human_gates' in base || 'human_gates' in derived) ? { human_gates: gates } : {}),
   };
-  delete data.extends;
   return { data, errors };
 }
 
@@ -280,7 +171,6 @@ export function mergeTopology(base, derived) {
  * @returns {object} 展开后的完整 topology
  */
 export function expandExtends(data, baseDir, depth = 0, seen = new Set()) {
-  data = upconvertLegacy(data);
   if (!data || typeof data !== 'object' || data.extends === undefined) return data;
   if (depth >= MAX_EXTENDS_DEPTH) {
     throw new Error(`extends 继承深度超过上限 ${MAX_EXTENDS_DEPTH}`);
@@ -298,7 +188,7 @@ export function expandExtends(data, baseDir, depth = 0, seen = new Set()) {
     if (!existsSync(basePath)) throw new Error(`extends base 文件不存在：${basePath}`);
     const branchSeen = new Set(seen);
     branchSeen.add(basePath);
-    const baseRaw = upconvertLegacy(parseYaml(readFileSync(basePath, 'utf-8')));
+    const baseRaw = parseYaml(readFileSync(basePath, 'utf-8'));
     const baseExpanded = expandExtends(baseRaw, dirname(basePath), depth + 1, branchSeen);
     if (accumulated === null) {
       accumulated = baseExpanded;

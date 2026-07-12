@@ -6,7 +6,7 @@
  * 供 kb-cli validate 与 loadTopology 消费；文档对账留在 kb-check-topology.mjs。
  */
 
-import { validateTopologySchema, getVirtualNodes, getRouterId, upconvertLegacy } from '../lib/kb-topology.mjs';
+import { validateTopologySchema, getVirtualNodes, getRouterId } from '../lib/kb-topology.mjs';
 
 /** 学 GH Actions：单链最大跳数（workflow 嵌套深度类比） */
 export const MAX_CHAIN_HOPS = 20;
@@ -42,10 +42,8 @@ export function validateTopologyExtended(data) {
   const errors = validateTopologySchema(data);
   if (!data || typeof data !== 'object') return errors;
 
-  // 兼容视图：入参既可能是 loadTopology() 已 upconvert 的 data，也可能是 config 命令直传的原始旧 YAML，
-  // 在此对齐 validateTopologySchema 已有的做法，统一得到兼容视图后只读 skills/cli 双桶。
   /** @type {Record<string, unknown>} */
-  const root = /** @type {Record<string, unknown>} */ (upconvertLegacy(/** @type {object} */ (data)));
+  const root = /** @type {Record<string, unknown>} */ (data);
   const memberSet = new Set(Object.keys(/** @type {Record<string, unknown>} */ (root.skills ?? {})));
   const cli = /** @type {Record<string, any>} */ (root.cli ?? {});
 
