@@ -1,18 +1,18 @@
 #!/usr/bin/env node
 /**
- * @file kb-topology-flow.mjs — topology.chains → kb-flow 链字符串实例化
+ * @file kb-topology-flow.mjs — topology.cli.flow.chains → kb-flow 链字符串实例化
  * @module cli/domain/kb-topology-flow
  */
 
 /**
- * 从 topology.chains 实例化 kb-flow 逗号链（≥2 跳）。
+ * 从 topology.cli.flow.chains 实例化 kb-flow 逗号链（≥2 跳）。
  *
  * @param {object} topology
  * @param {string} chainId
  * @returns {string}
  */
 export function instantiateChainFromTopology(topology, chainId) {
-  const chain = (topology.chains ?? []).find((c) => c.id === chainId);
+  const chain = (topology.cli?.flow?.chains ?? []).find((c) => c.id === chainId);
   if (!chain) throw new Error(`未知链谱: ${chainId}`);
   const hops = chain.hops ?? [];
   if (hops.length < 2) {
@@ -28,7 +28,7 @@ export function instantiateChainFromTopology(topology, chainId) {
  * @returns {string[]}
  */
 export function listChainIds(topology) {
-  return (topology.chains ?? [])
+  return (topology.cli?.flow?.chains ?? [])
     .filter((c) => Array.isArray(c.hops) && c.hops.length >= 2)
     .map((c) => c.id);
 }

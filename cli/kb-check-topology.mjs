@@ -132,7 +132,9 @@ export function reconcileTopology(topology, sources) {
   const issues = [];
 
   const readmeScenarios = extractScenariosFromReadme(sources.readme, topology);
-  const topoScenarios = topology.scenarios ?? [];
+  // 对账仅认路由场景：cli.scenarios 混有短路型（category==='短路型'，route_to:'skip'），须过滤
+  // 掉才能与 README「场景 → Skill 路由速查表」的行数对齐（该表不收录短路型判据）。
+  const topoScenarios = (topology.cli?.scenarios ?? []).filter((s) => s.category !== '短路型');
   const routeIds = deriveRouteIds(topology);
   // base 生产真相源含 13 路由场景（2 个演示场景在 example，不参与生产对账）
   const EXPECTED_SCENARIOS = 13;
@@ -160,13 +162,13 @@ export function reconcileTopology(topology, sources) {
   }
 
   for (const [skillId, modes] of Object.entries(sources.skillSubModes)) {
-    const topoModes = topology.nodes?.[skillId]?.sub_modes ?? [];
+    const topoModes = topology.skills?.[skillId]?.sub_modes ?? [];
     for (const m of modes) {
-      if (!topoModes.includes(m)) issues.push(`topology.nodes.${skillId}.sub_modes 缺少 SKILL frontmatter 子模式: ${m}`);
+      if (!topoModes.includes(m)) issues.push(`skills.${skillId}.sub_modes 缺少 SKILL frontmatter 子模式: ${m}`);
     }
     for (const m of topoModes) {
       if (modes.length > 0 && !modes.includes(m)) {
-        issues.push(`topology.nodes.${skillId}.sub_modes 多余子模式 ${m}（SKILL frontmatter 未声明）`);
+        issues.push(`skills.${skillId}.sub_modes 多余子模式 ${m}（SKILL frontmatter 未声明）`);
       }
     }
   }
@@ -230,8 +232,8 @@ if (extErrors.length === 0) {
 }
 
 const readme = readFileSync(join(kbRoot, 'README.md'), 'utf-8');
-// render 段不在 REQUIRED_TOP_LEVEL_KEYS / schema 校验范围内，手改丢失时须优雅降级而非硬崩溃。
-const outputDir = loaded.data.render?.output_dir ?? DEFAULT_OUTPUT_DIR;
+// cli.render 段不在 REQUIRED_TOP_LEVEL_KEYS / schema 校验范围内，手改丢失时须优雅降级而非硬崩溃。
+const outputDir = loaded.data.cli?.render?.output_dir ?? DEFAULT_OUTPUT_DIR;
 const chainsDoc = readFileSync(
   join(kbRoot, outputDir, 'routing-topology-and-chains.md'),
   'utf-8',

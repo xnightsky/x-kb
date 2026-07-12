@@ -44,7 +44,7 @@ export function runAttentionCli(args, opts = {}) {
   const blocked = topology
     ? instances.find((i) => {
         const current = i.state?.chain?.[i.state.cursor];
-        const node = current ? topology.nodes?.[current.node] : null;
+        const node = current ? topology.skills?.[current.node] : null;
         return node?.kind === 'script'
           && node.gate === true
           && node.enforce === 'hook'
@@ -90,9 +90,9 @@ export function runAttentionCli(args, opts = {}) {
     return 0;
   }
 
-  // 4) 空闲 → menu 模式（复用 scenarios 菜单构造）
+  // 4) 空闲 → menu 模式（复用 scenarios 菜单构造；菜单只关心可路由场景，过滤短路型）
   if (wantJson) {
-    const scenarios = topology?.scenarios ?? [];
+    const scenarios = (topology?.cli?.scenarios ?? []).filter((s) => s.category !== '短路型');
     console.log(JSON.stringify({
       mode: 'menu',
       menu: scenarios.map((s) => ({ id: s.id, signal: s.signal })),

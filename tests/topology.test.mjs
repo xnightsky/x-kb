@@ -278,7 +278,10 @@ try {
 try {
   const topology = parseTopology(baseTopologyPath);
   const broken = structuredClone(topology);
+  // reconcileTopology 的 sub_modes 对账已迁至 skills 双桶读取（Task 4），两桶均须同步删除
+  // 才能模拟「成员已删」——仅删旧顶层 nodes 时 skills 桶仍完整，无法复现漂移。
   delete broken.nodes['kb-memory'];
+  delete broken.skills['kb-memory'];
   const issues = reconcileTopology(broken, {
     readme: readFileSync(join(kbRoot, 'README.md'), 'utf-8'),
     chainsDoc: readFileSync(join(kbRoot, 'skills-def', 'kb-routing', 'references', 'routing-topology-and-chains.md'), 'utf-8'),

@@ -3,11 +3,18 @@
  * @file kb-topology-scenarios.mjs — 场景菜单（scenarios）与单场景定位（scenario）
  * @module cli/commands/kb-topology-scenarios
  *
- * scenarios 子命令：遍历 topology.scenarios，仅输出 id + signal（省 token 轻菜单，供 hook 注入）。
+ * scenarios 子命令：遍历 topology.cli.scenarios（过滤短路型），仅输出 id + signal（省 token 轻菜单，供 hook 注入）。
  * scenario <id> 子命令：按 id 精确取一个 scenario，吐其编排链（node 序列，每种 kind 标注披露/执行）。
  */
 
 import { loadTopology, getRouterId } from '../lib/kb-topology.mjs';
+import { resolveChainTemplate } from '../domain/kb-topology-resolve.mjs';
+
+/** 非短路型（13 路由场景）过滤：菜单/详情只关心可路由场景，短路型走 L0 短路面另计。
+ * @param {object} topology @returns {object[]} */
+function getRoutedScenarios(topology) {
+  return (topology.cli?.scenarios ?? []).filter((s) => s.category !== '短路型');
+}
 
 /**
  * scenarios 子命令 CLI 入口（场景菜单）。
@@ -28,7 +35,7 @@ export function runScenariosCli(args, opts = {}) {
     return 1;
   }
 
-  const scenarios = loaded.data.scenarios ?? [];
+  const scenarios = getRoutedScenarios(loaded.data);
 
   if (wantJson) {
     console.log(JSON.stringify(scenarios.map((s) => ({ id: s.id, signal: s.signal })), null, 2));
@@ -63,7 +70,7 @@ export function runScenarioCli(args, opts = {}) {
 
   const topology = loaded.data;
   const scenarioId = args.find((a) => !a.startsWith('--'));
-  const scenarios = topology.scenarios ?? [];
+  const scenarios = getRoutedScenarios(topology);
   const scenario = scenarios.find((s) => s.id === scenarioId);
 
   if (!scenario) {
@@ -76,8 +83,10 @@ export function runScenarioCli(args, opts = {}) {
     return 1;
   }
 
-  const chain = scenario.chain ?? [];
-  const nodes = topology.nodes ?? {};
+  // scenario.chain 字段已在双桶迁移中废除：多跳编排链改由 route_to 指向 cli.flow.chains 的命名链 id，
+  // 单跳则 route_to 本身即末跳；resolveChainTemplate 统一展开两态（与 resolve 命令共享同一取链逻辑）。
+  const chain = resolveChainTemplate(topology, scenario.route_to);
+  const nodes = topology.skills ?? {};
 
   /** 为 chain 中每节点标注 kind 及模式（披露/执行）。 */
   const chainInfo = chain.map((nodeId) => {

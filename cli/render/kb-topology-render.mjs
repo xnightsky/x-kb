@@ -5,7 +5,13 @@
  */
 
 import { getMemberIds, getRouterId } from '../lib/kb-topology.mjs';
-import { getSpectrumChainIds } from '../domain/kb-topology-validate.mjs';
+import { getSpectrumChainIds, getL0Ids, getRequiredHumanGates } from '../domain/kb-topology-validate.mjs';
+
+/** 非短路型（13 路由场景）过滤：meso/菜单类消费方只关心可路由场景，短路型另计（见 getL0Ids）。
+ * @param {object} topology @returns {object[]} */
+function getRoutedScenarios(topology) {
+  return (topology.cli?.scenarios ?? []).filter((s) => s.category !== '短路型');
+}
 
 const GENERATED_HEADER = [
   '<!-- GENERATED — 勿手改 -->',
@@ -39,7 +45,7 @@ export function renderMacroMermaid(topology) {
   lines.push('    r5["⑤ plan 收口 / doctor→curate"]');
   lines.push('    r1 --> r2 --> r3 --> r4 --> r5');
   lines.push('  end');
-  const l0Count = (topology.l0_short_circuit ?? []).length;
+  const l0Count = getL0Ids(topology).length;
   lines.push(`  note["L0 短路判据 ×${l0Count}"] -.-> routing`);
   lines.push('```');
   return lines.join('\n');
@@ -52,7 +58,8 @@ export function renderMacroMermaid(topology) {
  * @returns {string}
  */
 export function renderMesoMermaid(topology) {
-  const categories = [...new Set((topology.scenarios ?? []).map((s) => s.category))];
+  const routedScenarios = getRoutedScenarios(topology);
+  const categories = [...new Set(routedScenarios.map((s) => s.category))];
   const lines = ['```mermaid', 'flowchart TD'];
   lines.push('  signal["收到信号"]');
   lines.push('  l0{"L0 短路?"}');
@@ -62,7 +69,7 @@ export function renderMesoMermaid(topology) {
   for (const cat of categories) {
     const cid = mermaidId(cat);
     lines.push(`  intent --> ${cid}["${cat}"]`);
-    const scenarios = (topology.scenarios ?? []).filter((s) => s.category === cat);
+    const scenarios = routedScenarios.filter((s) => s.category === cat);
     for (const s of scenarios) {
       const sid = mermaidId(s.id);
       const depth = s.default_depth ?? '—';
@@ -89,7 +96,7 @@ export function renderMicroMermaid(topology) {
     lines.push(`  routing --> ${mermaidId(id)}`);
   }
   lines.push('  ext["external-sources<br/>(websearch/deepwiki/context7/notion)"]');
-  for (const e of topology.edges ?? []) {
+  for (const e of topology.cli?.flow?.graph ?? []) {
     const from = e.from === 'external-sources' ? 'ext'
       : e.from === routerId ? 'routing' : mermaidId(e.from);
     const to = e.to === 'external-sources' ? 'ext'
@@ -98,7 +105,7 @@ export function renderMicroMermaid(topology) {
     const kind = e.kind ?? 'edge';
     lines.push(`  ${from} -->|${kind}| ${to}`);
   }
-  for (const g of topology.human_gates ?? []) {
+  for (const g of getRequiredHumanGates(topology)) {
     lines.push(`  ${mermaidId(g.skill)} -.->|✋ ${g.stage}| gate_${mermaidId(g.skill)}_${g.stage}["人批闸门"]`);
   }
   lines.push('```');
@@ -106,7 +113,7 @@ export function renderMicroMermaid(topology) {
 }
 
 /**
- * 渲染链谱图（topology.chains）。
+ * 渲染链谱图（topology.cli.flow.chains）。
  *
  * @param {object} topology
  * @returns {string}
@@ -115,7 +122,7 @@ export function renderChainsMermaid(topology) {
   const spectrum = getSpectrumChainIds(topology);
   const spectrumNums = new Set(spectrum.map((s) => s.num));
   const lines = ['```mermaid', 'flowchart TB'];
-  for (const c of topology.chains ?? []) {
+  for (const c of topology.cli?.flow?.chains ?? []) {
     const cid = mermaidId(c.id);
     const m = String(c.source ?? '').match(/链谱\s+(\d+)/);
     const label = m ? `链谱 ${m[1]} · ${c.name}` : c.name;
@@ -137,7 +144,7 @@ export function renderChainsMermaid(topology) {
   return lines.join('\n');
 }
 
-/** 生成物文件名 → 渲染函数（目录由 topology.render.output_dir 在渲染时拼接，不写死在 key 里） */
+/** 生成物文件名 → 渲染函数（目录由 topology.cli.render.output_dir 在渲染时拼接，不写死在 key 里） */
 export const GENERATED_ARTIFACTS = {
   'generated-topology-macro.mmd.md': renderMacroMermaid,
   'generated-topology-meso.mmd.md': renderMesoMermaid,
@@ -145,7 +152,7 @@ export const GENERATED_ARTIFACTS = {
   'generated-chains.mmd.md': renderChainsMermaid,
 };
 
-/** `topology.render.output_dir` 缺失时的单点回退默认值（路径非 skill 名，标注仅为与防火墙豁免惯例一致）。
+/** `topology.cli.render.output_dir` 缺失时的单点回退默认值（路径非 skill 名，标注仅为与防火墙豁免惯例一致）。
  * 导出供 kb-check-topology.mjs 复用，避免默认值字面量两处漂移。 */
 export const DEFAULT_OUTPUT_DIR = 'skills-def/kb-routing/references'; // boundary-allow
 
@@ -153,10 +160,10 @@ export const DEFAULT_OUTPUT_DIR = 'skills-def/kb-routing/references'; // boundar
  * 渲染全部生成物（不写盘，供 render CLI 与 sync 校验）。
  *
  * @param {object} topology
- * @returns {Record<string, string>} 相对路径（`topology.render.output_dir` 拼文件名）→ 文件内容
+ * @returns {Record<string, string>} 相对路径（`topology.cli.render.output_dir` 拼文件名）→ 文件内容
  */
 export function renderTopologyArtifacts(topology) {
-  const dir = topology?.render?.output_dir ?? DEFAULT_OUTPUT_DIR;
+  const dir = topology?.cli?.render?.output_dir ?? DEFAULT_OUTPUT_DIR;
   /** @type {Record<string, string>} */
   const out = {};
   for (const [name, fn] of Object.entries(GENERATED_ARTIFACTS)) {

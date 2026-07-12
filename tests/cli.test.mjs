@@ -20,6 +20,10 @@ import {
 } from '../cli/domain/kb-topology-validate.mjs';
 import {
   renderTopologyArtifacts,
+  renderMacroMermaid,
+  renderMesoMermaid,
+  renderMicroMermaid,
+  renderChainsMermaid,
   GENERATED_ARTIFACTS,
 } from '../cli/render/kb-topology-render.mjs';
 import {
@@ -32,7 +36,7 @@ import {
   resolveChainTemplate,
   SCENARIO_RESOLVE_FIXTURES,
 } from '../cli/domain/kb-topology-resolve.mjs';
-import { instantiateChainFromTopology } from '../cli/domain/kb-topology-flow.mjs';
+import { instantiateChainFromTopology, listChainIds } from '../cli/domain/kb-topology-flow.mjs';
 import { buildChainsCatalog } from '../cli/commands/kb-topology-chains.mjs';
 
 import { runChainConfigCli, runNodeConfigCli } from '../cli/commands/kb-topology-config.mjs';
@@ -41,6 +45,7 @@ import { runNodeCli } from '../cli/commands/kb-topology-run-node.mjs';
 import { runAttentionCli, ATTENTION_STALL_MS } from '../cli/commands/kb-topology-attention.mjs';
 import { runRenderCli } from '../cli/commands/render.mjs';
 import { writeArtifacts } from '../cli/lib/artifacts.mjs';
+import { runFlowCli } from '../cli/domain/kb-flow.mjs';
 import { stringify as stringifyYaml } from 'yaml';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -430,22 +435,22 @@ try {
   ok('flow start --chain 从 topology 实例化');
 } catch (e) { bad('flow chain', e); }
 
-// 15. chains 默认输出含 12 链谱、12 节点、L0 节
-// 用临时目录隔离状态，确保无活跃实例影响输出。
+// 15. chains 默认输出含 13 链谱（12 显式 + 1 由 doc-health-check 多跳场景经 upconvert 得到的合成链）、
+// 12 节点、L0 节。用临时目录隔离状态，确保无活跃实例影响输出。
 try {
   const dir = mkdtempSync(join(tmpdir(), 'kbflow-chains-' + Date.now() + '-'));
   const session = 'chainstest';
   const env = { ...process.env, KB_FLOW_DIR: dir, KB_FLOW_SESSION: session };
   const r = spawnSync(process.execPath, [cli, 'chains'], { encoding: 'utf-8', env });
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /链谱模板（12）/);
+  assert.match(r.stdout, /链谱模板（13）/);
   assert.match(r.stdout, /节点（12）/);
   assert.match(r.stdout, /L0 短路/);
   const catalog = buildChainsCatalog(parseTopology());
   for (const c of catalog.chains) assert.match(r.stdout, new RegExp(c.id));
   for (const n of catalog.nodes) assert.match(r.stdout, new RegExp(n.id));
   rmSync(dir, { recursive: true, force: true });
-  ok('chains 默认输出含 12 链谱、12 节点、L0 节');
+  ok('chains 默认输出含 13 链谱（含合成链）、12 节点、L0 节');
 } catch (e) { bad('chains default', e); }
 
 // 16. chains --text 命中建议包含 kb-recall
@@ -472,7 +477,7 @@ try {
   assert.equal(r.status, 0, r.stderr);
   const j = JSON.parse(r.stdout);
   assert.equal(j.ok, true);
-  assert.equal(j.chains.length, 12);
+  assert.equal(j.chains.length, 13); // 12 显式 + 1 doc-health-check 多跳场景合成链
   assert.equal(j.nodes.length, 12);
   assert.equal(j.suggestion.scenario_id, 'fix-bug');
   rmSync(dir, { recursive: true, force: true });
@@ -944,6 +949,298 @@ const runAttentionCliMenuTest = () => {
   }
 };
 try { runAttentionCliMenuTest(); } catch (e) { bad('attention cli menu', e); }
+
+// ── Task 4：渲染/对账/scenarios 命令迁移到 skills/cli 双桶 ──
+// 下列 fixture 刻意不含任何旧顶层键（nodes/chains/edges/scenarios/render/router/l0_short_circuit/
+// human_gates），只用双桶数据；旧读取路径遇此 fixture 必得空结果，借此证明消费方已改读双桶。
+
+const RENDER_BUCKET_FIXTURE = {
+  skills: {
+    'skill-a': {
+      kind: 'skill', ref: 'skill-a', responsibility: '测试职责A', io: 'in/out',
+      constraint_dimension: 'x', entry_signals: ['sig-a'],
+      gates: [{ sub_mode: 'stageA', enforce: 'soft' }],
+    },
+    'skill-b': {
+      kind: 'skill', ref: 'skill-b', responsibility: '测试职责B', io: 'in/out',
+      constraint_dimension: 'x', entry_signals: ['sig-b'],
+    },
+  },
+  cli: {
+    router: 'test-router',
+    render: { output_dir: 'custom/render/dir' },
+    flow: {
+      graph: [{ from: 'test-router', to: 'skill-a', kind: 'dispatch' }],
+      chains: [{ id: 'chain-x', name: '链X', source: '测试链谱 9', hops: ['skill-a', 'skill-b'] }],
+    },
+    scenarios: [
+      { id: 'short-a', category: '短路型', label: '短路A', signals: ['sig-short'], route_to: 'skip' },
+      {
+        id: 'normal-a', category: '任务型', label: '普通A', signal: 'sig-normal',
+        signals: ['sig-normal'], route_to: 'skill-a', sub_mode: null, default_depth: 'L1',
+      },
+    ],
+  },
+};
+
+// 46) renderMacroMermaid：L0 计数含短路型（全量场景），从 cli.scenarios 统计而非旧 l0_short_circuit
+try {
+  const md = renderMacroMermaid(RENDER_BUCKET_FIXTURE);
+  assert.match(md, /L0 短路判据 ×1/);
+  ok('renderMacroMermaid L0 计数从 cli.scenarios 短路型统计（bucket-only fixture）');
+} catch (e) { bad('renderMacroMermaid bucket-only', e); }
+
+// 47) renderMesoMermaid：过滤短路型，仅普通场景入图
+try {
+  const md = renderMesoMermaid(RENDER_BUCKET_FIXTURE);
+  assert.match(md, /普通A/);
+  assert.ok(!md.includes('短路A'), 'meso 图不应含短路型场景');
+  ok('renderMesoMermaid 过滤短路型仅留普通场景（bucket-only fixture）');
+} catch (e) { bad('renderMesoMermaid bucket-only', e); }
+
+// 48) renderMicroMermaid：出边读 cli.flow.graph，闸门读 skills.*.gates（摊平）
+try {
+  const md = renderMicroMermaid(RENDER_BUCKET_FIXTURE);
+  assert.match(md, /routing -->\|dispatch\| skill_a/);
+  assert.match(md, /skill_a -\.->\|✋ stageA\| gate_skill_a_stageA/);
+  ok('renderMicroMermaid 从 cli.flow.graph 出边、skills.*.gates 摊平闸门（bucket-only fixture）');
+} catch (e) { bad('renderMicroMermaid bucket-only', e); }
+
+// 49) renderChainsMermaid：链谱读 cli.flow.chains
+try {
+  const md = renderChainsMermaid(RENDER_BUCKET_FIXTURE);
+  assert.match(md, /chain_x/);
+  assert.match(md, /链谱 9 · 链X/);
+  ok('renderChainsMermaid 从 cli.flow.chains 生成（bucket-only fixture）');
+} catch (e) { bad('renderChainsMermaid bucket-only', e); }
+
+// 50) renderTopologyArtifacts：输出目录读 cli.render.output_dir
+try {
+  const arts = renderTopologyArtifacts(RENDER_BUCKET_FIXTURE);
+  assert.ok(Object.keys(arts).length > 0);
+  assert.ok(Object.keys(arts).every((k) => k.startsWith('custom/render/dir/')));
+  ok('renderTopologyArtifacts 输出目录读 cli.render.output_dir（bucket-only fixture）');
+} catch (e) { bad('renderTopologyArtifacts bucket-only', e); }
+
+// 51) reconcileTopology：README 对账仅认 13 路由场景，混入短路型噪声验证过滤；sub_modes 读 skills 桶
+try {
+  const syntheticScenarios = Array.from({ length: 13 }, (_, i) => ({
+    id: `synth-${i}`,
+    category: '任务型',
+    label: `合成场景${i}`,
+    signal: `sig-${i}`,
+    signals: [`sig-${i}`],
+    route_to: 'skill-a',
+    sub_mode: null,
+    default_depth: 'L1',
+  }));
+  const shortCircuitNoise = [
+    { id: 'noise-short-1', category: '短路型', label: '噪声短路1', signals: ['noise-1'], route_to: 'skip' },
+    { id: 'noise-short-2', category: '短路型', label: '噪声短路2', signals: ['noise-2'], route_to: 'skip' },
+  ];
+  const fixture = {
+    skills: {
+      'skill-a': {
+        kind: 'skill', ref: 'skill-a', responsibility: 'r', io: 'io',
+        constraint_dimension: 'x', entry_signals: ['e'], sub_modes: ['modeX'],
+      },
+    },
+    cli: {
+      router: 'test-router',
+      flow: { graph: [], chains: [] },
+      scenarios: [...syntheticScenarios, ...shortCircuitNoise],
+    },
+  };
+  const header = [
+    '### 场景 → Skill 路由速查表',
+    '',
+    '| 场景 | 信号 | 路由到 | 子模式 | 默认深度 |',
+    '| --- | --- | --- | --- | --- |',
+  ];
+  const rows = syntheticScenarios.map((s) => `| ${s.label} | ${s.signal} | ${s.route_to} | — | ${s.default_depth} |`);
+  const readme = [...header, ...rows, ''].join('\n');
+  const issues = reconcileTopology(fixture, {
+    readme,
+    chainsDoc: '',
+    skillSubModes: { 'skill-a': ['modeX'] },
+  });
+  assert.deepEqual(issues, [], issues.join('\n'));
+  ok('reconcileTopology 过滤短路型仅对账 13 路由场景、sub_modes 读 skills 桶（bucket-only fixture）');
+} catch (e) { bad('reconcileTopology bucket-only', e); }
+
+// ── CLI 入口消费方（scenarios/run-node/attention/chains catalog）bucket-only fixture ──
+const BUCKET_ONLY_CLI_TOPOLOGY = {
+  version: 2,
+  skills: {
+    'skill-a': { kind: 'script', run: 'node -e "process.exit(0)"' },
+    'skill-gate': { kind: 'script', run: 'node -e "process.exit(0)"', gate: true, enforce: 'hook' },
+  },
+  cli: {
+    router: 'test-router',
+    flow: {
+      graph: [],
+      chains: [{ id: 'chain-x', name: '链X', hops: ['skill-a', 'skill-gate'] }],
+    },
+    scenarios: [
+      { id: 'short-a', category: '短路型', label: '短路A', signals: ['sig-short'], route_to: 'skip' },
+      {
+        id: 'normal-a', category: '任务型', label: '普通A', signal: 'sig-normal',
+        signals: ['sig-normal'], route_to: 'skill-a', sub_mode: null, default_depth: 'L1',
+      },
+      {
+        id: 'chained-a', category: '任务型', label: '链场景', signal: 'sig-chain',
+        signals: ['sig-chain'], route_to: 'chain-x', sub_mode: null, default_depth: 'L2',
+      },
+    ],
+  },
+};
+
+// 52) buildChainsCatalog：chains/nodes/l0 均从双桶取值（bucket-only fixture）
+try {
+  const catalog = buildChainsCatalog(BUCKET_ONLY_CLI_TOPOLOGY);
+  assert.deepEqual(catalog.chains.map((c) => c.id), ['chain-x']);
+  assert.deepEqual(catalog.nodes.map((n) => n.id).sort(), ['skill-a', 'skill-gate']);
+  assert.deepEqual(catalog.l0.map((r) => r.id), ['short-a']);
+  ok('buildChainsCatalog 从 skills / cli.flow.chains / cli.scenarios 短路型取值（bucket-only fixture）');
+} catch (e) { bad('buildChainsCatalog bucket-only', e); }
+
+// 53) instantiateChainFromTopology / listChainIds：从 cli.flow.chains 取值（bucket-only fixture，纯函数无需落盘）
+try {
+  assert.equal(instantiateChainFromTopology(BUCKET_ONLY_CLI_TOPOLOGY, 'chain-x'), 'skill-a,skill-gate');
+  assert.deepEqual(listChainIds(BUCKET_ONLY_CLI_TOPOLOGY), ['chain-x']);
+  ok('instantiateChainFromTopology/listChainIds 从 cli.flow.chains 取值（bucket-only fixture）');
+} catch (e) { bad('kb-topology-flow bucket-only', e); }
+
+// 54) kb-flow --chain 缺 id 时错误文案指向 cli.flow.chains（非旧 topology.chains）
+try {
+  const outputs = [];
+  const oldErr = console.error;
+  console.error = (...a) => outputs.push(a.join(' '));
+  const code = runFlowCli(['start', '--chain']);
+  console.error = oldErr;
+  assert.equal(code, 1);
+  assert.ok(outputs.some((l) => l.includes('cli.flow.chains')), outputs.join('\n'));
+  ok('kb-flow --chain 缺 id 错误文案指向 cli.flow.chains');
+} catch (e) { bad('kb-flow chain error text', e); }
+
+// CLI 入口（scenarios/run-node/attention）须经 loadTopology 读盘，故落一个 bucket-only 临时拓扑文件复用。
+{
+  const bucketDir = mkdtempSync(join(tmpdir(), 'kbbucket-' + Date.now() + '-'));
+  const bucketTopoPath = join(bucketDir, 'bucket-topology.yaml');
+  writeFileSync(bucketTopoPath, stringifyYaml(BUCKET_ONLY_CLI_TOPOLOGY), 'utf-8');
+
+  // 55) scenarios 菜单：从 cli.scenarios 取值并过滤短路型
+  try {
+    const outputs = [];
+    const oldLog = console.log;
+    console.log = (...a) => outputs.push(a.join(' '));
+    const code = runScenariosCli([], { wantJson: true, topologyPath: bucketTopoPath });
+    console.log = oldLog;
+    assert.equal(code, 0);
+    const j = JSON.parse(outputs[0]);
+    assert.deepEqual(j.map((s) => s.id).sort(), ['chained-a', 'normal-a']);
+    ok('scenarios 菜单从 cli.scenarios 取值并过滤短路型（bucket-only fixture）');
+  } catch (e) { bad('scenarios menu bucket-only', e); }
+
+  // 56) scenario 详情单跳：从 skills 双桶取节点 kind
+  try {
+    const outputs = [];
+    const oldLog = console.log;
+    console.log = (...a) => outputs.push(a.join(' '));
+    const code = runScenarioCli(['normal-a', '--json'], { wantJson: true, topologyPath: bucketTopoPath });
+    console.log = oldLog;
+    assert.equal(code, 0);
+    const j = JSON.parse(outputs[0]);
+    assert.equal(j.id, 'normal-a');
+    assert.deepEqual(j.chain.map((c) => c.id), ['skill-a']);
+    assert.equal(j.chain[0].kind, 'script');
+    ok('scenario 详情单跳从 skills 双桶取值（bucket-only fixture）');
+  } catch (e) { bad('scenario detail single-hop bucket-only', e); }
+
+  // 57) scenario 详情多跳：编排链由 route_to 展开 cli.flow.chains（替代已废的 scenario.chain 字段）
+  try {
+    const outputs = [];
+    const oldLog = console.log;
+    console.log = (...a) => outputs.push(a.join(' '));
+    const code = runScenarioCli(['chained-a', '--json'], { wantJson: true, topologyPath: bucketTopoPath });
+    console.log = oldLog;
+    assert.equal(code, 0);
+    const j = JSON.parse(outputs[0]);
+    assert.deepEqual(j.chain.map((c) => c.id), ['skill-a', 'skill-gate']);
+    assert.equal(j.chain[1].kind, 'script');
+    ok('scenario 详情多跳编排链从 cli.flow.chains 展开（bucket-only fixture）');
+  } catch (e) { bad('scenario detail chained bucket-only', e); }
+
+  // 58) run-node：从 skills 双桶取节点
+  try {
+    const outputs = [];
+    const oldLog = console.log;
+    const oldErr = console.error;
+    console.log = (...a) => outputs.push(a.join(' '));
+    console.error = (...a) => outputs.push(a.join(' '));
+    const code = runNodeCli(['skill-a'], { topologyPath: bucketTopoPath });
+    console.log = oldLog;
+    console.error = oldErr;
+    assert.equal(code, 0, outputs.join('\n'));
+    ok('run-node 从 skills 双桶取节点（bucket-only fixture）');
+  } catch (e) { bad('run-node bucket-only', e); }
+
+  // 59) attention：hook gate 节点从 skills 双桶识别
+  try {
+    const dir = mkdtempSync(join(tmpdir(), 'kbattention-bucket-' + Date.now() + '-'));
+    const session = 'bucket-attention';
+    const instDir = join(dir, session);
+    mkdirSync(instDir, { recursive: true });
+    writeFileSync(join(instDir, 'main.json'), JSON.stringify({ chain: [{ node: 'skill-gate', status: 'current' }], cursor: 0 }), 'utf-8');
+    const oldFlowDir = process.env.KB_FLOW_DIR;
+    const oldSession = process.env.KB_FLOW_SESSION;
+    process.env.KB_FLOW_DIR = dir;
+    process.env.KB_FLOW_SESSION = session;
+    const outputs = [];
+    const oldLog = console.log;
+    console.log = (...a) => outputs.push(a.join(' '));
+    try {
+      const code = runAttentionCli([], { wantJson: true, topologyPath: bucketTopoPath });
+      assert.equal(code, 0);
+      const j = JSON.parse(outputs.pop());
+      assert.deepEqual(j, { mode: 'gate', instance: 'main', node: 'skill-gate', passed: false });
+    } finally {
+      console.log = oldLog;
+      if (oldFlowDir === undefined) delete process.env.KB_FLOW_DIR; else process.env.KB_FLOW_DIR = oldFlowDir;
+      if (oldSession === undefined) delete process.env.KB_FLOW_SESSION; else process.env.KB_FLOW_SESSION = oldSession;
+      rmSync(dir, { recursive: true, force: true });
+    }
+    ok('attention 从 skills 双桶识别 hook gate 节点（bucket-only fixture）');
+  } catch (e) { bad('attention gate bucket-only', e); }
+
+  // 60) attention menu 模式：从 cli.scenarios 取值并过滤短路型
+  try {
+    const dir = mkdtempSync(join(tmpdir(), 'kbattention-bucket-menu-' + Date.now() + '-'));
+    const session = 'bucket-attention-menu';
+    const oldFlowDir = process.env.KB_FLOW_DIR;
+    const oldSession = process.env.KB_FLOW_SESSION;
+    process.env.KB_FLOW_DIR = dir;
+    process.env.KB_FLOW_SESSION = session;
+    const outputs = [];
+    const oldLog = console.log;
+    console.log = (...a) => outputs.push(a.join(' '));
+    try {
+      const code = runAttentionCli([], { wantJson: true, topologyPath: bucketTopoPath });
+      assert.equal(code, 0);
+      const j = JSON.parse(outputs[0]);
+      assert.equal(j.mode, 'menu');
+      assert.deepEqual(j.menu.map((m) => m.id).sort(), ['chained-a', 'normal-a']);
+    } finally {
+      console.log = oldLog;
+      if (oldFlowDir === undefined) delete process.env.KB_FLOW_DIR; else process.env.KB_FLOW_DIR = oldFlowDir;
+      if (oldSession === undefined) delete process.env.KB_FLOW_SESSION; else process.env.KB_FLOW_SESSION = oldSession;
+      rmSync(dir, { recursive: true, force: true });
+    }
+    ok('attention menu 模式从 cli.scenarios 取值并过滤短路型（bucket-only fixture）');
+  } catch (e) { bad('attention menu bucket-only', e); }
+
+  rmSync(bucketDir, { recursive: true, force: true });
+}
 
 // ── node 配置动词族测试 ──
 

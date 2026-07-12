@@ -31,19 +31,20 @@ function parseText(args) {
  */
 export function buildChainsCatalog(topology) {
   return {
-    chains: (topology.chains || []).map((c) => ({
+    chains: (topology.cli?.flow?.chains || []).map((c) => ({
       id: c.id,
       name: c.name,
       hops: c.hops,
     })),
-    nodes: Object.entries(topology.nodes || {}).map(([id, n]) => ({
+    nodes: Object.entries(topology.skills || {}).map(([id, n]) => ({
       id,
       kind: n.kind,
       ref: n.ref,
       responsibility: n.responsibility,
       entry_signals: n.entry_signals,
     })),
-    l0: (topology.l0_short_circuit || []).map((r) => ({
+    // L0 短路判据现落在 cli.scenarios（category:'短路型'），非独立顶层段。
+    l0: (topology.cli?.scenarios || []).filter((s) => s.category === '短路型').map((r) => ({
       id: r.id,
       label: r.label,
       signals: r.signals,
