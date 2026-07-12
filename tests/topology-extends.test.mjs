@@ -100,6 +100,21 @@ try {
   ok('cli.flow.machines 新 id 追加合并（base m1 + derived m2 并存）');
 } catch (e) { bad('cli flow machines new id append', e); }
 
+// 6c. cli.enable（总闸）经 extends 合并存活——回归：mergeCli 曾只拼 router/render/flow/scenarios
+// 丢掉 enable，致运行时 extends 文件的 cli.enable 被静默清除、enable/disable 动词对其失效。
+try {
+  const baseNoEnable = { version: 2, skills: {}, cli: { router: 'r', flow: { machines: [] }, scenarios: [] } };
+  const d1 = mergeTopology(baseNoEnable, { cli: { enable: true } });
+  assert.equal(d1.data.cli.enable, true, '派生 cli.enable:true 经合并存活（不被丢弃）');
+  const d2 = mergeTopology(baseNoEnable, { cli: { enable: false } });
+  assert.equal(d2.data.cli.enable, false, '派生 cli.enable:false 显式关经合并保留（?? 不误当缺省）');
+  const d3 = mergeTopology({ version: 2, skills: {}, cli: { router: 'r', enable: false, flow: { machines: [] }, scenarios: [] } }, { cli: { router: 'r2' } });
+  assert.equal(d3.data.cli.enable, false, 'base cli.enable 在派生未覆盖时保留');
+  const d4 = mergeTopology(baseNoEnable, { cli: { router: 'r2' } });
+  assert.equal('enable' in d4.data.cli, false, '两侧皆无 enable 时不平白加键（默认启用）');
+  ok('cli.enable 经 extends 合并存活/覆盖/省略');
+} catch (e) { bad('cli enable merge preservation', e); }
+
 // 7. cli.scenarios 同 id → 整项替换
 try {
   const base = {

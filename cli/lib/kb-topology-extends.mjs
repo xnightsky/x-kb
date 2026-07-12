@@ -118,6 +118,7 @@ function mergeScenarios(base = [], derived = []) {
 
 /**
  * `cli` 桶合并：禁止整体 spread 覆盖，逐子段分别合并——
+ * `enable` 标量派生覆盖（总闸经 extends 展开须存活，否则运行时文件的 cli.enable 被丢）；
  * `router` 标量派生覆盖；`render` 对象浅合并；`flow.machines` 按键 upsert；
  * `scenarios` 同 id 整项替换、新 id 追加末尾。
  */
@@ -128,12 +129,17 @@ function mergeCli(base = {}, derived = {}) {
   if (Array.isArray(base.flow?.machines) || Array.isArray(derived.flow?.machines)) {
     flow.machines = mergeKeyedList(base.flow?.machines, derived.flow?.machines, (m) => m.id);
   }
-  return {
+  const merged = {
     router: derived.router ?? base.router,
     render: { ...(base.render ?? {}), ...(derived.render ?? {}) },
     flow,
     scenarios: mergeScenarios(base.scenarios, derived.scenarios),
   };
+  // cli.enable（总闸）经 extends 展开须存活：派生覆盖 base（`??` 保留显式 false），
+  // 两侧皆无则省略该键（默认启用），保持既有 deepEqual 断言不被平白加键破坏。
+  const enable = derived.enable ?? base.enable;
+  if (enable !== undefined) merged.enable = enable;
+  return merged;
 }
 
 /**
