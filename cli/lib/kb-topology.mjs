@@ -29,6 +29,9 @@ export function getVirtualNodes(topology) {
   for (const chain of topology?.cli?.flow?.chains ?? []) {
     for (const hop of chain?.hops ?? []) nodes.add(hop);
   }
+  for (const machine of topology?.cli?.flow?.machines ?? []) {
+    for (const key of Object.keys(machine?.states ?? {})) nodes.add(key);
+  }
   for (const id of [...nodes]) {
     if (!id || skills.has(id) || id === router || id === 'skip' || id === 'skills') nodes.delete(id);
   }
@@ -179,7 +182,12 @@ export function validateTopologySchema(data) {
 
   const cli = /** @type {Record<string, any>} */ (root.cli ?? {});
   if (!cli.router) errors.push('cli.router 必填');
-  if (!cli.flow || !Array.isArray(cli.flow.chains)) errors.push('cli.flow.chains 必填且须为数组');
+  const hasChainsArray = Array.isArray(cli.flow?.chains);
+  const hasMachinesArray = Array.isArray(cli.flow?.machines);
+  if (!cli.flow || (!hasChainsArray && !hasMachinesArray)) {
+    // 并存期：chains 或 machines 至少一个为数组即可；两者都缺/都非数组才报错。
+    errors.push('cli.flow 须含 chains 或 machines 数组');
+  }
   if (!Array.isArray(cli.scenarios)) errors.push('cli.scenarios 必填且须为数组');
   const chainIds = new Set();
   for (const c of cli.flow?.chains ?? []) {
@@ -201,6 +209,63 @@ export function validateTopologySchema(data) {
     if (reserved.has(id)) errors.push(`chain id ${id} 为保留 id`);
     if (directHops.has(id)) errors.push(`chain id ${id} 与直接 hop id 碰撞`);
   }
+
+  // machines（statechart）结构校验——本层只查结构形状（三态互斥/非空/引用形状），
+  // 不做可达性/终止性/引用目标存在性深层校验（Task 1.2 负责）。
+  const machineIds = new Set();
+  for (const m of cli.flow?.machines ?? []) {
+    if (!m?.id) { errors.push('cli.flow.machines 条目缺少 id'); continue; }
+    const mid = m.id;
+    if (machineIds.has(mid)) errors.push(`cli.flow.machines id 重复: ${mid}`);
+    else machineIds.add(mid);
+    if (reserved.has(mid)) errors.push(`machine id ${mid} 为保留 id`);
+    if (directHops.has(mid)) errors.push(`machine id ${mid} 与直接 hop id 碰撞`);
+    if (chainIds.has(mid)) errors.push(`machine id ${mid} 与 chain id 重复`);
+
+    const hasInitial = typeof m.initial === 'string' && m.initial.trim() !== '';
+    if (!hasInitial) errors.push(`machines.${mid} 缺少 initial`);
+
+    const states = m.states;
+    const statesOk = !!states && typeof states === 'object' && !Array.isArray(states);
+    if (!statesOk) {
+      errors.push(`machines.${mid} states 必须是对象`);
+      continue;
+    }
+    if (hasInitial && !(m.initial in states)) {
+      errors.push(`machines.${mid} initial ${m.initial} 不在 states 中`);
+    }
+    for (const key of Object.keys(states)) {
+      const st = /** @type {Record<string, unknown>} */ (states[key]);
+      const stOk = !!st && typeof st === 'object' && !Array.isArray(st);
+      const hasNext = stOk && 'next' in st;
+      const hasBranches = stOk && 'branches' in st;
+      const isFinal = stOk && st.final === true;
+      const n = (hasNext ? 1 : 0) + (hasBranches ? 1 : 0) + (isFinal ? 1 : 0);
+      if (!stOk || n !== 1) {
+        errors.push(`machines.${mid}.states.${key} 须恰为 next / branches / final 之一`);
+        continue;
+      }
+      if (hasNext) {
+        if (typeof st.next !== 'string' || st.next.trim() === '') {
+          errors.push(`machines.${mid}.states.${key} next 必须是非空字符串`);
+        }
+      } else if (hasBranches) {
+        if (!Array.isArray(st.branches) || st.branches.length === 0) {
+          errors.push(`machines.${mid}.states.${key} branches 必须是非空数组`);
+        } else {
+          st.branches.forEach((br, i) => {
+            const whenOk = br && typeof br.when === 'string' && br.when.trim() !== '';
+            if (!whenOk) errors.push(`machines.${mid}.states.${key} branches[${i}] 缺少 when`);
+            const brHasNext = !!br && typeof br.next === 'string' && br.next.trim() !== '';
+            const brIsFinal = !!br && br.final === true;
+            const brN = (brHasNext ? 1 : 0) + (brIsFinal ? 1 : 0);
+            if (brN !== 1) errors.push(`machines.${mid}.states.${key} branches[${i}] 须恰有 next 或 final`);
+          });
+        }
+      }
+    }
+  }
+
   for (const scenario of cli.scenarios ?? []) {
     const name = scenario?.id ?? '?';
     if (!scenario?.label) errors.push(`cli.scenarios.${name} 缺少 label`);
@@ -210,7 +275,12 @@ export function validateTopologySchema(data) {
     if (scenario?.route_to === 'skip' && scenario?.category !== '短路型') {
       errors.push(`cli.scenarios.${name} route_to: skip 仅允许短路型`);
     }
-    if (scenario?.route_to !== 'skip' && !directHops.has(scenario?.route_to) && !chainIds.has(scenario?.route_to)) {
+    if (
+      scenario?.route_to !== 'skip'
+      && !directHops.has(scenario?.route_to)
+      && !chainIds.has(scenario?.route_to)
+      && !machineIds.has(scenario?.route_to)
+    ) {
       errors.push(`cli.scenarios.${name} route_to ${String(scenario?.route_to)} 未声明`);
     }
   }

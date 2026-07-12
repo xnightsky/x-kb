@@ -358,7 +358,7 @@ try {
   };
   assert.deepEqual(validateTopologySchema(valid), []);
   assert.ok(validateTopologySchema({ version: 2, skills: {} }).some((e) => e.includes('cli')));
-  assert.ok(validateTopologySchema({ ...valid, cli: { router: 'router', flow: {}, scenarios: [] } }).some((e) => e.includes('flow.chains')));
+  assert.ok(validateTopologySchema({ ...valid, cli: { router: 'router', flow: {}, scenarios: [] } }).some((e) => e.includes('chains 或 machines')));
   assert.ok(validateTopologySchema({ ...valid, cli: { ...valid.cli, scenarios: [{ id: 'bad', category: '短路型', label: 'bad', signals: ['bad'], route_to: 'worker' }] } }).some((e) => e.includes('短路型')));
   assert.ok(validateTopologySchema({ ...valid, cli: { ...valid.cli, scenarios: [{ id: 'bad', category: '任务型', label: 'bad', signal: 'bad', signals: ['bad'], route_to: 'skip' }] } }).some((e) => e.includes('skip')));
   assert.ok(validateTopologySchema({ ...valid, cli: { ...valid.cli, scenarios: [{ id: 'bad', category: '任务型', label: 'bad', signal: 'bad', signals: ['bad'], route_to: 'router' }] } }).some((e) => e.includes('route_to')));
@@ -610,6 +610,227 @@ try {
   assert.deepEqual(hits, [], `发现旧结构残留：\n${hits.join('\n')}`);
   ok(`残留扫描：cli/**/*.mjs（${cliFiles.length} 文件）与根 .kb-topology*.yaml（${yamlFiles.length} 文件）无垫片/旧结构 token 残留`);
 } catch (e) { bad('residue scan: no legacy shim tokens', e); }
+
+// N+20. machines schema 正例：线性 machine（tech-selection 形态）通过校验
+try {
+  const errors = validateTopologySchema({
+    version: 2,
+    skills: {},
+    cli: {
+      router: 'router',
+      flow: {
+        chains: [],
+        machines: [
+          {
+            id: 'tech-selection',
+            name: '技术选型',
+            spectrum: 3,
+            initial: 'kb-recall',
+            states: {
+              'kb-recall': { next: 'external-sources' },
+              'external-sources': { next: 'comparison-matrix' },
+              'comparison-matrix': { next: 'kb-plan' },
+              'kb-plan': { final: true },
+            },
+          },
+        ],
+      },
+      scenarios: [],
+    },
+  });
+  assert.equal(errors.length, 0, errors.join('; '));
+  ok('validateTopologySchema 线性 machine 正例通过');
+} catch (e) { bad('machine linear positive', e); }
+
+// N+21. machines schema 正例：树+图 machine（conflict-remediation 形态，含回边）通过校验
+try {
+  const errors = validateTopologySchema({
+    version: 2,
+    skills: {},
+    cli: {
+      router: 'router',
+      flow: {
+        chains: [],
+        machines: [
+          {
+            id: 'conflict-remediation',
+            name: '冲突处理',
+            initial: 'kb-doctor',
+            states: {
+              'kb-doctor': {
+                branches: [
+                  { when: '发现真实冲突、需人发起清理', next: 'kb-curate' },
+                  { when: '仅诊断确认、无需改动', final: true },
+                ],
+              },
+              'kb-curate': { next: 'kb-plan' },
+              'kb-plan': {
+                branches: [
+                  { when: '冲突未消，需回到诊断重判', next: 'kb-doctor' },
+                  { when: '已收口', final: true },
+                ],
+              },
+            },
+          },
+        ],
+      },
+      scenarios: [],
+    },
+  });
+  assert.equal(errors.length, 0, errors.join('; '));
+  ok('validateTopologySchema 树+图 machine（含回边）正例通过');
+} catch (e) { bad('machine graph positive', e); }
+
+// N+22. machines 缺 initial 报错
+try {
+  const errors = validateTopologySchema({
+    version: 2, skills: {},
+    cli: { router: 'router', flow: { chains: [], machines: [{ id: 'm1', states: { a: { final: true } } }] }, scenarios: [] },
+  });
+  assert.ok(errors.some((e) => e.includes('缺少 initial')));
+  ok('validateTopologySchema machines 缺 initial 报错');
+} catch (e) { bad('machine missing initial', e); }
+
+// N+23. machines initial 不在 states 中报错
+try {
+  const errors = validateTopologySchema({
+    version: 2, skills: {},
+    cli: { router: 'router', flow: { chains: [], machines: [{ id: 'm1', initial: 'nope', states: { a: { final: true } } }] }, scenarios: [] },
+  });
+  assert.ok(errors.some((e) => e.includes('initial') && e.includes('不在 states 中')));
+  ok('validateTopologySchema machines initial 不在 states 中报错');
+} catch (e) { bad('machine initial not in states', e); }
+
+// N+24. machines 某 state 同时有 next 和 branches（互斥）报错
+try {
+  const errors = validateTopologySchema({
+    version: 2, skills: {},
+    cli: {
+      router: 'router',
+      flow: {
+        chains: [],
+        machines: [{
+          id: 'm1', initial: 'a',
+          states: { a: { next: 'b', branches: [{ when: 'x', next: 'b' }] }, b: { final: true } },
+        }],
+      },
+      scenarios: [],
+    },
+  });
+  assert.ok(errors.some((e) => e.includes('须恰为 next / branches / final 之一')));
+  ok('validateTopologySchema machines state next+branches 互斥报错');
+} catch (e) { bad('machine state mutual exclusion', e); }
+
+// N+25. machines 某 state 三态都无报错
+try {
+  const errors = validateTopologySchema({
+    version: 2, skills: {},
+    cli: { router: 'router', flow: { chains: [], machines: [{ id: 'm1', initial: 'a', states: { a: {} } }] }, scenarios: [] },
+  });
+  assert.ok(errors.some((e) => e.includes('须恰为 next / branches / final 之一')));
+  ok('validateTopologySchema machines state 三态都无报错');
+} catch (e) { bad('machine state none', e); }
+
+// N+26. machines branch 缺 when 报错
+try {
+  const errors = validateTopologySchema({
+    version: 2, skills: {},
+    cli: {
+      router: 'router',
+      flow: { chains: [], machines: [{ id: 'm1', initial: 'a', states: { a: { branches: [{ next: 'b' }] }, b: { final: true } } }] },
+      scenarios: [],
+    },
+  });
+  assert.ok(errors.some((e) => e.includes('branches[0] 缺少 when')));
+  ok('validateTopologySchema machines branch 缺 when 报错');
+} catch (e) { bad('machine branch missing when', e); }
+
+// N+27. machines branch 既无 next 也无 final 报错
+try {
+  const errors = validateTopologySchema({
+    version: 2, skills: {},
+    cli: {
+      router: 'router',
+      flow: { chains: [], machines: [{ id: 'm1', initial: 'a', states: { a: { branches: [{ when: 'x' }] } } }] },
+      scenarios: [],
+    },
+  });
+  assert.ok(errors.some((e) => e.includes('须恰有 next 或 final')));
+  ok('validateTopologySchema machines branch 既无 next 也无 final 报错');
+} catch (e) { bad('machine branch missing next/final', e); }
+
+// N+28. machine id 撞保留 id 报错
+try {
+  const errors = validateTopologySchema({
+    version: 2, skills: {},
+    cli: { router: 'router', flow: { chains: [], machines: [{ id: 'router', initial: 'a', states: { a: { final: true } } }] }, scenarios: [] },
+  });
+  assert.ok(errors.some((e) => e.includes('为保留 id')));
+  ok('validateTopologySchema machines id 撞保留 id 报错');
+} catch (e) { bad('machine id reserved', e); }
+
+// N+29. 两 machine id 重复报错
+try {
+  const errors = validateTopologySchema({
+    version: 2, skills: {},
+    cli: {
+      router: 'router',
+      flow: {
+        chains: [],
+        machines: [
+          { id: 'dup', initial: 'a', states: { a: { final: true } } },
+          { id: 'dup', initial: 'b', states: { b: { final: true } } },
+        ],
+      },
+      scenarios: [],
+    },
+  });
+  assert.ok(errors.some((e) => e.includes('machines id 重复: dup')));
+  ok('validateTopologySchema machines id 重复报错');
+} catch (e) { bad('machine id duplicate', e); }
+
+// N+30. getVirtualNodes 应纳入 machines 的 state key（虚拟节点，如非 skill 的 some-virtual）
+try {
+  const { getVirtualNodes } = await import('../cli/lib/kb-topology.mjs');
+  const data = {
+    version: 2, skills: {},
+    cli: {
+      router: 'router',
+      flow: { chains: [], machines: [{ id: 'm1', initial: 'some-virtual', states: { 'some-virtual': { final: true } } }] },
+      scenarios: [],
+    },
+  };
+  assert.ok(getVirtualNodes(data).has('some-virtual'));
+  ok('getVirtualNodes 含 machines 的 topology 纳入 state key 虚拟节点');
+} catch (e) { bad('getVirtualNodes machines', e); }
+
+// N+31. 并存：合法 chains 与合法 machines 同时存在 → schema 通过（0 错误）
+try {
+  const errors = validateTopologySchema({
+    version: 2,
+    skills: { worker: { kind: 'prompt', payload: 'x' } },
+    cli: {
+      router: 'router',
+      flow: {
+        chains: [{ id: 'c1', hops: ['worker', 'virtual-hop'] }],
+        machines: [{ id: 'm1', initial: 'worker', states: { worker: { final: true } } }],
+      },
+      scenarios: [{ id: 's', category: '任务型', label: 'test', signal: 'test', signals: ['test'], route_to: 'worker' }],
+    },
+  });
+  assert.equal(errors.length, 0, errors.join('; '));
+  ok('validateTopologySchema chains 与 machines 并存合法通过');
+} catch (e) { bad('chains and machines coexist', e); }
+
+// N+32. cli.flow 两者皆缺（无 chains 无 machines）报错
+try {
+  const errors = validateTopologySchema({
+    version: 2, skills: {},
+    cli: { router: 'router', flow: {}, scenarios: [] },
+  });
+  assert.ok(errors.some((e) => e.includes('chains 或 machines')));
+  ok('validateTopologySchema cli.flow 两者皆缺报错');
+} catch (e) { bad('flow both missing', e); }
 
 console.log(`\ntopology test: ${pass} ok, ${fail} failed`);
 process.exit(fail > 0 ? 1 : 0);
