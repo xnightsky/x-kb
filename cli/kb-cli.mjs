@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * @file kb-cli.mjs — 拓扑 CLI 统一入口（validate / render / resolve / flow）
+ * @file kb-cli.mjs — 拓扑 CLI 统一入口（validate / render / flow / chains）
  * @module cli/kb-cli
  *
  * 选型说明：kb-flow 已收编为内部 reducer 库，flow 子命令直接 import 调用；
@@ -9,9 +9,8 @@
  * 用法:
  *   node cli/kb-cli.mjs validate [--json]
  *   node cli/kb-cli.mjs render [--stdout]
- *   node cli/kb-cli.mjs resolve [--json] [--text "..."] [--depth L1] [--session-recall-done]
  *   node cli/kb-cli.mjs flow <start|next|...> [...]  （直接驱动 kb-flow 多实例状态机）
- *   node cli/kb-cli.mjs chains [--text "..."] [--status] [--json]  （路由目录与活跃实例态）
+ *   node cli/kb-cli.mjs chains [--status] [--json]  （路由目录与活跃实例态）
  *   node cli/kb-cli.mjs scenarios [--json]                        （场景菜单，仅 id+signal 省 token）
  *   node cli/kb-cli.mjs scenario <id> [--json] [--print]          （单场景定位→吐编排链）
  *   node cli/kb-cli.mjs run-node <id>                              （执行族节点执行器）
@@ -31,16 +30,15 @@ const wantJson = rest.includes('--json');
 const filteredRest = rest.filter((a) => a !== '--json');
 
 if (!cmd || cmd === '--help' || cmd === '-h') {
-  console.log(`用法: x-kb <validate|render|resolve|flow|chains|chain|scenarios|scenario|run-node> [options]
+  console.log(`用法: x-kb <validate|render|flow|chains|chain|scenarios|scenario|run-node> [options]
 
   validate   拓扑 schema + 结构约束（无环/跳数/成员/闸门）
   render     .kb-topology.yaml → Mermaid 生成物（默认写 topology.render.output_dir 指定目录）
-  resolve    场景特征确定性匹配（无命中输出留白）
   flow       链路状态机（多实例：--as/--on）
-  chains     路由目录（链谱/成员/L0/活跃实例；--text 附命中建议；--status 只吐实例态）
+  chains     路由目录（链谱/成员/L0/活跃实例；--status 只吐实例态）
   chain      配置链谱模板（add/edit/rm；写 .kb-topology.yaml → 自动 validate → 自动 render）
   node       配置节点模板（add/edit/rm；写 .kb-topology.yaml → 自动 validate → 自动 render）
-  scenarios  场景菜单（仅 id+signal，省 token；供 hook 注入）
+  scenarios  场景菜单（仅 id+label，省 token；供 hook 注入）
   scenario   按 id 精确取一个场景，吐编排链（每节点标注 kind 及披露/执行）
   run-node   执行族节点：以 shell 跑其 run 命令，输出结果与 pass/fail：以 shell 跑其 run 命令，输出结果与 pass/fail
   attention   hook 载荷决策入口：空闲→场景菜单 / 有实例僵住→催办 pump（只读，不写 sync）`);
@@ -57,12 +55,6 @@ if (cmd === 'render') {
   writeSyncMarker();
   const { runRenderCli } = await import('./commands/render.mjs');
   process.exit(runRenderCli(filteredRest, { kbRoot }));
-}
-
-if (cmd === 'resolve') {
-  writeSyncMarker();
-  const { runResolveCli } = await import('./domain/kb-topology-resolve.mjs');
-  process.exit(runResolveCli(filteredRest, { wantJson }));
 }
 
 if (cmd === 'flow') {
@@ -115,5 +107,5 @@ if (cmd === 'attention') {
   process.exit(runAttentionCli(statusFiltered, { wantJson }));
 }
 
-console.error(`[kb-cli] 未知子命令: ${cmd}；可用: validate / render / resolve / flow / chains / chain / scenarios / scenario / run-node / attention`);
+console.error(`[kb-cli] 未知子命令: ${cmd}；可用: validate / render / flow / chains / chain / scenarios / scenario / run-node / attention`);
 process.exit(1);

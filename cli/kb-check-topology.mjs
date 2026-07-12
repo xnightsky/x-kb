@@ -58,11 +58,11 @@ function normalizeRouteId(text, routeIds) {
 }
 
 /**
- * 从 README 场景速查表抽取 { label, route_to, sub_mode, default_depth }。
+ * 从 README 场景速查表抽取 { label, route_to }。
  *
  * @param {string} content
  * @param {object} topology 用于派生合法路由 id 集（归一化用，见 deriveRouteIds）
- * @returns {{ label: string, route_to: string, sub_mode: string|null, default_depth: string|null }[]}
+ * @returns {{ label: string, route_to: string }[]}
  */
 export function extractScenariosFromReadme(content, topology) {
   const idx = content.indexOf('### 场景 → Skill 路由速查表');
@@ -76,16 +76,10 @@ export function extractScenariosFromReadme(content, topology) {
     const line = lines[i];
     if (!line.trim().startsWith('|')) break;
     const cells = line.split('|').map((c) => c.trim()).filter(Boolean);
-    if (cells.length < 5 || cells[0] === '---') continue;
+    if (cells.length < 3 || cells[0] === '---') continue;
     const routeRaw = cells[2];
     const route_to = normalizeRouteId(routeRaw, routeIds);
-    let sub_mode = cells[3];
-    if (routeRaw.includes('comparison') || routeRaw.includes('排链')) sub_mode = 'comparison';
-    else if (sub_mode === '—' || sub_mode === '') sub_mode = null;
-    else if (sub_mode.includes('→')) sub_mode = 'scan';
-    let default_depth = cells[4];
-    if (default_depth === '—' || default_depth === '') default_depth = null;
-    rows.push({ label: cells[0], route_to, sub_mode, default_depth });
+    rows.push({ label: cells[0], route_to });
   }
   return rows;
 }
@@ -150,14 +144,6 @@ export function reconcileTopology(topology, sources) {
     const normRoute = (v) => normalizeRouteId(v, routeIds);
     if (normRoute(r.route_to) !== normRoute(t.route_to)) {
       issues.push(`场景「${r.label}」路由漂移: README→${r.route_to}, topology→${t.route_to}`);
-    }
-    if (String(r.sub_mode) !== String(t.sub_mode)) {
-      issues.push(`场景「${r.label}」子模式漂移: README→${r.sub_mode}, topology→${t.sub_mode}`);
-    }
-    if (r.default_depth !== t.default_depth && !(r.default_depth === null && t.default_depth === null)) {
-      if (String(r.default_depth) !== String(t.default_depth)) {
-        issues.push(`场景「${r.label}」默认深度漂移: README→${r.default_depth}, topology→${t.default_depth}`);
-      }
     }
   }
 

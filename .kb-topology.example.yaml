@@ -35,22 +35,9 @@ cli:
     - id: doc-health-check
       label: 文档健康检查（示例）
       category: 维护型
-      signal: 用户说「文档体检/健康检查/文档质量」
-      signals:
-        - 文档体检
-        - 文档健康
-        - 文档质量
       route_to: doc-health-check
-      sub_mode: null
-      default_depth: L1
 
     - id: fragment-consume
       label: 片段化消费（示例）
       category: 感知型
-      signal: 用户说「片段召回/正文片段」
-      signals:
-        - 片段召回
-        - 正文片段
       route_to: fragment-recall
-      sub_mode: null
-      default_depth: L1

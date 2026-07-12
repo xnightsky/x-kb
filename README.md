@@ -90,21 +90,21 @@
 
 ### 场景 → Skill 路由速查表
 
-| 场景 | 分类 | 路由到 | 子模式 | 默认深度 |
-| --- | --- | --- | --- | --- |
-| 实现功能 | 任务型 | kb-plan | — | L2 |
-| 技术选型 / 调研 | 任务型 | kb-websearch(广域)/对应源 skill | — | E1 |
-| 写执行计划 | 任务型 | kb-plan | plan-write | L2 |
-| 修 Bug | 任务型 | kb-recall | — | L1 |
-| 根因分析(“为什么”) | 分析型 | kb-recall | history-trace | L3 |
-| 风险评估 | 分析型 | kb-recall | domain-understand | L2 |
-| 方案评估 / 对比 | 分析型 | external-sources(comparison,共享协议) | — | E2 |
-| 阶段总结 / 收口 | 报告型 | kb-plan | stage-summary | L2 |
-| 复盘 / 教训 | 报告型 | kb-plan | retrospective | L3 |
-| 进入新模块 / 边界 | 感知型 | kb-recall | boundary-sense | L1 |
-| 出现“可能/大概” | 感知型 | kb-recall | confidence-check | L1 |
-| 方向类元问题(“下一步”) | 方向型 | kb-plan | roadmap | — |
-| 清理/瘦身/合并文档 | 维护型 | kb-curate | scan → propose →(人批)→ execute | L2 |
+| 场景 | 分类 | 路由到 |
+| --- | --- | --- |
+| 实现功能 | 任务型 | kb-plan |
+| 技术选型 / 调研 | 任务型 | kb-websearch(广域)/对应源 skill |
+| 写执行计划 | 任务型 | kb-plan |
+| 修 Bug | 任务型 | kb-recall |
+| 根因分析(“为什么”) | 分析型 | kb-recall |
+| 风险评估 | 分析型 | kb-recall |
+| 方案评估 / 对比 | 分析型 | external-sources(comparison,共享协议) |
+| 阶段总结 / 收口 | 报告型 | kb-plan |
+| 复盘 / 教训 | 报告型 | kb-plan |
+| 进入新模块 / 边界 | 感知型 | kb-recall |
+| 出现“可能/大概” | 感知型 | kb-recall |
+| 方向类元问题(“下一步”) | 方向型 | kb-plan |
+| 清理/瘦身/合并文档 | 维护型 | kb-curate |
 
 ---
 
@@ -234,7 +234,7 @@ node cli/kb-resolve.mjs plans
 | `kb-resolve.mjs` | `cli/` | 默认路径别名解析器，输出 `DEFAULT_PATHS` 中的约定路径 |
 | `kb-check-consistency.mjs` | `cli/` | 一致性检测:TODO.md 归档链接、plans/ status、superseded_by 指向 |
 | `kb-check-routing.mjs` | `cli/` | 路由结构静态校验:触发词互斥、子模式 fixture 覆盖、级联引用闭合 |
-| `kb-cli.mjs` | `cli/` | KB 路由 CLI 总入口:`validate/render/resolve/chains/flow/chain add|edit|rm`;`kb-flow` 已收编为内部 reducer 库,不再直调 |
+| `kb-cli.mjs` | `cli/` | KB 路由 CLI 总入口:`validate/render/chains/flow/chain add|edit|rm`;`kb-flow` 已收编为内部 reducer 库,不再直调 |
 | `kb-topology-chains.mjs` | `cli/commands/` | 构建 `kb-cli chains` 运行时目录（链谱模板、成员、L0、活跃实例、命中建议） |
 | `kb-topology-config.mjs` | `cli/commands/` | `kb-cli chain add/edit/rm` 配置动词:写 topology.yaml→自动 validate→自动 render |
 
@@ -301,7 +301,7 @@ skills-def/kb/
 ├── skills-def/kb-curate/SKILLS.md      # 文档园丁(清理/合并,人批后写)  子模式 ×3
 ├── skills-def/kb-doctor/SKILLS.md      # 诊断与风险分级警示（调独立检查脚本）        子模式 ×3
 ├── cli/                         # 共享脚本与路由 CLI 入口（原 helper/ 已分层迁入）
-│   ├── kb-cli.mjs               # 入口/分发器（薄壳）：validate / render / resolve / chains / flow / chain add|edit|rm
+│   ├── kb-cli.mjs               # 入口/分发器（薄壳）：validate / render / chains / flow / chain add|edit|rm
 │   ├── kb-resolve.mjs           # 默认路径别名解析器
 │   ├── kb-scan-drift.mjs        # 死路径侦察（kb-curate scan 的确定性子步骤）
 │   ├── kb-check-consistency.mjs # 一致性检查 CLI
@@ -314,7 +314,7 @@ skills-def/kb/
 │   │   └── artifacts.mjs        # 渲染产物批量写盘
 │   ├── domain/                  # 领域逻辑
 │   │   ├── kb-topology-validate.mjs  # topology 扩展校验（schema + 结构约束）
-│   │   ├── kb-topology-resolve.mjs   # 场景特征确定性匹配
+│   │   ├── kb-topology-resolve.mjs   # 命名链模板展开（route_to → hops）
 │   │   ├── kb-topology-flow.mjs      # topology.cli.flow.chains → kb-flow 链字符串实例化
 │   │   └── kb-flow.mjs               # 多跳链 reducer 状态机（内部库，入口为 kb-cli flow）
 │   ├── render/                  # 渲染层

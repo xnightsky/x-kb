@@ -31,11 +31,7 @@ import {
   reconcileTopology,
   loadSkillSubModes,
 } from '../cli/kb-check-topology.mjs';
-import {
-  resolveRouting,
-  resolveChainTemplate,
-  SCENARIO_RESOLVE_FIXTURES,
-} from '../cli/domain/kb-topology-resolve.mjs';
+import { resolveChainTemplate } from '../cli/domain/kb-topology-resolve.mjs';
 import { instantiateChainFromTopology, listChainIds } from '../cli/domain/kb-topology-flow.mjs';
 import { buildChainsCatalog } from '../cli/commands/kb-topology-chains.mjs';
 
@@ -239,234 +235,18 @@ try {
   ok('kb-check-topology 含生成物 sync 校验');
 } catch (e) { bad('check topology full', e); }
 
-// 11. resolve 13 场景 fixture
+// 11. resolveChainTemplate：命中链 id 展开 hops；未命中 fallback 为 [routeTo]
+// （确定性场景匹配 resolveRouting/x-kb resolve 已随「拆掉确定性预路由」下线——触发归 AI。）
 try {
-  const topo = parseTopology();
-  for (const fx of SCENARIO_RESOLVE_FIXTURES) {
-    const r = resolveRouting(topo, { text: fx.text });
-    assert.equal(r.match, true, `fixture ${fx.scenario_id} 应命中`);
-    assert.equal(r.scenario_id, fx.scenario_id, `fixture ${fx.scenario_id} id 漂移`);
-    const expected = topo.cli.scenarios.find((s) => s.id === fx.scenario_id);
-    assert.equal(r.route_to, expected?.route_to);
-    assert.equal(r.sub_mode, expected?.sub_mode ?? null);
-  }
-  ok('resolve 13 场景 fixture 与 topology.cli.scenarios 一致');
-} catch (e) { bad('resolve fixtures', e); }
-
-// 12. resolve 负例：无信号词 → 留白，不得命中任意场景
-try {
-  const topo = parseTopology();
-  const negatives = [
-    '量子纠缠优化编译器内核',
-    '今天天气不错适合散步',
-    '把咖啡杯放到书架上',
-  ];
-  for (const text of negatives) {
-    const r = resolveRouting(topo, { text });
-    assert.equal(r.match, false, `负例「${text}」不应命中`);
-    assert.equal(r.blank, true, `负例「${text}」应留白`);
-    assert.equal(r.scenario_id, undefined, `负例「${text}」不得绑定场景`);
-    assert.match(r.message, /留白/);
-  }
-  const rCli = runCli(['resolve', '--text', negatives[0]]);
-  assert.equal(rCli.status, 0);
-  assert.match(rCli.stdout, /留白/);
-  ok('resolve 负例无信号词输出留白');
-} catch (e) { bad('resolve blank', e); }
-
-// 12b. resolve 多意图：同句多场景信号词 → 先声明者优先
-try {
-  const topo = parseTopology();
-  const multiIntent = [
-    {
-      text: 'implement new api 用什么框架',
-      expected_id: 'implement-feature', // 锁定顺序语义：implement-feature 在 tech-selection 之前
-    },
-    {
-      text: 'fix crash 根因是什么',
-      expected_id: 'fix-bug', // 锁定顺序语义：fix-bug 在 root-cause 之前
-    },
-  ];
-  for (const { text, expected_id } of multiIntent) {
-    const r = resolveRouting(topo, { text });
-    assert.equal(r.match, true, `多意图「${text}」应命中`);
-    assert.equal(r.scenario_id, expected_id, `多意图「${text}」应优先 ${expected_id}`);
-  }
-  ok('resolve 多意图先声明者优先');
-} catch (e) { bad('resolve multi-intent', e); }
-
-// 13. resolve --json
-try {
-  const r = runCli(['resolve', '--json', '--text', 'fix crash']);
-  assert.equal(r.status, 0);
-  const j = JSON.parse(r.stdout);
-  assert.equal(j.scenario_id, 'fix-bug');
-  assert.equal(j.route_to, 'kb-recall');
-  ok('resolve --json 机器可解析');
-} catch (e) { bad('resolve json', e); }
-
-// 13b. resolve chain_template 由 route_to 三态展开（非写死 [route_to]）
-try {
-  const topo = parseTopology();
-  // fix-bug 场景 route_to: kb-recall（单跳直达，非命名链）
-  const r = resolveRouting(topo, { text: 'fix crash' });
-  assert.equal(r.scenario_id, 'fix-bug');
-  assert.deepEqual(r.chain_template, ['kb-recall']);
-  // doc-health-check 场景 route_to 指向 cli.flow.chains 里的具名链 doc-health-check，hops: [doc-review, health-check]
-  const r2 = resolveRouting(topo, { text: '文档体检' });
-  assert.equal(r2.scenario_id, 'doc-health-check');
-  assert.deepEqual(r2.chain_template, ['doc-review', 'health-check']);
-  ok('resolve chain_template 由 route_to 三态展开命名链');
-} catch (e) { bad('resolve chain_template', e); }
-
-// 13c. resolve 宣告前缀来自 topology.router（非硬编码 [kb-routing]）
-try {
-  const data = parseTopology(baseTopologyPath);
-  const r = resolveRouting(data, { text: 'trade-off' });
-  assert.ok(r.announcement.startsWith(`**[${getRouterId(data)}]**`));
-  ok('resolve 宣告前缀来自 topology.router');
-} catch (e) { bad('announce prefix', e); }
-
-// 13d. solution-comparison 路由到 external-sources（不再悬空回 kb-routing 调度器）
-try {
-  const data = parseTopology(baseTopologyPath);
-  const r = resolveRouting(data, { text: 'trade-off' });
-  assert.equal(r.scenario_id, 'solution-comparison');
-  assert.equal(r.route_to, 'external-sources');
-  assert.deepEqual(r.chain_template, ['external-sources']);
-  assert.equal(r.sub_mode, 'comparison');
-  ok('solution-comparison route_to = external-sources（hook 腿不悬空）');
-} catch (e) { bad('solution-comparison route_to', e); }
-
-// 13e. resolveRouting 迁移后须从 topology.cli 双桶读取（纯 bucket fixture，无 legacy scenarios/l0_short_circuit 镜像）
-// 覆盖：skill 单跳、虚拟节点单跳、命名链展开、短路优先于普通场景、duplicate_recall session 短路。
-const BUCKET_ONLY_RESOLVE_FIXTURE = {
-  cli: {
-    router: 'kb-routing',
-    flow: {
-      graph: [],
-      chains: [{ id: 'named-chain', hops: ['hop-a', 'hop-b'] }],
-    },
-    scenarios: [
-      { id: 'mechanical', category: '短路型', label: '机械操作', signals: ['rename-op'], route_to: 'skip' },
-      { id: 'duplicate_recall', category: '短路型', label: '重复召回', signals: ['dup-signal'], route_to: 'skip' },
-      {
-        id: 'single-hop', category: '任务型', label: '单跳', signal: 'single', signals: ['single-sig'],
-        route_to: 'hop-a', sub_mode: null, default_depth: 'L1',
-      },
-      {
-        id: 'virtual-hop', category: '分析型', label: '虚拟节点', signal: 'virtual', signals: ['virtual-sig'],
-        route_to: 'external-sources', sub_mode: 'comparison', default_depth: 'E2',
-      },
-      {
-        id: 'named-chain-scenario', category: '任务型', label: '命名链', signal: 'chain', signals: ['chain-sig'],
-        route_to: 'named-chain', sub_mode: null, default_depth: 'L2',
-      },
-      // 短路信号词与普通场景信号词重叠：验证短路优先
-      { id: 'overlap-scenario', category: '任务型', label: '重叠', signal: 'overlap', signals: ['rename-op'], route_to: 'hop-a' },
-    ],
-  },
-};
-
-try {
-  const r = resolveRouting(BUCKET_ONLY_RESOLVE_FIXTURE, { text: 'single-sig' });
-  assert.equal(r.match, true);
-  assert.equal(r.kind, 'scenario');
-  assert.equal(r.scenario_id, 'single-hop');
-  assert.equal(r.route_to, 'hop-a');
-  assert.deepEqual(r.chain_template, ['hop-a']);
-  ok('resolveRouting bucket-only：skill 单跳');
-} catch (e) { bad('resolveRouting bucket skill hop', e); }
-
-try {
-  const r = resolveRouting(BUCKET_ONLY_RESOLVE_FIXTURE, { text: 'virtual-sig' });
-  assert.equal(r.scenario_id, 'virtual-hop');
-  assert.equal(r.route_to, 'external-sources');
-  assert.deepEqual(r.chain_template, ['external-sources']);
-  assert.equal(r.sub_mode, 'comparison');
-  ok('resolveRouting bucket-only：虚拟节点单跳 external-sources');
-} catch (e) { bad('resolveRouting bucket virtual hop', e); }
-
-try {
-  const r = resolveRouting(BUCKET_ONLY_RESOLVE_FIXTURE, { text: 'chain-sig' });
-  assert.equal(r.scenario_id, 'named-chain-scenario');
-  assert.equal(r.route_to, 'named-chain');
-  assert.deepEqual(r.chain_template, ['hop-a', 'hop-b']);
-  ok('resolveRouting bucket-only：命名链展开');
-} catch (e) { bad('resolveRouting bucket named chain', e); }
-
-try {
-  const r = resolveRouting(BUCKET_ONLY_RESOLVE_FIXTURE, { text: 'rename-op' });
-  assert.equal(r.match, true);
-  assert.equal(r.kind, 'l0');
-  assert.equal(r.l0_id, 'mechanical');
-  assert.equal(r.skip_kb, true);
-  ok('resolveRouting bucket-only：短路优先于信号词重叠的普通场景');
-} catch (e) { bad('resolveRouting bucket short circuit priority', e); }
-
-try {
-  const r = resolveRouting(BUCKET_ONLY_RESOLVE_FIXTURE, { text: '随便什么未命中文本', sessionRecallDone: true });
-  assert.equal(r.match, true);
-  assert.equal(r.kind, 'l0');
-  assert.equal(r.l0_id, 'duplicate_recall');
-  assert.equal(r.skip_kb, true);
-  ok('resolveRouting bucket-only：duplicate_recall session 短路');
-} catch (e) { bad('resolveRouting bucket duplicate recall', e); }
-
-// 13f. resolveChainTemplate：命中链 id 展开 hops；未命中 fallback 为 [routeTo]
-try {
-  assert.deepEqual(resolveChainTemplate(BUCKET_ONLY_RESOLVE_FIXTURE, 'named-chain'), ['hop-a', 'hop-b']);
-  assert.deepEqual(resolveChainTemplate(BUCKET_ONLY_RESOLVE_FIXTURE, 'hop-a'), ['hop-a']);
+  const fixture = { cli: { flow: { chains: [{ id: 'named-chain', hops: ['hop-a', 'hop-b'] }] } } };
+  assert.deepEqual(resolveChainTemplate(fixture, 'named-chain'), ['hop-a', 'hop-b']);
+  assert.deepEqual(resolveChainTemplate(fixture, 'hop-a'), ['hop-a']);
   ok('resolveChainTemplate 命名链展开 / 单跳 fallback');
 } catch (e) { bad('resolveChainTemplate', e); }
 
-// 13g. Task 5 Step1 护栏：13 路由场景 + 6 短路判据「迁移前行为基线」快照。
-// 断言迁移前（旧平铺 nodes/router/render/edges/chains/scenarios/l0_short_circuit/human_gates）与
-// 迁移后（skills/cli 双桶）对同一批输入文本产出完全相同的 kind/scenario_id|l0_id/route_to/chain_template——
-// 这是「翻数据不改行为」的确定性锚，必须含 solution-comparison → external-sources（虚拟节点单跳）。
-const SCENARIO_BEHAVIOR_BASELINE = [
-  { scenario_id: 'implement-feature', text: 'implement new api', route_to: 'kb-plan', chain_template: ['kb-plan'] },
-  { scenario_id: 'tech-selection', text: '用什么框架', route_to: 'kb-websearch', chain_template: ['kb-websearch'] },
-  { scenario_id: 'write-plan', text: '拆分任务步骤', route_to: 'kb-plan', chain_template: ['kb-plan'] },
-  { scenario_id: 'fix-bug', text: 'fix crash on startup', route_to: 'kb-recall', chain_template: ['kb-recall'] },
-  { scenario_id: 'root-cause', text: '根因是什么', route_to: 'kb-recall', chain_template: ['kb-recall'] },
-  { scenario_id: 'risk-assessment', text: '会不会破坏现有功能', route_to: 'kb-recall', chain_template: ['kb-recall'] },
-  // 必含：虚拟节点单跳，hook 腿不悬空回调度器。
-  { scenario_id: 'solution-comparison', text: 'trade-off', route_to: 'external-sources', chain_template: ['external-sources'] },
-  { scenario_id: 'stage-summary', text: '总结', route_to: 'kb-plan', chain_template: ['kb-plan'] },
-  { scenario_id: 'retrospective', text: '复盘这次迭代', route_to: 'kb-plan', chain_template: ['kb-plan'] },
-  { scenario_id: 'boundary-sense', text: '进入新目录 packages', route_to: 'kb-recall', chain_template: ['kb-recall'] },
-  { scenario_id: 'confidence-check', text: '可能不对', route_to: 'kb-recall', chain_template: ['kb-recall'] },
-  { scenario_id: 'roadmap', text: '先做什么', route_to: 'kb-plan', chain_template: ['kb-plan'] },
-  { scenario_id: 'curate-maintenance', text: '文档烂了要清理', route_to: 'kb-curate', chain_template: ['kb-curate'] },
-];
-const L0_BEHAVIOR_BASELINE = [
-  { l0_id: 'mechanical', text: 'rename' },
-  { l0_id: 'confidence_sufficient', text: '不涉规则边界' },
-  { l0_id: 'duplicate_recall', text: '同 session 已完成相同召回检索' },
-  { l0_id: 'user_declined', text: '不用查了' },
-  { l0_id: 'pure_output', text: '正在生成已有结论' },
-  { l0_id: 'small_known_change', text: '单文件' },
-];
-try {
-  const topo = parseTopology();
-  for (const fx of SCENARIO_BEHAVIOR_BASELINE) {
-    const r = resolveRouting(topo, { text: fx.text });
-    assert.equal(r.match, true, `基线场景 ${fx.scenario_id} 应命中`);
-    assert.equal(r.kind, 'scenario', `基线场景 ${fx.scenario_id} kind 应为 scenario`);
-    assert.equal(r.scenario_id, fx.scenario_id, `基线场景 ${fx.scenario_id} id 漂移`);
-    assert.equal(r.route_to, fx.route_to, `基线场景 ${fx.scenario_id} route_to 漂移`);
-    assert.deepEqual(r.chain_template, fx.chain_template, `基线场景 ${fx.scenario_id} chain_template 漂移`);
-  }
-  for (const fx of L0_BEHAVIOR_BASELINE) {
-    const r = resolveRouting(topo, { text: fx.text });
-    assert.equal(r.match, true, `基线短路 ${fx.l0_id} 应命中`);
-    assert.equal(r.kind, 'l0', `基线短路 ${fx.l0_id} kind 应为 l0`);
-    assert.equal(r.l0_id, fx.l0_id, `基线短路 ${fx.l0_id} id 漂移`);
-    assert.equal(r.skip_kb, true, `基线短路 ${fx.l0_id} 应 skip_kb`);
-  }
-  ok('13+6 行为基线：迁移前后 kind/scenario_id|l0_id/route_to/chain_template 逐条一致（含 solution-comparison→external-sources）');
-} catch (e) { bad('13+6 behavior baseline', e); }
+// resolve 确定性场景/短路匹配（resolveRouting、matchScenarioBySignals、x-kb resolve、13+6 行为基线、
+// bucket-only 路由用例）已随「拆掉确定性预路由」整体删除：触发是 AI 经 kb-routing/SKILLS.md 的活，
+// CLI 不做确定性触发。仅保留命名链模板展开测试（见上方 resolveChainTemplate）。
 
 // 14. flow --chain 实例化
 // 经 kb-cli 入口驱动，状态落到临时目录，断言 stdout 含 websearch 与 2 跳。
@@ -501,33 +281,17 @@ try {
   ok('chains 默认输出含 13 链谱（含具名 doc-health-check 多跳链）、12 节点、L0 节');
 } catch (e) { bad('chains default', e); }
 
-// 16. chains --text 命中建议包含 kb-recall
-// 命中建议节先出现，且由 fix-bug 场景路由到 kb-recall。
+// 16. chains --json 可解析且结构正确（--text 命中建议已随确定性预路由下线）
 try {
   const dir = mkdtempSync(join(tmpdir(), 'kbflow-chains-' + Date.now() + '-'));
   const session = 'chainstest';
   const env = { ...process.env, KB_FLOW_DIR: dir, KB_FLOW_SESSION: session };
-  const r = spawnSync(process.execPath, [cli, 'chains', '--text', 'fix crash'], { encoding: 'utf-8', env });
-  assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /命中建议/);
-  assert.match(r.stdout, /kb-recall/);
-  rmSync(dir, { recursive: true, force: true });
-  ok('chains --text 输出命中建议与 kb-recall');
-} catch (e) { bad('chains text', e); }
-
-// 17. chains --json 可解析且结构正确
-// suggestion 仅在带 --text 时非空；目录结构取自拓扑文件。
-try {
-  const dir = mkdtempSync(join(tmpdir(), 'kbflow-chains-' + Date.now() + '-'));
-  const session = 'chainstest';
-  const env = { ...process.env, KB_FLOW_DIR: dir, KB_FLOW_SESSION: session };
-  const r = spawnSync(process.execPath, [cli, 'chains', '--json', '--text', 'fix crash'], { encoding: 'utf-8', env });
+  const r = spawnSync(process.execPath, [cli, 'chains', '--json'], { encoding: 'utf-8', env });
   assert.equal(r.status, 0, r.stderr);
   const j = JSON.parse(r.stdout);
   assert.equal(j.ok, true);
   assert.equal(j.chains.length, 13); // base 12 显式 + example 1 条具名 doc-health-check 多跳链
   assert.equal(j.nodes.length, 12);
-  assert.equal(j.suggestion.scenario_id, 'fix-bug');
   rmSync(dir, { recursive: true, force: true });
   ok('chains --json 可解析且结构正确');
 } catch (e) { bad('chains json', e); }
@@ -643,13 +407,13 @@ try {
   ok('负例：单跳与重复 id');
 } catch (e) { bad('negative add', e); }
 
-// 25) scenarios 菜单：人类可读一行一条 id+signal
+// 25) scenarios 菜单：人类可读一行一条 id+label
 // 验证输出格式与内容完整性。
 try {
   const topo = parseTopology();
   const expected = (topo.cli?.scenarios ?? [])
     .filter((s) => s.category !== '短路型')
-    .map((s) => `${s.id}\t${s.signal}`);
+    .map((s) => `${s.id}\t${s.label}`);
   // 通过 CLI 入口验证
   const r = runCli(['scenarios']);
   assert.equal(r.status, 0, r.stderr);
@@ -660,10 +424,10 @@ try {
   }
   // 验证 fix-bug 场景存在于菜单
   assert.ok(lines.some((l) => l.startsWith('fix-bug')));
-  ok('scenarios 菜单一行一条 id+signal');
+  ok('scenarios 菜单一行一条 id+label');
 } catch (e) { bad('scenarios menu', e); }
 
-// 26) scenarios --json：结构正确，含 id+signal 数组
+// 26) scenarios --json：结构正确，含 id+label 数组
 try {
   const r = runCli(['scenarios', '--json']);
   assert.equal(r.status, 0);
@@ -672,12 +436,12 @@ try {
   assert.ok(j.length > 0);
   for (const entry of j) {
     assert.ok(typeof entry.id === 'string');
-    assert.ok(typeof entry.signal === 'string');
+    assert.ok(typeof entry.label === 'string');
   }
   const fixBug = j.find((e) => e.id === 'fix-bug');
   assert.ok(fixBug);
-  assert.ok(typeof fixBug.signal === 'string');
-  ok('scenarios --json 输出 [{id,signal}]');
+  assert.ok(typeof fixBug.label === 'string');
+  ok('scenarios --json 输出 [{id,label}]');
 } catch (e) { bad('scenarios json', e); }
 
 // 27) scenario <id> 吐编排链：含 kind 标注（披露/执行）
@@ -685,7 +449,7 @@ try {
   const r = runCli(['scenario', 'fix-bug']);
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /场景: fix-bug/);
-  assert.match(r.stdout, /信号: /);
+  assert.match(r.stdout, /标签: /);
   assert.match(r.stdout, /编排链/);
   assert.match(r.stdout, /kb-recall/);
   assert.match(r.stdout, /prompt/); // 成员退化形态 B：kb-recall 现为 kind:prompt
@@ -699,7 +463,7 @@ try {
   assert.equal(r.status, 0);
   const j = JSON.parse(r.stdout);
   assert.equal(j.id, 'fix-bug');
-  assert.ok(j.signal);
+  assert.ok(j.label);
   assert.ok(Array.isArray(j.chain));
   assert.ok(j.chain.length > 0);
   for (const n of j.chain) {
@@ -889,7 +653,7 @@ const runAttentionMenuTest = () => {
     assert.equal(j.mode, 'menu');
     assert.ok(Array.isArray(j.menu));
     assert.ok(j.menu.length > 0);
-    assert.ok(j.menu.every((e) => typeof e.id === 'string' && typeof e.signal === 'string'));
+    assert.ok(j.menu.every((e) => typeof e.id === 'string' && typeof e.label === 'string'));
     ok('attention --json 空闲→menu 模式 mode==="menu"');
   } finally {
     process.env.KB_FLOW_DIR = origFlowDir;

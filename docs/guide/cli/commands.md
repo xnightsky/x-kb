@@ -55,36 +55,6 @@ x-kb render --stdout   # 只打印，不写盘（调试/查看）
 
 ---
 
-## `resolve` — 场景特征确定性匹配
-
-`resolve` 根据 `topology.yaml` 里的 `scenarios` 做规则级匹配（含 `category: 短路型` 的短路判据项，`l0_short_circuit` 顶层段已废除、并入 scenarios），无命中时输出 `留白：交 AI 判断`。
-
-```bash
-x-kb resolve --text "拆分任务步骤"
-# → **[kb-routing]** 信号「拆分」→ kb-plan(plan-write·L2)
-#   链路模板: kb-plan
-```
-
-L0 短路示例：
-
-```bash
-x-kb resolve --text "rename utils.ts"
-# → **[kb-routing]** L0 短路 · 机械操作 → 不走 KB
-```
-
-> L0 机械操作按 `rename / move / format` 等英文信号词命中（中文意图未必触发）；完整 6 类 L0 判据见 `chains` 输出的「L0 短路」小节。
-
-常用开关：
-
-| 开关 | 作用 |
-| --- | --- |
-| `--text "..."` | 待匹配意图文本 |
-| `--depth L1` | 强制覆盖 depth（否则取 scenario 默认 depth；scenario 也缺失时回退内置 L1） |
-| `--session-recall-done` | 触发「同 session 重复 recall」的 L0 短路 |
-| `--json` | 输出完整 JSON（含 `scenario_id`、`route_to`、`sub_mode`、`default_depth`、`chain_template`） |
-
----
-
 ## `flow` — 多跳链路状态机
 
 `flow` 把 `kb-routing` 排出的多跳链落到磁盘状态，按会话/实例两级隔离，24h 未动则惰性淘汰。它专治「AI 只点第一跳」：每推进一次，`kb-flow` 就给出下一步 dispatch，直到链完成。

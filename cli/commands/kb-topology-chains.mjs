@@ -8,26 +8,13 @@
  */
 
 import { loadTopology, getRouterId } from '../lib/kb-topology.mjs';
-import { resolveRouting } from '../domain/kb-topology-resolve.mjs';
 import { listActiveInstances } from '../domain/kb-flow.mjs';
-
-/**
- * 从命令行参数中提取 --text 后的文本。
- *
- * @param {string[]} args
- * @returns {string|null}
- */
-function parseText(args) {
-  const idx = args.indexOf('--text');
-  if (idx >= 0) return args[idx + 1] ?? null;
-  return null;
-}
 
 /**
  * 装配路由目录数据。
  *
  * @param {object} topology
- * @returns {{chains: {id:string,name:string,hops:string[]}[], nodes: {id:string,kind:string,ref?:string,responsibility:string,entry_signals:string[]}[], l0: {id:string,label:string,signals:string[]}[]}}
+ * @returns {{chains: {id:string,name:string,hops:string[]}[], nodes: {id:string,kind:string,ref?:string,responsibility:string,entry_signals:string[]}[], l0: {id:string,label:string}[]}}
  */
 export function buildChainsCatalog(topology) {
   return {
@@ -47,7 +34,6 @@ export function buildChainsCatalog(topology) {
     l0: (topology.cli?.scenarios || []).filter((s) => s.category === '短路型').map((r) => ({
       id: r.id,
       label: r.label,
-      signals: r.signals,
     })),
   };
 }
@@ -85,20 +71,6 @@ function renderHuman(topology, args) {
   const out = [];
   out.push(`**[${getRouterId(topology)}]** 路由目录（.kb-topology.yaml 运行时投影）`);
 
-  const text = parseText(args);
-  if (text !== null) {
-    out.push('## 命中建议');
-    const suggestion = resolveRouting(topology, { text });
-    if (suggestion.blank) {
-      out.push(suggestion.message);
-    } else {
-      out.push(suggestion.announcement);
-      if (suggestion.chain_template?.length) {
-        out.push(`链路模板: ${suggestion.chain_template.join(' → ')}`);
-      }
-    }
-  }
-
   const instances = listActiveInstances();
   out.push(`## 活跃链路实例（${instances.length}）`);
   if (instances.length === 0) {
@@ -130,7 +102,7 @@ function renderHuman(topology, args) {
 
   out.push(`## L0 短路（${catalog.l0.length}）`);
   for (const r of catalog.l0) {
-    out.push(`${r.id}  ${r.label}  ${r.signals.join(' / ')}`);
+    out.push(`${r.id}  ${r.label}`);
   }
 
   return out.join('\n');
@@ -144,13 +116,10 @@ function renderHuman(topology, args) {
  * @returns {object}
  */
 function buildJson(topology, args) {
-  const text = parseText(args);
-  const suggestion = text !== null ? resolveRouting(topology, { text }) : null;
   const instances = listActiveInstances();
   const catalog = buildChainsCatalog(topology);
   return {
     ok: true,
-    suggestion,
     instances: instances.map(({ session, name, state }) => {
       const cur = state.chain.find((n) => n.status === 'current');
       return {

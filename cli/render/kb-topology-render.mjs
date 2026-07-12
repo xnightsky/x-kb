@@ -72,9 +72,7 @@ export function renderMesoMermaid(topology) {
     const scenarios = routedScenarios.filter((s) => s.category === cat);
     for (const s of scenarios) {
       const sid = mermaidId(s.id);
-      const depth = s.default_depth ?? '—';
-      const sub = s.sub_mode ?? '—';
-      lines.push(`  ${cid} --> ${sid}["${s.label}<br/>→ ${s.route_to}<br/>子模式 ${sub} · 深度 ${depth}"]`);
+      lines.push(`  ${cid} --> ${sid}["${s.label}<br/>→ ${s.route_to}"]`);
     }
   }
   lines.push('```');

@@ -95,10 +95,10 @@ export function runAttentionCli(args, opts = {}) {
     const scenarios = (topology?.cli?.scenarios ?? []).filter((s) => s.category !== '短路型');
     console.log(JSON.stringify({
       mode: 'menu',
-      menu: scenarios.map((s) => ({ id: s.id, signal: s.signal })),
+      menu: scenarios.map((s) => ({ id: s.id, label: s.label })),
     }));
   } else {
-    // 非 JSON 直接委托 scenarios CLI 输出，复用其 id+signal 格式
+    // 非 JSON 直接委托 scenarios CLI 输出，复用其 id+label 格式
     return runScenariosCli([], opts);
   }
 

@@ -251,8 +251,8 @@ try {
   const topology = parseTopology(baseTopologyPath);
   const readme = readFileSync(join(kbRoot, 'README.md'), 'utf-8');
   const fakeReadme = readme.replace(
-    '| 实现功能 | 任务型 | kb-plan | — | L2 |',
-    '| 实现功能 | 任务型 | kb-fake-plan | — | L2 |',
+    '| 实现功能 | 任务型 | kb-plan |',
+    '| 实现功能 | 任务型 | kb-fake-plan |',
   );
   assert.notEqual(fakeReadme, readme, 'fakeReadme 应被修改');
   const issues = reconcileTopology(topology, {
@@ -398,18 +398,6 @@ try {
   ok('loadTopology 纯双桶 single/list/diamond 不制造 legacy 键');
 } catch (e) { bad('modern extends no legacy keys', e); }
 
-// N+11. 路由型 scenario.signal 必须为 trim 后非空字符串
-try {
-  const fixture = (signal) => ({
-    version: 2,
-    skills: { worker: { kind: 'prompt', payload: 'x' } },
-    cli: { router: 'router', flow: { graph: [], chains: [] }, scenarios: [{ id: 'work', category: '任务型', label: 'work', signal, signals: ['work'], route_to: 'worker' }] },
-  });
-  for (const signal of ['', '   ', null]) {
-    assert.ok(validateTopologySchema(fixture(signal)).some((e) => e.includes('signal 必须为非空字符串')));
-  }
-  ok('validateTopologySchema 拒绝空白 signal');
-} catch (e) { bad('schema blank signal', e); }
 
 // N+12. validateTopologyExtended 迁移后须从 skills/cli 双桶读取（纯 bucket fixture，无 legacy 镜像）
 // 覆盖：跳数硬上限、未知 hop 节点、scenario route_to 未知成员、chain id 冲突负例、router 自身作为 route_to 被拒绝。

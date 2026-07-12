@@ -3,7 +3,7 @@
  * @file kb-topology-scenarios.mjs — 场景菜单（scenarios）与单场景定位（scenario）
  * @module cli/commands/kb-topology-scenarios
  *
- * scenarios 子命令：遍历 topology.cli.scenarios（过滤短路型），仅输出 id + signal（省 token 轻菜单，供 hook 注入）。
+ * scenarios 子命令：遍历 topology.cli.scenarios（过滤短路型），仅输出 id + label（省 token 轻菜单，供 hook 注入）。
  * scenario <id> 子命令：按 id 精确取一个 scenario，吐其编排链（node 序列，每种 kind 标注披露/执行）。
  */
 
@@ -38,12 +38,12 @@ export function runScenariosCli(args, opts = {}) {
   const scenarios = getRoutedScenarios(loaded.data);
 
   if (wantJson) {
-    console.log(JSON.stringify(scenarios.map((s) => ({ id: s.id, signal: s.signal })), null, 2));
+    console.log(JSON.stringify(scenarios.map((s) => ({ id: s.id, label: s.label })), null, 2));
     return 0;
   }
 
   for (const s of scenarios) {
-    console.log(`${s.id}\t${s.signal}`);
+    console.log(`${s.id}\t${s.label}`);
   }
   return 0;
 }
@@ -100,7 +100,6 @@ export function runScenarioCli(args, opts = {}) {
     console.log(JSON.stringify({
       id: scenario.id,
       label: scenario.label,
-      signal: scenario.signal,
       chain: chainInfo,
     }, null, 2));
     return 0;
@@ -109,7 +108,6 @@ export function runScenarioCli(args, opts = {}) {
   // 人类可读
   console.log(`场景: ${scenario.id}`);
   console.log(`标签: ${scenario.label ?? '—'}`);
-  console.log(`信号: ${scenario.signal}`);
   console.log(`编排链 (${chainInfo.length} 跳):`);
   for (let i = 0; i < chainInfo.length; i++) {
     const c = chainInfo[i];

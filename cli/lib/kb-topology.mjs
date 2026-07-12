@@ -210,10 +210,7 @@ export function validateTopologySchema(data) {
   }
   for (const scenario of cli.scenarios ?? []) {
     const name = scenario?.id ?? '?';
-    if (!scenario?.label || !Array.isArray(scenario?.signals)) errors.push(`cli.scenarios.${name} 缺少 label 或 signals`);
-    if (scenario?.category !== '短路型' && (typeof scenario?.signal !== 'string' || scenario.signal.trim() === '')) {
-      errors.push(`cli.scenarios.${name} signal 必须为非空字符串`);
-    }
+    if (!scenario?.label) errors.push(`cli.scenarios.${name} 缺少 label`);
     if (scenario?.category === '短路型' && scenario?.route_to !== 'skip') {
       errors.push(`cli.scenarios.${name} 短路型必须 route_to: skip`);
     }
