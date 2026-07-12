@@ -7,7 +7,7 @@
  * kb-flow 的活跃实例清单。--status 模式供 hook 读取，不写 sync 标记。
  */
 
-import { loadTopology, getRouterId } from '../lib/kb-topology.mjs';
+import { loadTopology, getRouterId, isKbEnabled, getEnabledScenarios } from '../lib/kb-topology.mjs';
 import { listActiveInstances } from '../domain/kb-flow.mjs';
 import { getLinearChains } from '../domain/kb-topology-resolve.mjs';
 
@@ -32,10 +32,10 @@ export function buildChainsCatalog(topology) {
       entry_signals: n.entry_signals,
     })),
     // L0 短路判据现落在 cli.scenarios（category:'短路型'），非独立顶层段。
-    l0: (topology.cli?.scenarios || []).filter((s) => s.category === '短路型').map((r) => ({
-      id: r.id,
-      label: r.label,
-    })),
+    // 受总闸 + per-scenario 双重过滤；machines/nodes 结构面不受影响，照常显示。
+    l0: isKbEnabled(topology)
+      ? getEnabledScenarios(topology).filter((s) => s.category === '短路型').map((r) => ({ id: r.id, label: r.label }))
+      : [],
   };
 }
 

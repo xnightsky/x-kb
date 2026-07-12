@@ -16,7 +16,7 @@
  */
 
 import { listActiveInstances } from '../domain/kb-flow.mjs';
-import { loadTopology } from '../lib/kb-topology.mjs';
+import { loadTopology, isKbEnabled, getEnabledScenarios } from '../lib/kb-topology.mjs';
 import { runScenariosCli } from './kb-topology-scenarios.mjs';
 
 /**
@@ -38,6 +38,13 @@ export function runAttentionCli(args, opts = {}) {
   const now = Date.now();
   const loaded = loadTopology(opts.topologyPath);
   const topology = loaded.ok && loaded.data ? loaded.data : null;
+
+  // 总闸：cli.enable:false 时零场景召回（human 无输出；json 显式标注 disabled）。
+  // topology 为 null（拓扑加载失败）时 isKbEnabled(null) 恒真，不误短路——只有显式 enable:false 才短路。
+  if (!isKbEnabled(topology)) {
+    if (wantJson) console.log(JSON.stringify({ mode: 'disabled' }));
+    return 0;
+  }
 
   // 1) 载入当前会话活跃 flow 实例
   const instances = listActiveInstances().filter((i) => i.mine);
@@ -92,7 +99,7 @@ export function runAttentionCli(args, opts = {}) {
 
   // 4) 空闲 → menu 模式（复用 scenarios 菜单构造；菜单只关心可路由场景，过滤短路型）
   if (wantJson) {
-    const scenarios = (topology?.cli?.scenarios ?? []).filter((s) => s.category !== '短路型');
+    const scenarios = getEnabledScenarios(topology).filter((s) => s.category !== '短路型');
     console.log(JSON.stringify({
       mode: 'menu',
       menu: scenarios.map((s) => ({ id: s.id, label: s.label })),

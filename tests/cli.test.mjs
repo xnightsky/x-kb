@@ -1157,6 +1157,191 @@ try {
   rmSync(bucketDir, { recursive: true, force: true });
 }
 
+// ── cli.enable 总闸 + per-scenario 过滤（B2：attention / scenarios / chains 消费方门控）──
+// fixture 均由 BUCKET_ONLY_CLI_TOPOLOGY 派生：DISABLED 总闸关闭；PER_SCENARIO 仅 normal-a 关闭；
+// SHORT_CIRCUIT_DISABLED 仅短路型 short-a 关闭（用于 chains l0 per-scenario 用例）。
+const DISABLED_CLI_TOPOLOGY = structuredClone(BUCKET_ONLY_CLI_TOPOLOGY);
+DISABLED_CLI_TOPOLOGY.cli.enable = false;
+
+const PER_SCENARIO_DISABLED_CLI_TOPOLOGY = structuredClone(BUCKET_ONLY_CLI_TOPOLOGY);
+PER_SCENARIO_DISABLED_CLI_TOPOLOGY.cli.scenarios.find((s) => s.id === 'normal-a').enable = false;
+
+const SHORT_CIRCUIT_DISABLED_CLI_TOPOLOGY = structuredClone(BUCKET_ONLY_CLI_TOPOLOGY);
+SHORT_CIRCUIT_DISABLED_CLI_TOPOLOGY.cli.scenarios.find((s) => s.id === 'short-a').enable = false;
+
+// 61) attention 总闸：cli.enable:false → json {mode:'disabled'}，human 零输出，均返回 0
+try {
+  const dir = mkdtempSync(join(tmpdir(), 'kbenable-attention-' + Date.now() + '-'));
+  const topoPath = join(dir, 'disabled-topology.yaml');
+  writeFileSync(topoPath, stringifyYaml(DISABLED_CLI_TOPOLOGY), 'utf-8');
+  const flowDir = join(dir, 'flow');
+  const session = 'enable-disabled-attention';
+  const oldFlowDir = process.env.KB_FLOW_DIR;
+  const oldSession = process.env.KB_FLOW_SESSION;
+  process.env.KB_FLOW_DIR = flowDir;
+  process.env.KB_FLOW_SESSION = session;
+  const outputs = [];
+  const oldLog = console.log;
+  console.log = (...a) => outputs.push(a.join(' '));
+  try {
+    const code = runAttentionCli([], { wantJson: true, topologyPath: topoPath });
+    assert.equal(code, 0);
+    assert.equal(outputs.length, 1);
+    assert.deepEqual(JSON.parse(outputs[0]), { mode: 'disabled' });
+
+    outputs.length = 0;
+    const codeHuman = runAttentionCli([], { wantJson: false, topologyPath: topoPath });
+    assert.equal(codeHuman, 0);
+    assert.equal(outputs.length, 0, 'human 模式 disabled 应零输出');
+  } finally {
+    console.log = oldLog;
+    if (oldFlowDir === undefined) delete process.env.KB_FLOW_DIR; else process.env.KB_FLOW_DIR = oldFlowDir;
+    if (oldSession === undefined) delete process.env.KB_FLOW_SESSION; else process.env.KB_FLOW_SESSION = oldSession;
+    rmSync(dir, { recursive: true, force: true });
+  }
+  ok('attention cli.enable:false 总闸：json {mode:disabled}，human 零输出（第一次 session 零场景召回）');
+} catch (e) { bad('attention enable gate', e); }
+
+// 62) attention per-scenario：enabled 总闸 + normal-a 场景 enable:false → menu 剔除该场景 id
+try {
+  const dir = mkdtempSync(join(tmpdir(), 'kbenable-attention-scn-' + Date.now() + '-'));
+  const topoPath = join(dir, 'per-scenario-topology.yaml');
+  writeFileSync(topoPath, stringifyYaml(PER_SCENARIO_DISABLED_CLI_TOPOLOGY), 'utf-8');
+  const flowDir = join(dir, 'flow');
+  const session = 'enable-per-scenario-attention';
+  const oldFlowDir = process.env.KB_FLOW_DIR;
+  const oldSession = process.env.KB_FLOW_SESSION;
+  process.env.KB_FLOW_DIR = flowDir;
+  process.env.KB_FLOW_SESSION = session;
+  const outputs = [];
+  const oldLog = console.log;
+  console.log = (...a) => outputs.push(a.join(' '));
+  try {
+    const code = runAttentionCli([], { wantJson: true, topologyPath: topoPath });
+    assert.equal(code, 0);
+    const j = JSON.parse(outputs[0]);
+    assert.equal(j.mode, 'menu');
+    assert.deepEqual(j.menu.map((m) => m.id), ['chained-a']);
+  } finally {
+    console.log = oldLog;
+    if (oldFlowDir === undefined) delete process.env.KB_FLOW_DIR; else process.env.KB_FLOW_DIR = oldFlowDir;
+    if (oldSession === undefined) delete process.env.KB_FLOW_SESSION; else process.env.KB_FLOW_SESSION = oldSession;
+    rmSync(dir, { recursive: true, force: true });
+  }
+  ok('attention per-scenario enable:false 菜单剔除该场景');
+} catch (e) { bad('attention per-scenario gate', e); }
+
+// 63) scenarios 菜单总闸：cli.enable:false → json []，human 零输出
+try {
+  const dir = mkdtempSync(join(tmpdir(), 'kbenable-scenarios-' + Date.now() + '-'));
+  const topoPath = join(dir, 'disabled-topology.yaml');
+  writeFileSync(topoPath, stringifyYaml(DISABLED_CLI_TOPOLOGY), 'utf-8');
+  const outputs = [];
+  const oldLog = console.log;
+  console.log = (...a) => outputs.push(a.join(' '));
+  try {
+    const code = runScenariosCli([], { wantJson: true, topologyPath: topoPath });
+    assert.equal(code, 0);
+    assert.deepEqual(JSON.parse(outputs[0]), []);
+
+    outputs.length = 0;
+    const codeHuman = runScenariosCli([], { wantJson: false, topologyPath: topoPath });
+    assert.equal(codeHuman, 0);
+    assert.equal(outputs.length, 0, 'human 模式 disabled 应零输出');
+  } finally {
+    console.log = oldLog;
+    rmSync(dir, { recursive: true, force: true });
+  }
+  ok('scenarios cli.enable:false → json []，human 零输出');
+} catch (e) { bad('scenarios enable gate', e); }
+
+// 64) scenarios 菜单 per-scenario：normal-a enable:false → 菜单剔除
+try {
+  const dir = mkdtempSync(join(tmpdir(), 'kbenable-scenarios-scn-' + Date.now() + '-'));
+  const topoPath = join(dir, 'per-scenario-topology.yaml');
+  writeFileSync(topoPath, stringifyYaml(PER_SCENARIO_DISABLED_CLI_TOPOLOGY), 'utf-8');
+  const outputs = [];
+  const oldLog = console.log;
+  console.log = (...a) => outputs.push(a.join(' '));
+  try {
+    const code = runScenariosCli([], { wantJson: true, topologyPath: topoPath });
+    assert.equal(code, 0);
+    assert.deepEqual(JSON.parse(outputs[0]).map((s) => s.id), ['chained-a']);
+  } finally {
+    console.log = oldLog;
+    rmSync(dir, { recursive: true, force: true });
+  }
+  ok('scenarios 菜单 per-scenario enable:false 剔除该场景');
+} catch (e) { bad('scenarios per-scenario gate', e); }
+
+// 65) scenario 定位总闸：cli.enable:false → 返回 1，json {ok:false,disabled:true}，human 含「禁用」
+try {
+  const dir = mkdtempSync(join(tmpdir(), 'kbenable-scenario-' + Date.now() + '-'));
+  const topoPath = join(dir, 'disabled-topology.yaml');
+  writeFileSync(topoPath, stringifyYaml(DISABLED_CLI_TOPOLOGY), 'utf-8');
+  const outputs = [];
+  const oldLog = console.log;
+  const oldErr = console.error;
+  console.log = (...a) => outputs.push({ stream: 'out', text: a.join(' ') });
+  console.error = (...a) => outputs.push({ stream: 'err', text: a.join(' ') });
+  try {
+    const code = runScenarioCli(['normal-a', '--json'], { wantJson: true, topologyPath: topoPath });
+    assert.equal(code, 1);
+    const outText = outputs.filter((o) => o.stream === 'out').map((o) => o.text).join('\n');
+    const j = JSON.parse(outText);
+    assert.equal(j.ok, false);
+    assert.equal(j.disabled, true);
+
+    outputs.length = 0;
+    const codeHuman = runScenarioCli(['normal-a'], { wantJson: false, topologyPath: topoPath });
+    assert.equal(codeHuman, 1);
+    const allText = outputs.map((o) => o.text).join('\n');
+    assert.match(allText, /(禁用|disabled)/);
+  } finally {
+    console.log = oldLog;
+    console.error = oldErr;
+    rmSync(dir, { recursive: true, force: true });
+  }
+  ok('scenario 定位 cli.enable:false → 返回 1，含禁用/disabled 文案');
+} catch (e) { bad('scenario enable gate', e); }
+
+// 66) scenario 定位 per-scenario：总闸 enabled 但目标场景 normal-a enable:false → 未找到（不在候选）
+try {
+  const dir = mkdtempSync(join(tmpdir(), 'kbenable-scenario-scn-' + Date.now() + '-'));
+  const topoPath = join(dir, 'per-scenario-topology.yaml');
+  writeFileSync(topoPath, stringifyYaml(PER_SCENARIO_DISABLED_CLI_TOPOLOGY), 'utf-8');
+  const outputs = [];
+  const oldErr = console.error;
+  console.error = (...a) => outputs.push(a.join(' '));
+  try {
+    const code = runScenarioCli(['normal-a'], { wantJson: false, topologyPath: topoPath });
+    assert.equal(code, 1);
+    assert.ok(outputs.some((l) => l.includes('未找到场景')));
+  } finally {
+    console.error = oldErr;
+    rmSync(dir, { recursive: true, force: true });
+  }
+  ok('scenario 定位：目标场景 enable:false → 未找到（不在候选）');
+} catch (e) { bad('scenario per-scenario gate', e); }
+
+// 67) chains 目录 l0 per-scenario：short-a（短路型）enable:false → l0 剔除；chains/nodes 结构面不受影响
+try {
+  const catalog = buildChainsCatalog(SHORT_CIRCUIT_DISABLED_CLI_TOPOLOGY);
+  assert.deepEqual(catalog.l0, []);
+  assert.deepEqual(catalog.chains.map((c) => c.id), ['chain-x']);
+  assert.deepEqual(catalog.nodes.map((n) => n.id).sort(), ['skill-a', 'skill-gate']);
+  ok('buildChainsCatalog per-scenario enable:false 剔除该短路场景，machines/nodes 不受影响');
+} catch (e) { bad('chains l0 per-scenario gate', e); }
+
+// 68) chains 目录 l0 总闸：cli.enable:false → l0 为空，但 chains（machines）与 nodes 仍在
+try {
+  const catalog = buildChainsCatalog(DISABLED_CLI_TOPOLOGY);
+  assert.deepEqual(catalog.l0, []);
+  assert.deepEqual(catalog.chains.map((c) => c.id), ['chain-x']);
+  assert.deepEqual(catalog.nodes.map((n) => n.id).sort(), ['skill-a', 'skill-gate']);
+  ok('buildChainsCatalog cli.enable:false → l0 为空，chains/nodes 仍在');
+} catch (e) { bad('chains l0 enable gate', e); }
+
 // ── node 配置动词族测试 ──
 
 // 37) node add prompt 节点 → round-trip：add → validate 通过 → 确在文件中 → rm 还原

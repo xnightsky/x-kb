@@ -7,13 +7,14 @@
  * scenario <id> 子命令：按 id 精确取一个 scenario，吐其编排链（node 序列，每种 kind 标注披露/执行）。
  */
 
-import { loadTopology, getRouterId } from '../lib/kb-topology.mjs';
+import { loadTopology, getRouterId, isKbEnabled, getEnabledScenarios } from '../lib/kb-topology.mjs';
 import { resolveChainTemplate } from '../domain/kb-topology-resolve.mjs';
 
 /** 非短路型（13 路由场景）过滤：菜单/详情只关心可路由场景，短路型走 L0 短路面另计。
+ * 先经 getEnabledScenarios 剔除 per-scenario enable:false 的场景。
  * @param {object} topology @returns {object[]} */
 function getRoutedScenarios(topology) {
-  return (topology.cli?.scenarios ?? []).filter((s) => s.category !== '短路型');
+  return getEnabledScenarios(topology).filter((s) => s.category !== '短路型');
 }
 
 /**
@@ -33,6 +34,12 @@ export function runScenariosCli(args, opts = {}) {
       for (const e of loaded.errors) console.error(`✗ ${e}`);
     }
     return 1;
+  }
+
+  // 总闸：cli.enable:false 时零场景召回（human 无输出；json 打印空数组）。
+  if (!isKbEnabled(loaded.data)) {
+    if (wantJson) console.log(JSON.stringify([], null, 2));
+    return 0;
   }
 
   const scenarios = getRoutedScenarios(loaded.data);
@@ -69,6 +76,17 @@ export function runScenarioCli(args, opts = {}) {
   }
 
   const topology = loaded.data;
+
+  // 总闸：cli.enable:false 时单场景定位不可用。
+  if (!isKbEnabled(topology)) {
+    if (wantJson) {
+      console.log(JSON.stringify({ ok: false, disabled: true }, null, 2));
+    } else {
+      console.error('✗ KB 路由已禁用（cli.enable:false）');
+    }
+    return 1;
+  }
+
   const scenarioId = args.find((a) => !a.startsWith('--'));
   const scenarios = getRoutedScenarios(topology);
   const scenario = scenarios.find((s) => s.id === scenarioId);
