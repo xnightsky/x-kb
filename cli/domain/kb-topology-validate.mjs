@@ -7,6 +7,7 @@
  */
 
 import { validateTopologySchema, getVirtualNodes, getRouterId } from '../lib/kb-topology.mjs';
+import { getLinearChains } from './kb-topology-resolve.mjs';
 
 /** 学 GH Actions：单链最大跳数（workflow 嵌套深度类比） */
 export const MAX_CHAIN_HOPS = 20;
@@ -202,12 +203,9 @@ export function validateTopologyExtended(data) {
  * @returns {{ num: number, id: string }[]}
  */
 export function getSpectrumChainIds(topology) {
-  return (topology.cli?.flow?.chains ?? [])
-    .map((c) => {
-      const m = String(c.source ?? '').match(/链谱\s+(\d+)/);
-      return m ? { num: Number(m[1]), id: c.id } : null;
-    })
-    .filter(Boolean)
+  return getLinearChains(topology)
+    .filter((c) => typeof c.spectrum === 'number')
+    .map((c) => ({ num: c.spectrum, id: c.id }))
     .sort((a, b) => a.num - b.num);
 }
 

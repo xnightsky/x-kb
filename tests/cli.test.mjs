@@ -31,7 +31,7 @@ import {
   reconcileTopology,
   loadSkillSubModes,
 } from '../cli/kb-check-topology.mjs';
-import { resolveChainTemplate } from '../cli/domain/kb-topology-resolve.mjs';
+import { resolveChainTemplate, getLinearChains } from '../cli/domain/kb-topology-resolve.mjs';
 import { instantiateChainFromTopology, listChainIds } from '../cli/domain/kb-topology-flow.mjs';
 import { buildChainsCatalog } from '../cli/commands/kb-topology-chains.mjs';
 
@@ -303,6 +303,52 @@ try {
   assert.deepEqual(resolveChainTemplate(fixture, 'zzz'), ['zzz']);
   ok('resolveChainTemplate 未命中 machines/chains 单跳 fallback');
 } catch (e) { bad('resolveChainTemplate machine miss fallback', e); }
+
+// 11f. getLinearChains：chains-only fixture（含 source:'…链谱 N'）→ 谱号从 source 正则解出
+try {
+  const fixture = {
+    cli: { flow: { chains: [{ id: 'named-chain', name: '命名链', hops: ['hop-a', 'hop-b'], source: '附录 链谱 3' }] } },
+  };
+  assert.deepEqual(getLinearChains(fixture), [
+    { id: 'named-chain', name: '命名链', hops: ['hop-a', 'hop-b'], spectrum: 3 },
+  ]);
+  ok('getLinearChains chains-only：source 正则解出 spectrum');
+} catch (e) { bad('getLinearChains chains-only', e); }
+
+// 11g. getLinearChains：machines-only fixture（线性 machine + 显式 spectrum 字段）
+try {
+  const fixture = {
+    cli: {
+      flow: {
+        machines: [
+          { id: 'm-lin', name: '线性机', spectrum: 5, initial: 'a', states: { a: { next: 'b' }, b: { final: true } } },
+        ],
+      },
+    },
+  };
+  assert.deepEqual(getLinearChains(fixture), [
+    { id: 'm-lin', name: '线性机', hops: ['a', 'b'], spectrum: 5 },
+  ]);
+  ok('getLinearChains machines-only：线性化 hops + 显式 spectrum');
+} catch (e) { bad('getLinearChains machines-only', e); }
+
+// 11h. getLinearChains：machines 与 chains 并存 → 取 machines（machines 优先）
+try {
+  const fixture = {
+    cli: {
+      flow: {
+        chains: [{ id: 'named-chain', name: '命名链', hops: ['hop-a', 'hop-b'], source: '链谱 3' }],
+        machines: [
+          { id: 'm-lin', name: '线性机', spectrum: 5, initial: 'a', states: { a: { next: 'b' }, b: { final: true } } },
+        ],
+      },
+    },
+  };
+  assert.deepEqual(getLinearChains(fixture), [
+    { id: 'm-lin', name: '线性机', hops: ['a', 'b'], spectrum: 5 },
+  ]);
+  ok('getLinearChains 两桶并存：machines 优先于 chains');
+} catch (e) { bad('getLinearChains machines priority', e); }
 
 // resolve 确定性场景/短路匹配（resolveRouting、matchScenarioBySignals、x-kb resolve、13+6 行为基线、
 // bucket-only 路由用例）已随「拆掉确定性预路由」整体删除：触发是 AI 经 kb-routing/SKILLS.md 的活，

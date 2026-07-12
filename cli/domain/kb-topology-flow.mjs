@@ -4,15 +4,17 @@
  * @module cli/domain/kb-topology-flow
  */
 
+import { getLinearChains } from './kb-topology-resolve.mjs';
+
 /**
- * 从 topology.cli.flow.chains 实例化 kb-flow 逗号链（≥2 跳）。
+ * 从统一线性链投影实例化 kb-flow 逗号链（≥2 跳）。
  *
  * @param {object} topology
  * @param {string} chainId
  * @returns {string}
  */
 export function instantiateChainFromTopology(topology, chainId) {
-  const chain = (topology.cli?.flow?.chains ?? []).find((c) => c.id === chainId);
+  const chain = getLinearChains(topology).find((c) => c.id === chainId);
   if (!chain) throw new Error(`未知链谱: ${chainId}`);
   const hops = chain.hops ?? [];
   if (hops.length < 2) {
@@ -28,7 +30,7 @@ export function instantiateChainFromTopology(topology, chainId) {
  * @returns {string[]}
  */
 export function listChainIds(topology) {
-  return (topology.cli?.flow?.chains ?? [])
+  return getLinearChains(topology)
     .filter((c) => Array.isArray(c.hops) && c.hops.length >= 2)
     .map((c) => c.id);
 }

@@ -9,6 +9,7 @@
 
 import { loadTopology, getRouterId } from '../lib/kb-topology.mjs';
 import { listActiveInstances } from '../domain/kb-flow.mjs';
+import { getLinearChains } from '../domain/kb-topology-resolve.mjs';
 
 /**
  * 装配路由目录数据。
@@ -18,7 +19,7 @@ import { listActiveInstances } from '../domain/kb-flow.mjs';
  */
 export function buildChainsCatalog(topology) {
   return {
-    chains: (topology.cli?.flow?.chains || []).map((c) => ({
+    chains: getLinearChains(topology).map((c) => ({
       id: c.id,
       name: c.name,
       hops: c.hops,
