@@ -1,4 +1,117 @@
-# 2026-06 业界对标刷新：KB 尚未吸收的优化点
+# 业界对标刷新：竞品全景 · 价值评估 · 尚未吸收的优化点
+
+> 本文是 KB 体系的**滚动业界对标**，两层并存：
+> - **Part I — 2026-07 竞品与价值评估**（战略层）：这个品类有哪些竞品、x-kb 差异化成不成立、方向会不会被底层 harness 吞掉、值不值得继续投入。
+> - **Part II — 2026-06 机制级对标**（战术层）：32 项尚未吸收的机制级优化点（路由/召回/写入协议/治理/测试），落地切口待 roadmap 裁决。
+
+---
+
+# Part I — 2026-07 竞品与价值评估刷新
+
+## 调研问题（本轮）
+
+x-kb（面向 AI 编码代理的纯 Markdown 知识管理 skill 族：kb-routing 路由收口 + recall/plan/websearch+外部源/curate/doctor 成员 + Node CLI 校验 + recall-eval 回放判分）：(1) 这个品类当前有哪些竞品与主流做法；(2) 五个差异化点（纯指令无运行时 / 路由收口 / 深度协议 / 确定性校验 / handoff）成不成立、有没有护城河；(3) 方向会不会被底层 harness/模型能力吞掉；(4) 综合值不值得继续投入。
+
+调研方式：deep-research 工作流（5 角度并行检索 → 23 源提炼 → 75 条断言三票对抗核验）。
+
+> **核验的元结论（本轮最重要的信号）**：75 条断言里 60 条被"推翻"，但逐条看，**推翻的几乎全是断言里"这等于 x-kb""官方已吞掉护城河"这类外推，而事实内核基本被逐字核实为真**。即：竞品/原生能力的**事实成立**，但"原生已完全吞并 x-kb"与"x-kb 有独门护城河"两种叙事**都不成立**——真相在中间，据此校准下面的判断。
+
+## 结论摘要（Part I）
+
+1. **品类分两层，x-kb 踩在夹缝**：① Agent Memory 框架层（Mem0/Letta/Zep/Cognee…，全是向量图 KV + 运行时服务，主打对话式记忆，**无一是编码代理的纯 Markdown 形态**）；② 底层 harness 原生层（Anthropic Memory Tool/Context Editing/Auto memory/Skills 渐进式披露/Subagents/Hooks/Agent Teams **正在把这层吃进去**）。
+2. **不是整体被吞，是分层被吞**：管道（路由、加载、编排）会被 harness 吞；**内容纪律与验证设施不会**。强反证：同一 Opus 4.5，**Letta Code 靠押注记忆层以 59.1% 对 41.6% 击败 Claude Code**（因 Claude Code 刻意让记忆层单薄）——押对模型欠配维度的知识层投资并未被吞。
+3. **已兑现的护城河是两块**：**④ 确定性校验 + recall-eval** 与 **⑥ 持续注意力机制（resync）**——本质同源（确定性数据资产 + Hook 强制，做 Markdown/模型自觉做不到的事）。resync 的**债累加→决策点单点再注入→归零 re-arm**有论文级根因（lost-in-the-middle / 指令稀释 / Drift No More 2510.07777 漂移=有界均衡）+ 跨三宿主真测，控制的是结构性属性，已兑现。**注意：场景库经两轮校正**——初稿把它和 resync 捆成头号护城河（高估）；后一版又拿"tool 数拐点"把它压成 over-engineering（**错套**——x-kb 走 CLI+Hooks、零 tools，不落 tool-count 退化曲线）。校正后的定性见下方「场景库自身值不值得存在」：**概念成立、架构对路（CLI 确定性匹配、绕开 tool-count 退化），但运行时价值未证**（CLL 调用靠模型自觉 + 链谱留白 + kb-flow 零采纳）——不是"会被吞"，是"没数据证明被用/有用"，需补调用率/采纳率去证。
+4. **路由要拆开看**：路由的**分发管道**（按 description 懒加载）确实会被原生 progressive disclosure 吞；但**场景库 + 注意力维持**吞不掉——它正是 Anthropic 自己主张的"确定性强制放 Hook 不放 Markdown"的落地，且做在"路由注意力维持"这个原生/竞品都没做的点上，还直接补上了 ③ 深度协议"模型可遵可不遵"的软肋。
+5. **深度协议（③）** 有概念增量但强制脆弱——脆弱性正由 ⑥ 的 resync 再注入兜底；**纯指令（①）与 handoff（⑤）** 是合理工程选择、非差异化。
+6. **价值裁决**：当**商业产品**和 Mem0/Zep 竞争 → 不值得（形态错位、基座被原生免费吞）；当**仓库内、可版本化、可跨模型移植的团队级知识工程纪律 + 验证设施 + 抗漂移路由** → 值得、且是稀缺空白（无直接竞品占位）。**继续投入，重心从"复刻管道"转向"深耕原生没有的增量"——而增量的核心是 ④ 与 ⑥。**
+
+## 竞品全景（三层，均已核实）
+
+### A. Agent Memory 框架层（运行时存储服务）
+- **Mem0**（~5–6 万 star，采用量最大）：向量库扁平事实存储；LLM 抽取 + ADD/UPDATE/DELETE/NOOP 四操作裁决（[arXiv 2504.19413](https://arxiv.org/abs/2504.19413)，S1）。
+- **Letta / MemGPT**（$10M 种子轮；Bilt 生产跑 >100 万 agent 实例）：OS 式分层内存（core=RAM / archival=disk），**有状态服务端 + REST API + Postgres/pgvector**（[docs.letta.com](https://docs.letta.com)，S1/S2）。
+- **Zep/Graphiti**（时序知识图谱）、**Cognee**（€750万）、**Supermemory**、**LangMem**、**Redis Agent Memory Server**……
+- 共性：Python SDK / 托管 API / 向量图 KV + 运行时，主打**对话式个性化 + 机构知识**两个子问题。**无一面向编码代理的纯 Markdown 指令形态。**
+- ⚠️ **负面结论（沿用 Part II）**：LoCoMo/LongMemEval **厂商自评自调、互相撕**（Zep 84%→75%→对手复测 58%），多条核验判定"公开基准不可单独采信"——反证 x-kb"确定性回放判分"方向正确。
+
+### B. 底层 Harness 原生层（最大威胁，Anthropic 正在吞）
+- **Memory Tool**：GA、全 Claude 4+、客户端文件 CRUD、API 自动注入"先看 memory 目录"协议（[platform.claude.com](https://platform.claude.com/docs/en/agents-and-tools/tool-use/memory-tool)，S1）→ 对标 kb-routing"默认入口先决策"。
+- **Context Editing**：**服务端**自动裁剪陈旧工具调用，100 轮搜索省 84% token（S1，但为官方自评、无独立复现）。
+- **Auto memory**：MEMORY.md 索引（前 200 行/25KB）+ 主题文件按需读——**核验确认仅扁平两级，不是 L0–L4 多级深度协议**。
+- **Skills 三级渐进式披露**（只预载 name+description）→ 与 kb-routing"零读取分发"**机制同构**，是官方默认能力；且**官方 Skills 鼓励打包可执行脚本**（PDF skill 内置 Python，确定性执行还不占上下文）——"零运行时"是 x-kb 自我约束，非行业标准。
+- **Subagents `context:fork`**（隔离交接）、**Hooks**（**真正的确定性强制层，非 Markdown**）、**Agent Teams**（多 agent 编排，研究预览）。
+- **agentskills.io**：skill 打包正成为**跨 harness 可移植开放标准** → 格式层差异化被商品化，护城河被迫上移到内容/协议深度。
+
+### C. 平台规则层
+- **Cursor Rules**（4 态 always/glob/agent/manual，MDC frontmatter）、**codebase RAG**（tree-sitter AST + embedding + Turbopuffer）、**AGENTS.md 生态**（nearest-file-wins，正成为跨工具共识、被原生吸收）。
+
+## 五个差异化点：逐个判定
+
+| 差异化主张 | 判定 | 理由 |
+|---|---|---|
+| **① 纯指令 / 零运行时** | ⚠️ 是选择，不是护城河 | 官方 Skills 鼓励打包可执行脚本；真正确定性强制层是 Hooks（代码）。纯指令给"确定性天花板"封了顶。**但注意 x-kb 的 CLI/hook 层已经越过这条自我约束**（见 ④⑥），"零运行时"只描述 skill 正文、不描述整个体系。 |
+| **②a 路由分发管道（按 description 懒加载）** | ❌ 会被吞 | 用户态复刻官方渐进式披露；Agent Teams 正原生做编排。**这一窄层**最该随模型变强做减法。 |
+| **⑥ 持续注意力机制（resync）** | ✅✅ 已兑现的真护城河 | `routing-hook-resync` **债累加作漂移代理→越阈决策点单点再注入→KB 同步归零 re-arm**，论文级根因（[instruction-decay-reinjection](instruction-decay-reinjection.md)：U 形塌陷/指令稀释/注意力预算 + [routing-hook-resync](routing-hook-resync.md)：Drift No More 2510.07777 漂移=有界均衡、reminder 下移均衡）+ CC/headless `-p`/Pi **三宿主真测**（`tests/debt*.test.mjs` 全绿）。**原生/竞品都无等价物**，正是 Anthropic 主张的"确定性强制放 Hook"的落地；控制结构性属性、不被模型进步吞。 |
+| **场景库召回（19 场景 + 链谱）** | ⚠️ 概念成立、架构对路、运行时价值未证 | `.kb-topology.base.yaml` 19 条场景规则 + 链谱 + recall-eval 回归看护，独特角是"场景→多跳链 + 回归测试"。**架构在对的一侧**：`kb-topology-resolve` 是**确定性 CLI 计算**匹配，不是"给模型塞一堆 tool 描述让它自选"——因此**天然绕开 tool-count 退化**（RAG-MCP/Cursor 40 上限那类失效模式对 x-kb 不适用，它没加 tools）。**但运行时价值当前未证**：CLI 的**调用是模型自觉**（无 hook 触发 resolve、`kb-routing/SKILLS.md` 不内联调）、链谱执行是**留白参考谱**、执行器 kb-flow **零采纳**（近 12 会话 1 次自测）。所以这不是"会被模型吞"的退化问题，而是**"19 条规则对 ~9 成员是否值得维护 + 是否真被调用"的维护成本/运行时价值问题**（详见「场景库自身值不值得存在」专项）。 |
+| **③ 深度协议 L0–L4** | ✅ 真有增量，脆弱由 ⑥ 兜底 | 无原生机制做显式多级召回深度（auto memory 只扁平两级）。它是提示词、模型可遵可不遵、compaction 有损——**但这个软肋正由 ⑥ 的决策点再注入对冲**（我曾把病写成弱点、漏了药）。 |
+| **④ 确定性校验（CLI + recall-eval 回放判分）** | ✅✅ 真正的护城河 | 拓扑校验/路由静态检查/真实模型回放判分**超出 SKILL.md 范畴、无原生等价物**，正踩中"确定性脚本收窄候选、LLM 只裁灰区"的业界元模式（Part II D10）。与 ⑥ 同源：都是确定性数据资产 + 回归看护。 |
+| **⑤ handoff 带 payload** | ⚠️ 稳健但不独特 | 就是 Anthropic 自家 subagent + shift-worker 交接模式（Part II 已收录），应用推荐范式非独创。 |
+
+## 专项：场景库自身值不值得存在？（本轮补做，回应"没单独调研场景库"）
+
+> 前面把"场景库"和"持续注意力"捆成 ⑥ 一起夸，但**没单独审场景库本身**。本节把 `.kb-topology.base.yaml` 的 19 条场景规则 + 链谱当作独立能力，专门查它有无业界先例、有无独立价值、该不该存在。
+
+> ⚠️ **读这段前先分清两件事（上一版把它们混了）**：下列业界证据分两半——(甲)"确定性预路由**有价值**"（先收窄再交模型比全量自选好）；(乙)"全量自选**会退化**"的失效曲线（工具数越多越差）。**(乙) 的前提是"把 N 个 tool 注册成模型可选项、让模型读全部描述自选"——x-kb 走 CLI+Hooks、零 tools，(乙) 对它不适用**（这是 x-kb 的架构优势，见下）。能用来审 x-kb 的只有 (甲)：预路由该不该做、值不值得。
+
+**业界先例与量化（确定性预路由确有价值，但有条件）**
+- （乙·不适用于 x-kb，仅作 tool 世界背景）官方承认"多工具拖累自选"：OpenAI 建议工具数 <20、推 tool_search 延迟加载（[S1](https://developers.openai.com/api/docs/guides/function-calling)）；Cursor 产品硬设 40 MCP 工具上限（S2/产品行为）。**这是 MCP/function-calling 的失效模式，x-kb 不注册 tool、不落这条曲线。**
+- "先收窄候选再交模型"有实测增益：RAG-MCP 全量自选 13.6% → 检索预筛 43.1%（×3）、token 减半，候选 >100 急剧恶化（[arXiv 2505.03275](https://arxiv.org/html/2505.03275v1)，S1）；Meta BFCL 370 工具，自适应只展示 ~7 个即达 90.3% 覆盖、选对率 93.1% vs 固定展示 5 个 87.1%（[arXiv 2605.24660](https://arxiv.org/abs/2605.24660)，S1）；MS 365 Copilot 四级确定性收窄到 5、Salesforce Atlas 第一步 topic 分类路由（S1，均生产架构）。
+- Anthropic 官方把 Routing 列为**合法模式**（"分类可由 LLM 或传统分类器/算法处理"），**但同时告诫"只在必要时增复杂度、类别边界清晰才用"**（[building-effective-agents](https://www.anthropic.com/engineering/building-effective-agents)，S1）。
+- 反方/上限：[Routing Plateau 2606.07587](https://arxiv.org/abs/2606.07587)（S1）——21 种路由法多数收敛到远低于 oracle 的窄区间；Rasa/Dialogflow 官方自承"意图库越大越易塌、覆盖不全需 LLM fallback"（S3）；over-engineering 批评（dev.to，S3）。
+
+**对撞 x-kb 的实现——关键在这里（已按 CLI+Hooks 架构校正）**
+0. **先纠正上一版的错套**：初稿拿"tool 数超 20–30 拐点、模型自选退化"来压场景库，是**把 MCP/function-calling 的失效模式错安到 x-kb 头上**。x-kb **不注册任何 tool**、路由靠"模型读决策表 + 跑确定性 CLL"，根本不进模型的 tool 自选路径 → **那条退化曲线对它不成立，"成员才 ~9 所以不该做路由层"这个论据作废**。反过来这是**被我低估的架构优势**：CLI+Hooks 结构性绕开了竞品（MCP/tool 路线）最头疼的 tool-count 退化。
+1. **确定性在"计算"、自觉在"调用"——要分开看**：`kb-topology-resolve` 的匹配**是确定性 CLI**（属于业界验证有价值的"确定性硬收窄"那一侧，不是脆弱的 description 自选）。**但**：没有 hook 触发它、`kb-routing/SKILLS.md` 不内联调用它、链谱是"参考谱可留白改道"（`routing-topology-and-chains.md` 原话）——即**它是否被跑、跑完是否照用，仍是模型自觉**。所以硬收窄的价值只有"模型真去跑 CLI"时才兑现，当前无强制保证。
+2. **零采纳红灯**：链谱执行器 kb-flow **真实会话近 12 次仅 1 次（自测）被用**（[instruction-decay-reinjection](instruction-decay-reinjection.md) S0）——直接证据表明链谱模板目前基本没被真跑（注意：这是"链谱执行"零采纳，不牵连 resync hook——后者是强制 fire、不靠采纳）。
+3. **剩下的真问题是维护成本、不是模型退化**：三家官方（Anthropic/OpenAI/Cursor）都说"只在模型反复出错时才加规则、别过早优化"。一套 **19 条有序优先级 + 链谱**的独立系统，对 ~9 成员是否值回维护成本，取决于它**实际被调用/被采纳的频率**——而这个数字现在没人测。
+
+**裁决（诚实版，已校正）**
+- **概念成立、架构对路**：确定性场景→链路由业界有先例、"确定性收窄再交模型"被量化证明有价值；x-kb 用 CLI 计算匹配正是这一侧，且零 tools **绕开了 tool-count 退化**——架构选择没问题。
+- **但运行时价值当前未证**（注意：不是"over-engineering 会被吞"，是"没数据证明它被用/有用"）：CLI 调用靠模型自觉、链谱留白、kb-flow 执行零采纳。缺的是**调用率/采纳率/命中率**这几个数字。
+- **它要"挣得存在"需满足其一**（已删掉错误的"等成员数到 20–30"条件）：(a) 从"模型自觉跑 CLL"改成 **Hook/机制强制的确定性收窄**（复用 resync 落地范式，把已在对的一侧的确定性真正接进运行时）；(b) 链谱真被执行且有采纳数据；(c) 先补度量、用命中率/采纳率证明它在 ~9 成员规模下已值回维护成本。其**独特角**"场景→多跳链 + recall-eval 回归看护"业界罕见，但只有被真跑才兑现。
+- **对 ⑥ 判定的修正**：⑥ 拆两半——**持续注意力（resync）是已兑现护城河**（控制结构性属性、三宿主真 fire、有测试）；**场景库是概念成立、架构对路、但运行时价值未证**，需靠上面三条之一去证。前文把两者捆成"并列头号护城河"**高估了场景库这一半**，而后一版又拿 tool 拐点**错误地把它压成 over-engineering**——两头都校正到这里。
+
+## 方向会不会被"模型/harness 变强"吞掉（双方证据均核实）
+
+- **怀疑派（Bitter Lesson / harness 技术债）**：手工脚手架（路由器/分层协议/特判）每次模型升级都要重教，好 harness 应"预期被淘汰、易删除"（[leehanchung](https://leehanchung.github.io/blogs/2026/05/08/hidden-technical-debt-agent-harness/) / [hugobowne](https://hugobowne.substack.com/p/ai-agent-harness-3-principles-for)，S3）。→ 对 ②③ 是实打实的风险。
+- **反方（强证据，经得起推敲）**：**Letta Code 靠押注记忆层在 Opus 4.5 上 59.1% 对 41.6% 击败 Claude Code**；"薄 harness、肥 skills"原则（领域知识放进人类可读、改错=一次文本编辑的 skill）**直接背书 x-kb 架构选择**（S3，同源）。
+- **对"路由脚手架会被吞"的直接反例（⑥）**：怀疑派的核心论据是"手工路由器/特判是 Bitter Lesson 违背"。但 x-kb 的 resync 不是特判——[Drift No More 2510.07777](https://arxiv.org/abs/2510.07777)（S1）把多轮漂移形式化为**有界随机过程（带 restoring force、稳定于有限均衡，轻量 reminder 整体下移均衡）**：这是对一个**结构性属性**（U 形注意力，新长上下文模型缓解但未根除、越长越严重）的**控制律**，不是补当前模型某个 bug 的 hack。模型再强，只要还是 causal-mask + RoPE 的解码器，中段塌陷梯度就在，抗漂移再注入就有位置。**这类"对结构性属性的控制"恰是不会被模型进步吞掉的那种脚手架。**
+- **裁决**：不是整体被吞，而是**分层被吞**——分发管道（②a）会被吞，**内容纪律 + 验证设施 + 场景库 + 抗漂移注意力（③④⑥ + curate 治理 + freshness）不会**。
+
+## 价值裁决与投入建议（按 ROI 排序）
+
+**决定性框架：x-kb 是"产品"还是"团队知识工程纪律"？**
+- 当商业产品竞争 Mem0/Zep/Letta → **不值得**（形态错位、火力不对等、基座被原生免费吞）。
+- 当**仓库内 / 可版本化 / 可跨模型移植的团队级知识管理纪律 + 验证设施** → **值得、稀缺**（多源确认该细分无直接竞品占位；"无竞品"是双刃——可能被低估空白，也可能市场不愿单独付费，但作自用基础设施成本极低、踩在 Bitter Lesson 正确一侧）。
+
+**结论：有价值，继续投入，重心转向"深耕原生没有的增量"——核心是 ④ 与 ⑥。**
+1. **⑥ 持续注意力机制（resync）= 头号资产，加厚它**：走完 Phase 5 behavior-replay 标定（体量权重曲线/阈值/冷却窗），把"漂移均衡压多低"从定性做到定量。原生/竞品都无、踩在 Bitter Lesson 正确一侧。
+2. **④ 确定性校验 + recall-eval = 并列头号，保住加厚**——与 resync 同源，官方短期不做。
+3. **场景库先"证明被用"，别急着堆料**（架构没问题，缺的是运行时证据）：当前 CLL 调用靠自觉 + 链谱零采纳，继续按数量扩 19→N 条规则却不知道它有没有被跑，是盲目加维护成本。**先补一个"场景匹配命中率 / CLL 调用率 / 链谱采纳率"的度量**（和 resync Phase-5 标定可共用一套 replay 基建）；再据此二选一——要么把匹配从"模型自觉跑"改成 **Hook/机制强制的确定性收窄**（复用 resync 落地范式，把已在对的一侧的确定性真正接进运行时），要么**暂缓深投**。（注：删掉上一版"等成员数到 20–30"的建议——那是 tool 拐点错套，与 x-kb 无关。）
+4. **③ 深度协议 / freshness / curate 治理**继续，强制继续从 Markdown 往 Hooks 迁（resync 已是范本），解决"模型可遵可不遵"。
+5. **对 ②a 分发管道做减法**（不是整个路由！）：按 description 懒加载那一窄层跑"一小时能删=期权"测试、能让位原生 progressive disclosure 就让位。**要加厚的核心是 resync（注意力维持）与 ④，不是场景库**——场景库先按上条挣得存在。
+6. **①⑤ 停止当卖点宣传**——合理工程选择，非差异化。
+
+## 信源校准（Part I）
+- S0：本仓源码与本文 Part II（2026-06 机制级对标）既有对标结论；⑥ 的真测留痕（`.kb-topology.base.yaml` 场景库、resync inject.log、`tests/debt*.test.mjs`、[instruction-decay-reinjection](instruction-decay-reinjection.md) / [routing-hook-resync](routing-hook-resync.md) 两篇根因调研）。
+- S1：官方文档（Claude Code/Platform memory tool、Skills、Cursor rules）、论文（Mem0 arXiv 2504.19413、⑥ 依据 Lost-in-the-Middle / Order Matters 2502.17204 / Drift No More 2510.07777）。
+- S2：官方源码/文档（Letta 仓库与 docs、Zep–Mem0 争议 issue）。
+- S3：博客一律 S3 不虚高，含 Anthropic 工程博客、leehanchung/hugobowne harness 技术债、Letta 基准帖；强结论（如 Letta Code 59.1% vs 41.6%）已标注为 S3 反证、不单独作定论。
+- ⚠️ 本轮 60/75 断言的"推翻"多为外推层，事实层保留——引用时只取被核实的事实内核，避免复用被驳的类比。
+
+---
+
+# Part II — 2026-06 机制级对标（32 项未吸收优化点）
 
 ## 调研问题
 
@@ -128,4 +241,8 @@ S3 博客（辅助）：[Anthropic context engineering](https://www.anthropic.co
 
 ## 更新时间
 
+- 2026-07-12（场景库校正 II·CLI+Hooks 架构：作者澄清"用 CLI+Hooks、零 tools"，撤回上一版拿"tool 数 20–30 拐点/自选退化"压场景库的错套——那是 MCP/function-calling 失效模式，x-kb 不注册 tool 不落该曲线；补回被低估的架构优势"CLI+Hooks 绕开 tool-count 退化"；场景库定性从"近 over-engineering"改为"概念成立·架构对路·运行时价值未证（CLL 调用靠自觉 + 链谱零采纳）"；挣得存在的条件删掉"等成员数"、改为"补调用率/采纳率度量 + 可选 Hook 强制"）
+- 2026-07-12（场景库专项 + ⑥ 拆分下调：新增「场景库自身值不值得存在」专项——2 路调研 confirm 确定性预路由业界有先例且量化有价值（RAG-MCP/Meta/Copilot），但价值来自**确定性硬收窄**、拐点约 20–30+ 候选；对撞 x-kb 实现=建议性参考 + 成员仅 ~9 + kb-flow 零采纳 → 判"概念成立、当前未兑现、近 over-engineering，需三条件之一挣得存在"。据此把 ⑥ 拆成 resync（已兑现护城河，保）与场景库（下调为条件性、别堆料），修正差异化表/摘要/建议）
+- 2026-07-12（②→⑥ 校正：初稿把"场景库召回 + 持续注意力机制"漏了、并误把整个路由判为"最弱最该做减法"。补入 resync 为已兑现护城河——`routing-hook-resync` 抗漂移再注入，论文级根因 + 三宿主真测；只对 ②a 分发管道做减法；Drift No More 2510.07777 作"控制结构性属性、不会被模型吞"的直接反例）
+- 2026-07-12（并入 Part I 竞品与价值评估刷新：deep-research 5 角度 / 23 源 / 75 断言三票核验；三层竞品全景 + 差异化判定 + Bitter Lesson 双方证据 + 价值裁决；文件后缀 2026-06 → 2026-07，同步 5 处引用）
 - 2026-06-06（创建：4 路并行外部调研 + x-promptkit recall-eval S0 对照；32 项合并建议；落地切口待 roadmap 裁决）

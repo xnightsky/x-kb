@@ -13,7 +13,7 @@
 1. **位置偏置真实且未消除（Q1 成立）**：解码器 Transformer 呈 U 形——头部 primacy、尾部 recency 注意力高，**中段塌陷**，相关信息落中段准确率掉 >30%。新长上下文模型**缓解但未根除，且越长越严重**。
 2. **直接命中"指令遵从"而非仅检索（Q2 成立）**：U 形在几百 token 的 prompt 里就出现；**单轮=primacy 偏置、多轮编辑=recency 偏置**；**指令条数越多、全部满足的成功率近指数级下滑（指令稀释）**。叠加 Anthropic「注意力预算」论：每个 token 都在消耗预算，长程出现 context rot。
 3. **再注入有效但有严格前提（Q3 成立，但反向约束强）**：有效形态 = **短、单一用途、放在最大 recency 处（下一次 LLM 调用前 / 决策点之前）**的 reminder——这正是 Claude Code 的 system-reminder 机制。**反面**：把整套规则周期性重注入会触发指令稀释反噬 + 耗注意力预算；Anthropic 长程 agent 官方打法偏「做减法 + just-in-time」而非「加更长的提醒」。
-4. **与本仓既有沉淀同向（research-first 部分命中）**：`harness-patterns.md`「AI 记路径是概率性的——长上下文漂移」、`document-curation.md`「指令淹没」、`industry-refresh-2026-06.md`「回写靠会话自觉，遵从率业界无解」——本篇把这些零散承认升级到论文级根因 + 解法形态。
+4. **与本仓既有沉淀同向（research-first 部分命中）**：`harness-patterns.md`「AI 记路径是概率性的——长上下文漂移」、`document-curation.md`「指令淹没」、`industry-refresh-2026-07.md`「回写靠会话自觉，遵从率业界无解」——本篇把这些零散承认升级到论文级根因 + 解法形态。
 
 ## 信源校准
 
@@ -38,7 +38,7 @@
 |---|---|---|---|---|
 | Q2-1 | U 形"lost-in-the-middle"在几百 token prompt 即现；**单轮 primacy、多轮编辑 recency**；多约束指令成功率随条数近指数下滑 | S1 [*Order Matters* 2502.17204](https://arxiv.org/pdf/2502.17204) | **直接证据**：埋中段的链路纪律会被漏；且"再加更多规则"会反噬 | 测的是多约束单 prompt，会话级漂移需 S3 + S0 补 |
 | Q2-2 | 注意力预算（attention budget）：每 token 消耗有限预算，长程 context rot | S3 [Anthropic context engineering](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents) | "最小高信号 token"原则 → phase-2 别做胖常驻片段 | 工程博客 S3，作设计指导不作强论据 |
-| Q2-3 | 仓内既有承认：长上下文漂移 / 指令淹没 / 会话自觉遵从率无解 | S2-S3（内部 `harness-patterns.md`/`document-curation.md`/`industry-refresh-2026-06.md`） | 本仓早已是同一判断的受害者，非新发现 | — |
+| Q2-3 | 仓内既有承认：长上下文漂移 / 指令淹没 / 会话自觉遵从率无解 | S2-S3（内部 `harness-patterns.md`/`document-curation.md`/`industry-refresh-2026-07.md`） | 本仓早已是同一判断的受害者，非新发现 | — |
 
 ### Q3 · 再注入 / reminder（对抗手段）
 

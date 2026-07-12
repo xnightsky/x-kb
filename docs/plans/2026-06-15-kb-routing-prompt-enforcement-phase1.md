@@ -18,7 +18,7 @@ status: active
 2. **kb-flow 双重埋没** = 中段（SKILL.md 126–137 + 决策表 item7@153）+ on-demand；连最高注意力的末位（251）都只强制"打第一条宣告"，只字未提 kb-flow / 链路续接。位置上完美解释零采纳。
 3. **末位 251 是被浪费的杠杆**：SKILL.md 内最高注意力位，却只用来强制"第一条宣告"，没用来强化"决策点再入自检"。
 
-与既有沉淀同向：`harness-patterns.md`「长上下文漂移」、`document-curation.md`「指令淹没」、`industry-refresh-2026-06.md`「回写靠会话自觉、遵从率业界无解」。
+与既有沉淀同向：`harness-patterns.md`「长上下文漂移」、`document-curation.md`「指令淹没」、`industry-refresh-2026-07.md`「回写靠会话自觉、遵从率业界无解」。
 
 ## 不可消除的地板（诚实记录）
 
