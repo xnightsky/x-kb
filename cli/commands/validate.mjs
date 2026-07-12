@@ -7,7 +7,7 @@
  * 输出人类可读或 JSON 格式结果。
  */
 
-import { loadTopology } from '../lib/kb-topology.mjs';
+import { loadTopology, resolveTopologyPath } from '../lib/kb-topology.mjs';
 import { validateTopologyExtended } from '../domain/kb-topology-validate.mjs';
 
 /**
@@ -19,7 +19,9 @@ import { validateTopologyExtended } from '../domain/kb-topology-validate.mjs';
  */
 export function runValidateCli(args, opts = {}) {
   const wantJson = opts.wantJson ?? false;
-  const topologyPath = opts.topologyPath;
+  // 回落到实际解析路径（X_KB_CONFIG → .kb-topology.yaml → example），
+  // 否则不显式传 --topology 时成功文案会打印 "(undefined)"。
+  const topologyPath = opts.topologyPath ?? resolveTopologyPath();
   const loaded = loadTopology(topologyPath);
   const errors = loaded.ok && loaded.data
     ? validateTopologyExtended(loaded.data)
