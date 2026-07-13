@@ -55,12 +55,23 @@ extension 是自包含可抽离单元（core + Claude 插件 + Pi 扩展），�
 
 ### Claude Code 插件
 
-在仓库根目录执行：
+一个**真陷阱**先讲清：`--scope project` 绑定你**运行命令时所在的目录**（配置写进该仓 `.claude/settings.json`，gitignored），所以装到某仓必须先 `cd` 进去——但 cd 走之后 `./extension` 就不再指向 x-kb 了。稳妥做法是先把 x-kb 位置钉进 shell 变量：
 
 ```bash
-claude plugin marketplace add ./extension --scope project
-claude plugin install kb@x-kb --scope project
+# 1) 在 x-kb 源码目录记下它（你当前就在 x-kb 里，或先 cd 过去；
+#    vendored 时 x-kb 根 = <目标仓>/skills-def/kb）
+cd /path/to/x-kb && XKB=$(pwd)
+
+# 2) 进要启用插件的仓，用 $XKB 指回 extension/
+cd /path/to/目标仓
+claude plugin marketplace add "$XKB/extension" --scope project
+claude plugin install  kb@x-kb --scope project   # kb=插件名 @ x-kb=marketplace 名（见 extension/.claude-plugin/marketplace.json），与路径无关
 ```
+
+**唯一能直接 `./extension` 的情形**：给 x-kb 仓自己装（CWD 本就是 x-kb）。别的仓都用 `$XKB`。
+
+> **加完即入缓存**：`marketplace add` 把插件**拷进** `~/.claude/plugins/cache/`，`$XKB` 只需在执行那刻有效；改了 extension 源要刷新缓存 —— `claude plugin disable kb@x-kb && claude plugin install kb@x-kb --scope project`（`/reload-plugins` 或重启会话生效）。
+> **变量展开**：`claude plugin marketplace add` 自己**不**展开 `${VAR}`——上面靠 **shell** 把 `$XKB` 展成绝对路径才成立。CC 本地示例多用 `./` 相对路径，绝对路径首次用验证一下（或改用从目标仓到 x-kb 的相对路径 `../…/x-kb/extension`）。
 
 卸载：
 
@@ -71,16 +82,17 @@ claude plugin marketplace remove x-kb --scope project
 
 ### Pi 扩展
 
-在仓库根目录执行：
+同一套 `$XKB` 变量（`-l` = 项目级，落该仓 `.pi/settings.json`；同样先 `cd` 进目标仓）：
 
 ```bash
-pi install ./extension -l
+pi install "$XKB/extension" -l    # 别的仓：用变量指回 x-kb
+pi install ./extension -l         # 仅当 CWD 就是 x-kb 源仓
 ```
 
 卸载：
 
 ```bash
-pi uninstall ./extension -l
+pi uninstall "$XKB/extension" -l    # 路径与装时一致；CWD=x-kb 源仓时才可用 ./extension
 ```
 
 两者装好后，Claude Code 会话即获得候选场景注入/flow hook gate/Stop 路由债提醒，pi 会话获得 agent_end 路由债再同步注入。
