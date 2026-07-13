@@ -1,11 +1,19 @@
-# @skill/kb — 知识管理 Skill 族
+# x-kb（`@skill/kb`）— 知识管理 Skill 族 + 拓扑编排 CLI
 
 项目内部知识体系:**默认入口 kb-routing**(可再入调度器) + 成员 **召回(recall)**、**计划落地(plan)**、**外部源(websearch / ext-deepwiki / ext-context7 / ext-notion)**、**文档园丁(curate)**、**诊断(doctor)**。
-全部是纯 Markdown 指令 skill,不含运行时代码;路由决策收口在 kb-routing(判断零读取、先宣告后带目录分发、强提示词随任何调用走、AI 可自主直调=留白),成员靠 handoff 互相交接,外部源公共协议在 `docs/external-sources-protocol.md`,路径使用默认约定值(由 `cli/lib/kb-paths.mjs` `DEFAULT_PATHS` 维护),外侧可通过显式上下文/CLI 参数覆盖。
+成员本身是纯 Markdown 指令 skill,不含运行时代码;路由决策收口在 kb-routing(判断零读取、先宣告后带目录分发、强提示词随任何调用走、AI 可自主直调=留白),成员靠 handoff 互相交接,外部源公共协议在 `docs/external-sources-protocol.md`,路径使用默认约定值(由 `cli/lib/kb-paths.mjs` `DEFAULT_PATHS` 维护),外侧可通过显式上下文/CLI 参数覆盖。
+
+> **两层看 x-kb**:上面是**概念层**(纯 Markdown skill 族 + 路由/召回/落地语义);其下还有一层**确定性编排层**——`x-kb` CLI(入口 `cli/kb-cli.mjs`,`package.json` 声明 `bin: x-kb`)读 `.kb-topology.yaml` 把拓扑投影成场景菜单/编排链/校验/渲染;`extension/` 给 Claude Code 与 pi 注入候选场景与路由债提醒;`cli.enable` 总闸(`x-kb enable|disable`,或 Claude slash `/kb-on` `/kb-off`)一键开关整个 KB 路由。**分工哲学:AI 选语义,CLI 只做确定性计算。**
+>
+> **「怎么用 CLI」的真相源不在本文**:动词全集看自说明书 `x-kb skills get core`,拓扑维护看 `x-kb skills get topology`。本 README 只给概览与概念图,动词/参数细节以那两条命令为准——避免文档动词表再度漂移。
 
 ---
 
-## 一图看懂:一次知识操作怎么流转
+## 两图看懂:一个真相源,两个投影
+
+同一套 `.kb-topology.base.yaml` 结构真相源,投影成两面——**图 1** 是 AI 读 `kb-routing` 走的概念决策流(prompt 投影),**图 2** 是 `x-kb` CLI 与 `extension/` 的确定性编排(CLI 投影)。二者**非两套机制**:结构只在 `.kb-topology.base.yaml` 维护一处,由 `x-kb`(`kb-check-topology`)单向对账保持同步。
+
+### 图 1 — 概念层:一次知识操作怎么流转(prompt 投影)
 
 ```
               用户输入 / Agent 执行中发现信息不足
@@ -36,7 +44,33 @@
             (source tracking)     (互相交接,见下)
 ```
 
-> **拓扑视图**：完整调度拓扑（含薄皮源直达、外部源组合、doctor↔curate 联动）可参考 [`skills-def/kb-routing/references/`](skills-def/kb-routing/references/) 下 **Mermaid 生成物**（`generated-topology-*.mmd.md`，由外侧 `topology.yaml` 经 `kb-cli render` 导出）与 `kb-cli chains` 运行时目录；它们是外侧配置/执行器视图，本图只画主干。
+### 图 2 — 编排层:同一拓扑的确定性投影(CLI / extension 投影)
+
+```
+  ┌─ cli.enable 总闸 ── x-kb enable|disable (Claude slash /kb-on /kb-off) ──┐
+  │  关闭 → 整个 KB 路由不召回(总闸罩住下方全部投影)                          │
+  └─────────────────────────────────┬──────────────────────────────────────┘
+                                     ▼
+            .kb-topology.base.yaml   ── 结构真相源(成员/场景/链谱/闸门,入 git)
+                      │ extends
+                      ▼
+            .kb-topology.yaml        ── 运行时实体(每机一份,gitignored;X_KB_DIR 可改目录)
+                      │
+     ┌────────────────┼──────────────────────────────┐
+     │ 校验 / 渲染      │ 投影给 AI / hook               │ 多跳执行
+     ▼                 ▼                              ▼
+ validate/render   scenarios(场景菜单,省 token)     flow(状态机,多实例 --as/--on)
+ schema · Mermaid  scenario <id>(编排链;节点标        run-node(script 类节点执行)
+                    prompt·披露 / script·执行)
+                   attention(空闲→菜单 / 僵住→催办)
+                      │ hook 载荷
+                      ▼
+            extension(Claude Code 插件 / pi extension)
+            SessionStart·UserPromptSubmit 注场景菜单 · PreToolUse flow 硬闸 · Stop 路由债提醒
+```
+
+> **对账(单真相源保证)**:`x-kb` 的 `kb-check-topology` 把 `.kb-topology.base.yaml` ↔ 三处镜像(**本 README 场景速查表** / 成员 `SKILLS.md` 子模式 / 生成链谱图)单向对齐;镜像只跟随真相源,不各自维护。
+> **拓扑视图产物**:`x-kb render` 导出的 Mermaid 生成物(`generated-topology-*.mmd.md`)与 `x-kb chains` 运行时目录在 [`skills-def/kb-routing/references/`](skills-def/kb-routing/references/)。
 
 **约束维度各不相同**(别套错):
 `kb-recall` 用**深度协议**(读几个文件,L0–L4);外部源 skills 用**信源等级**(S0–S4)+ **E0–E3 档位**(动几个源);`kb-plan` 用**存储策略**(临时 or 规范归档);`kb-curate` 用**审批闸门**(scan 只读 / propose 只写提案 / execute 必须人批)。深度分层是 recall 专属。
@@ -228,15 +262,22 @@ node cli/kb-resolve.mjs plans
 
 ## CLI 脚本
 
+`x-kb`(`cli/kb-cli.mjs`)是唯一 CLI 入口,把 `.kb-topology.yaml` 拓扑投影成确定性结果。**动词全集与参数以 `x-kb skills get core` 为真相源**,本表只列关键脚本与职责边界:
+
 | 脚本 | 路径 | 用途 |
 |------|------|------|
-| `kb-paths.mjs` | `cli/lib/` | 路径默认值与仓库根工具;不读任何配置文件 |
-| `kb-resolve.mjs` | `cli/` | 默认路径别名解析器，输出 `DEFAULT_PATHS` 中的约定路径 |
+| `kb-cli.mjs` | `cli/` | CLI 总入口/分发器(`bin: x-kb`):`validate / render / flow / chains / chain / node / scenarios / scenario / run-node / attention / skills / enable / disable`。动词细节见 `x-kb skills get core` |
+| `kb-resolve.mjs` | `cli/` | 默认路径别名解析器,输出 `DEFAULT_PATHS` 中的约定路径 |
+| `kb-scan-drift.mjs` | `cli/` | 死路径侦察(kb-curate scan 的确定性子步骤) |
 | `kb-check-consistency.mjs` | `cli/` | 一致性检测:TODO.md 归档链接、plans/ status、superseded_by 指向 |
 | `kb-check-routing.mjs` | `cli/` | 路由结构静态校验:触发词互斥、子模式 fixture 覆盖、级联引用闭合 |
-| `kb-cli.mjs` | `cli/` | KB 路由 CLI 总入口:`validate/render/chains/flow/chain add|edit|rm`;`kb-flow` 已收编为内部 reducer 库,不再直调 |
-| `kb-topology-chains.mjs` | `cli/commands/` | 构建 `kb-cli chains` 运行时目录（链谱模板、成员、L0、活跃实例） |
-| `kb-topology-config.mjs` | `cli/commands/` | `kb-cli chain add/edit/rm` 配置动词:写 topology.yaml→自动 validate→自动 render |
+| `kb-check-topology.mjs` | `cli/` | `.kb-topology.base.yaml` ↔ 文档镜像(含本 README 场景速查表)单向对账,防提交物漂移 |
+| `kb-check-boundary.mjs` | `cli/` | opaque-id 防火墙:扫 `cli/` 源码不得出现 kb-* skill 名字面量(CLI 不内建 skill 语义) |
+| `lib/kb-paths.mjs` | `cli/lib/` | 路径默认值与仓库根工具;不读任何配置文件 |
+| `lib/kb-topology.mjs` | `cli/lib/` | `.kb-topology.yaml` 唯一解析入口(加载优先级 `X_KB_DIR` > 宿主根 > `.example`) |
+| `lib/kb-topology-extends.mjs` | `cli/lib/` | `extends` 继承合并(运行时实体只写增量,base 经此并入) |
+| `commands/kb-topology-config.mjs` | `cli/commands/` | `x-kb chain\|node <add\|edit\|rm>` 配置动词:写 `.kb-topology.yaml`→自动 validate→render(经统一安全写,非 git 托管覆盖前自动 `.bak`) |
+| `commands/kb-topology-{chains,scenarios,attention,run-node,toggle,skills}.mjs` | `cli/commands/` | 分别驱动 `chains` / `scenarios·scenario` / `attention` / `run-node` / `enable·disable`(总闸) / `skills`(自说明书) |
 
 ---
 
@@ -244,16 +285,30 @@ node cli/kb-resolve.mjs plans
 
 两层（行为判分已从自养 harness 迁到 recall-eval，详见 [`docs/design/2026-06-09-recall-eval-migration.md`](docs/design/2026-06-09-recall-eval-migration.md)）：
 
-**[1] 静态自洽（无 token）** — `pnpm -F @skill/kb run check`：
+**[1] 静态自洽（无 token）** — `pnpm -F @skill/kb run check`（聚合顺序跑下列全部，全绿才算自洽）：
 
 ```bash
-pnpm -F @skill/kb run check:consistency  # KB 体系一致性
-pnpm -F @skill/kb run check:routing      # 触发词互斥 / 子模式覆盖(读 .recall/) / 级联闭合
-pnpm -F @skill/kb run test:paths         # 默认路径别名解析(确定性)
-pnpm -F @skill/kb run test:flow          # kb-cli flow 链路状态机(start/next/amend + 多会话隔离 + TTL 淘汰)
+# 静态校验(check:*)
+pnpm -F @skill/kb run check:consistency     # KB 体系一致性(TODO 归档链接 / plans status / superseded_by)
+pnpm -F @skill/kb run check:routing         # 触发词互斥 / 子模式覆盖(读 .recall/) / 级联闭合
+pnpm -F @skill/kb run check:boundary        # opaque-id 防火墙(cli/ 源码零 skill 字面量)
+# 确定性单测(test:*)
+pnpm -F @skill/kb run test:paths            # 默认路径别名解析
+pnpm -F @skill/kb run test:flow             # flow 链路状态机(多实例 + TTL 淘汰)
+pnpm -F @skill/kb run test:topology         # .kb-topology 解析 + 对账 + 畸形回退
+pnpm -F @skill/kb run test:topology-extends # extends 合并/展开(双桶末态)
+pnpm -F @skill/kb run test:cli              # x-kb validate/render
+pnpm -F @skill/kb run test:boundary         # kb-check-boundary 扫描器自测
+pnpm -F @skill/kb run test:calibration      # resync 静态重放标定 runner
+pnpm -F @skill/kb run test:debt             # 路由债判定 reducer(kb-debt-core)
+pnpm -F @skill/kb run test:hook-events      # Claude adapter 菜单/deny 决策纯函数
+pnpm -F @skill/kb run test:debt-hook        # Claude adapter(kb-debt-hook)进程级集成
+pnpm -F @skill/kb run test:debt-pi          # Pi adapter(extension/pi)确定性
 ```
 
-> **红线（必须支持）**：每个 KB cli/机制必配确定性测试，且**所有测试都纳入聚合 `check`**——不留孤儿测试。新增脚本时同步加 `test:*` 脚本并接进 `check`（当前 `check = consistency && routing && paths && flow`），一处对账、`pnpm -F @skill/kb run check` 全绿才算自洽。
+> **红线（必须支持）**：每个 KB cli/机制必配确定性测试，且**所有测试都纳入聚合 `check`**——不留孤儿测试。新增脚本时同步加 `check:*`/`test:*` 脚本并接进 `check`。**聚合清单的真相源是 `package.json` 的 `scripts.check`**（本表照它枚举，勿在此另立一份易漂的“当前公式”），一处对账、`pnpm -F @skill/kb run check` 全绿才算自洽。
+>
+> 另有 `node cli/kb-check-topology.mjs` 做 `.kb-topology.base.yaml` ↔ 文档镜像单向对账（含**本 README 的「场景 → Skill 路由速查表」行数与 route_to**）——改那张表须同步 `.kb-topology.base.yaml`，否则对账报错。
 
 > **eval 红线（题面不得泄露答案）**：recall-eval fixture 的 `question` 只给**原始场景**——用户真实说了什么、要做什么。**绝不**在括号里剧透分类/链路（如"（三跳复合 recall→websearch→plan）""（无歧义机械重构）"），也**不写**"须提到 X"。把答案印在题面上，模型只是照抄、eval 测了个寂寞（"那还路由个屁"）。答案只活在 `decision`/`must_include`（判分用），题面不得出现。环境事实（如"deepwiki 未挂载"）算合法上下文可留，分类结论/期望输出不算。**自检**：把 `question` 给一个没读过本仓的人，他不该能照抄出 `chosen_skill`。这是"给意图与场景、别给答案与策略"在 eval 层的落地——任何"让 AI 输出判断"的提示词同理。
 
@@ -275,63 +330,87 @@ expected:
 
 ## 文档
 
-模块自身的设计/调研/协议文档收在 `docs/`,见 [`docs/README.md`](docs/README.md):
+只列**入口与承重文档**;设计/调研/协议的完整清单以 [`docs/README.md`](docs/README.md) 为索引,勿在此重复枚举(篇数/逐篇易漂)。
 
 | 路径 | 内容 |
 | --- | --- |
-| `docs/research/` | kb 体系设计调研(9 维度 + 路由/拓扑/历史 manifest 设计 + 建议,共 14 篇) |
-| `docs/design/2026-05-29-kb-skill-v2.md` | v2 改版方案:子模式/深度协议/级联/路径变量化 |
-| `docs/subagent-replay-protocol.md` | 隔离子代理回放验证协议(被 kb-recall 引用) |
-| `docs/design/2026-06-09-recall-eval-migration.md` | 行为测试迁移 recall-eval(decision 具名裁决,取代 behavior-test.md) |
-| `docs/guide/cli/` | kb-cli 人类操作教程（quickstart/commands/internals/standalone/install）:路由目录、拓扑校验与渲染、flow 多跳链、独立脚本与 CI 接入 |
+| [`docs/README.md`](docs/README.md) | **文档索引入口**——设计/调研/协议全清单在此 |
+| `skills-data/` | **`x-kb skills` 自说明书**(`core`=怎么用 CLI、`topology`=怎么维护 `.kb-topology.yaml`),CLI 用法真相源 |
+| `docs/guide/cli/` | x-kb CLI 人类操作教程(入口 `quickstart.md`) |
+| `docs/design/2026-07-08-skill-ai-cli-topology-boundary.md` | Skill/AI/CLI/topology 四层职责边界(承重锚点,opaque-id 防火墙真相源) |
 
 ---
 
 ## 目录结构
 
 ```
-skills-def/kb/
-├── skills-def/kb-routing/SKILLS.md     # 默认入口:多级决策树+再入环+强提示词机制+handoff
-├── skills-def/kb-recall/SKILLS.md      # 内部知识召回(只读)        子模式 ×4
-├── skills-def/kb-plan/SKILLS.md        # 执行计划 / 路线图写入        子模式 ×4
-├── skills-def/kb-websearch/SKILLS.md   # KB 层 web 检索(标准能力+KB 感知)
-├── skills-def/kb-ext-deepwiki/        # 薄皮扩展源(需安装:MCP/CLI)
-├── skills-def/kb-ext-context7/        #   …源↔skill 一比一,公共协议在 docs/
-├── skills-def/kb-ext-notion/          #   …提交默认关闭
-├── skills-def/kb-curate/SKILLS.md      # 文档园丁(清理/合并,人批后写)  子模式 ×3
-├── skills-def/kb-doctor/SKILLS.md      # 诊断与风险分级警示（调独立检查脚本）        子模式 ×3
-├── cli/                         # 共享脚本与路由 CLI 入口（原 helper/ 已分层迁入）
-│   ├── kb-cli.mjs               # 入口/分发器（薄壳）：validate / render / chains / flow / chain add|edit|rm
-│   ├── kb-resolve.mjs           # 默认路径别名解析器
-│   ├── kb-scan-drift.mjs        # 死路径侦察（kb-curate scan 的确定性子步骤）
-│   ├── kb-check-consistency.mjs # 一致性检查 CLI
-│   ├── kb-check-routing.mjs     # 路由结构静态校验 CLI
-│   ├── kb-check-topology.mjs    # topology.yaml ↔ README 单向对账 CLI
-│   ├── lib/                     # 共享内核 + 持久化
-│   │   ├── kb-paths.mjs         # 路径默认值与仓库根工具
-│   │   ├── kb-topology.mjs      # topology.yaml 唯一解析入口
-│   │   ├── output.mjs           # 终端 ✓/✗/⚠ 输出辅助
-│   │   └── artifacts.mjs        # 渲染产物批量写盘
-│   ├── domain/                  # 领域逻辑
-│   │   ├── kb-topology-validate.mjs  # topology 扩展校验（schema + 结构约束）
-│   │   ├── kb-topology-resolve.mjs   # 命名链模板展开（route_to → hops）
-│   │   ├── kb-topology-flow.mjs      # topology.cli.flow.machines（线性路径）→ kb-flow 链字符串实例化
-│   │   └── kb-flow.mjs               # 多跳链 reducer 状态机（内部库，入口为 kb-cli flow）
-│   ├── render/                  # 渲染层
-│   │   └── kb-topology-render.mjs    # topology.yaml → Mermaid 生成物
-│   └── commands/                # 子命令 handler
-│       ├── kb-topology-chains.mjs    # chains 动词数据装配与输出
-│       ├── kb-topology-config.mjs    # chain add/edit/rm 配置动词
-│       ├── validate.mjs                # validate 子命令入口
-│       └── render.mjs                  # render 子命令入口
-├── .recall/                # recall-eval 联动队列（跨成员路由判分）
-│   ├── first-touch.yaml                      # 出发点/第一跳(8)
-│   ├── routing.yaml                          # 路由编排:复合/比较链/L0/源回退/多跳流转/维护环/方向消歧/再入(8)
-│   ├── ctx-probe.yaml + probe-*.md           # context 注入回归探针
-│   └── _global-prompt.md                     # global 层工具中立 fixture
-├── kb-<member>/.recall/queue.yaml            # 各成员独立子模式判分(recall/plan/websearch/doctor/curate)
-├── tests/paths.test.mjs    # 默认路径别名解析(确定性)
-├── tests/flow.test.mjs     # kb-cli flow 链路状态机 + 多会话隔离 + TTL 淘汰(确定性)
-├── docs/                   # 模块自身文档(见 docs/README.md)
-└── package.json
+x-kb/                                    # 仓库根（package.json bin: x-kb → cli/kb-cli.mjs）
+├── AGENTS.md / AGENTS.local.md          # 根规则（local 为本地覆盖层，不提交）
+├── .kb-topology.base.yaml               # 基础生产真相源（成员/链谱/场景/闸门全枚举，入 git）
+├── .kb-topology.example.yaml            # 提交模板（extends: base + 增量演示）
+│                                        #   运行时实体 .kb-topology.yaml 每机一份、gitignored（X_KB_DIR 可改目录）
+├── package.json                         # bin / scripts（check 聚合清单的真相源）
+│
+├── skills-def/                          # kb-* 领域 prompt skill（经路由消费，纯 Markdown，不含运行时代码）
+│   ├── kb-routing/SKILLS.md             # 默认入口:多级决策树+再入环+强提示词+handoff
+│   ├── kb-recall/SKILLS.md              # 内部知识召回(只读)               子模式 ×4
+│   ├── kb-plan/SKILLS.md                # 执行计划 / 路线图写入              子模式 ×4
+│   ├── kb-websearch/SKILLS.md           # KB 层 web 检索(标准能力+KB 感知)
+│   ├── kb-ext-{deepwiki,context7,notion}/  # 薄皮扩展源(需安装;源↔skill 一比一,协议在 docs/;提交默认关闭)
+│   ├── kb-curate/SKILLS.md              # 文档园丁(清理/合并,人批后写)       子模式 ×3
+│   ├── kb-doctor/SKILLS.md              # 诊断与风险分级警示(调独立检查脚本)   子模式 ×3
+│   ├── kb-memory/SKILLS.md              # 项目教训目录(出厂空模板)
+│   └── kb-<member>/.recall/queue.yaml   # 各成员独立子模式判分(recall/plan/websearch/doctor/curate/memory)
+│
+├── skills-data/                         # x-kb skills 自说明书（怎么用 CLI，加主题=丢一个目录、零改码）
+│   ├── core/SKILLS.md                   # 动词全集 / 路由消费模型 / skills-def 约定
+│   └── topology/SKILLS.md               # .kb-topology.yaml 维护 + 安全写备份规则
+│
+├── cli/                                 # 确定性执行器（不内建 skill 语义，由 kb-check-boundary 守卫）
+│   ├── kb-cli.mjs                       # 入口/分发器(bin: x-kb);动词全集见 `x-kb skills get core`
+│   ├── kb-resolve.mjs                   # 默认路径别名解析器
+│   ├── kb-scan-drift.mjs                # 死路径侦察（kb-curate scan 子步骤）
+│   ├── kb-check-consistency.mjs         # 一致性检查 CLI
+│   ├── kb-check-routing.mjs             # 路由结构静态校验 CLI
+│   ├── kb-check-topology.mjs            # .kb-topology.base.yaml ↔ 文档镜像单向对账
+│   ├── kb-check-boundary.mjs            # opaque-id 防火墙（cli/ 源码零 skill 字面量）
+│   ├── lib/                             # 共享内核 + 持久化
+│   │   ├── kb-paths.mjs                 # 路径默认值与仓库根工具
+│   │   ├── kb-topology.mjs              # .kb-topology.yaml 唯一解析入口（X_KB_DIR 覆盖）
+│   │   ├── kb-topology-extends.mjs      # extends 继承合并（运行时只写增量）
+│   │   ├── output.mjs                   # 终端 ✓/✗/⚠ 输出辅助
+│   │   └── artifacts.mjs                # 渲染产物批量写盘
+│   ├── domain/                          # 领域逻辑
+│   │   ├── kb-topology-validate.mjs     # topology 扩展校验（schema + 结构约束）
+│   │   ├── kb-topology-resolve.mjs      # 命名链模板展开（route_to → hops）
+│   │   ├── kb-topology-flow.mjs         # cli.flow.machines（线性路径）→ kb-flow 链实例化
+│   │   └── kb-flow.mjs                  # 多跳链 reducer 状态机（内部库，入口 x-kb flow）
+│   ├── render/kb-topology-render.mjs    # .kb-topology.yaml → Mermaid 生成物
+│   └── commands/                        # 子命令 handler（每动词一支）
+│       ├── validate.mjs / render.mjs                 # validate / render 入口
+│       ├── kb-topology-chains.mjs                    # chains 路由目录装配
+│       ├── kb-topology-config.mjs                    # chain|node add/edit/rm（统一安全写）
+│       ├── kb-topology-scenarios.mjs                 # scenarios / scenario
+│       ├── kb-topology-attention.mjs                 # attention（hook 载荷决策）
+│       ├── kb-topology-run-node.mjs                  # run-node（script 类节点执行）
+│       ├── kb-topology-toggle.mjs                    # enable / disable（cli.enable 总闸）
+│       └── kb-topology-skills.mjs                    # skills（自说明书召回）
+│
+├── extension/                           # 宿主扩展:候选场景注入 + flow 硬闸 + 路由债提醒（见 extension/README.md）
+│   ├── core/kb-debt-core.mjs            # 两 harness 共用的「债的数学」纯函数
+│   ├── claude/                          # Claude Code adapter（项目级插件:菜单/PreToolUse/Stop）
+│   ├── pi/index.mjs                     # pi CLI adapter（进程内 extension）
+│   └── package.json / README.md
+│
+├── .recall/                             # recall-eval 联动队列（跨成员路由判分，位于仓库根）
+│   ├── first-touch.yaml                 # 出发点/第一跳
+│   ├── routing.yaml                     # 路由编排:复合/比较链/L0/源回退/多跳/维护环/消歧/再入
+│   ├── ctx-probe.yaml + probe-*.md      # context 注入回归探针
+│   └── _global-prompt.md                # global 层工具中立 fixture
+│
+├── tests/                               # 确定性测试（全部纳入 pnpm check，不留孤儿）
+│   ├── paths / flow / topology / topology-extends / cli / boundary / calibration
+│   └── debt / hook-events / debt-hook / debt-pi
+│
+└── docs/                                # 模块自身文档（设计/调研/协议/CLI 指南，见 docs/README.md）
 ```
