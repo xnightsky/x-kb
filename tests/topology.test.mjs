@@ -99,7 +99,7 @@ try {
           responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [],
         },
       },
-      flow: { graph: [], machines: [{ id: 'x', initial: 'a', states: { a: { next: 'b' }, b: { final: true } } }] },
+      flow: { machines: [{ id: 'x', initial: 'a', states: { a: { next: 'b' }, b: { final: true } } }] },
       scenarios: [{ id: 's', category: '任务型', label: 'test', signal: 'test', signals: ['test'], route_to: 'kb-recall' }],
     },
   });
@@ -115,7 +115,7 @@ try {
     skills: { worker: { kind: 'script', run: 'echo hi', sub_modes: ['execute'], gates: [{ sub_mode: 'execute' }] } },
     cli: {
       router: 'router',
-      flow: { graph: [], machines: [] },
+      flow: { machines: [] },
       scenarios: [{ id: 's', category: '任务型', label: 'test', signal: 'test', signals: ['test'], route_to: 'worker' }],
     },
   });
@@ -131,7 +131,7 @@ try {
     cli: {
       router: 'router',
       nodes: { 'test-prompt': { kind: 'prompt' } },
-      flow: { graph: [], machines: [] },
+      flow: { machines: [] },
       scenarios: [{ id: 's', category: '任务型', label: 'test', signal: 'test', signals: ['test'], route_to: 'test-prompt' }],
     },
   });
@@ -147,7 +147,7 @@ try {
     cli: {
       router: 'router',
       nodes: { 'test-script': { kind: 'script', gate: true, enforce: 'soft' } },
-      flow: { graph: [], machines: [] },
+      flow: { machines: [] },
       scenarios: [{ id: 's', category: '任务型', label: 'test', signal: 'test', signals: ['test'], route_to: 'test-script' }],
     },
   });
@@ -163,7 +163,7 @@ try {
     cli: {
       router: 'router',
       nodes: { 'test-gate': { kind: 'script', run: 'echo hi', gate: true } },
-      flow: { graph: [], machines: [] },
+      flow: { machines: [] },
       scenarios: [{ id: 's', category: '任务型', label: 'test', signal: 'test', signals: ['test'], route_to: 'test-gate' }],
     },
   });
@@ -178,7 +178,7 @@ try {
     skills: { 'test-bad-enforce': { kind: 'script', run: 'echo hi', gate: true, enforce: 'hard' } },
     cli: {
       router: 'router',
-      flow: { graph: [], machines: [] },
+      flow: { machines: [] },
       scenarios: [{ id: 's', category: '任务型', label: 'test', signal: 'test', signals: ['test'], route_to: 'test-bad-enforce' }],
     },
   });
@@ -193,7 +193,7 @@ try {
     skills: { worker: { kind: 'prompt', payload: 'x' } },
     cli: {
       router: 'router',
-      flow: { graph: [], machines: [] },
+      flow: { machines: [] },
       scenarios: [{ id: 's', category: '任务型', label: 'test', signal: 'test', signals: ['test'], route_to: 'nonexistent-node' }],
     },
   });
@@ -212,7 +212,7 @@ try {
         'my-prompt': { kind: 'prompt', payload: '审查文本' },
         'my-script': { kind: 'script', run: 'node test.js', gate: true, enforce: 'hook' },
       },
-      flow: { graph: [], machines: [{ id: 'x', initial: 'my-prompt', states: { 'my-prompt': { next: 'my-script' }, 'my-script': { final: true } } }] },
+      flow: { machines: [{ id: 'x', initial: 'my-prompt', states: { 'my-prompt': { next: 'my-script' }, 'my-script': { final: true } } }] },
       scenarios: [{ id: 's', category: '任务型', label: 'test', signal: 'test', signals: ['test'], route_to: 'my-prompt' }],
     },
   });
@@ -322,7 +322,7 @@ try {
     skills: { worker: { kind: 'prompt', payload: 'x', sub_modes: ['review'], gates: 'bad' } },
     cli: {
       router: 'router',
-      flow: { graph: [], machines: [] },
+      flow: { machines: [] },
       scenarios: [{ id: 'work', category: '任务型', label: '工作', signal: 'work', signals: ['work'], route_to: 'worker' }],
     },
   };
@@ -342,7 +342,7 @@ try {
   assert.deepEqual(docHealthCheckChain.hops, ['doc-review', 'health-check']);
   const dir = mkdtempSync(join(tmpdir(), 'kb-topology-diamond-'));
   try {
-    const root = 'version: 2\nskills: {}\ncli:\n  router: router\n  nodes: { root: { kind: prompt, payload: root } }\n  flow: { graph: [], machines: [{ id: many-chain, initial: root, states: { root: { next: virtual }, virtual: { final: true } } }] }\n  scenarios:\n    - { id: many, category: 任务型, label: many, signal: many, signals: [many], route_to: many-chain }\n';
+    const root = 'version: 2\nskills: {}\ncli:\n  router: router\n  nodes: { root: { kind: prompt, payload: root } }\n  flow: { machines: [{ id: many-chain, initial: root, states: { root: { next: virtual }, virtual: { final: true } } }] }\n  scenarios:\n    - { id: many, category: 任务型, label: many, signal: many, signals: [many], route_to: many-chain }\n';
     writeFileSync(join(dir, 'root.yaml'), root);
     writeFileSync(join(dir, 'left.yaml'), 'extends: ./root.yaml\ncli:\n  nodes:\n    left: { kind: prompt, payload: left }\n');
     writeFileSync(join(dir, 'right.yaml'), 'extends: ./root.yaml\ncli:\n  nodes:\n    right: { kind: prompt, payload: right }\n');
@@ -363,7 +363,7 @@ try {
     cli: {
       router: 'router',
       nodes: { worker: { kind: 'prompt', payload: 'x' } },
-      flow: { graph: [{ from: 'router', to: 'skills', kind: 'dispatch' }, { from: 'worker', to: 'virtual', kind: 'handoff' }], machines: [{ id: 'named', initial: 'worker', states: { worker: { next: 'virtual' }, virtual: { final: true } } }] },
+      flow: { machines: [{ id: 'named', initial: 'worker', states: { worker: { next: 'virtual' }, virtual: { final: true } } }] },
       scenarios: [{ id: 'virtual', category: '任务型', label: '虚拟', signal: 'virtual', signals: ['virtual'], route_to: 'virtual' }],
     },
   };
@@ -383,7 +383,7 @@ try {
 try {
   const dir = mkdtempSync(join(tmpdir(), 'kb-topology-modern-extends-'));
   try {
-    const modern = (id) => `version: 2\nskills: {}\ncli:\n  router: router\n  nodes:\n    ${id}: { kind: prompt, payload: ${id} }\n  flow: { graph: [], machines: [] }\n  scenarios: []\n`;
+    const modern = (id) => `version: 2\nskills: {}\ncli:\n  router: router\n  nodes:\n    ${id}: { kind: prompt, payload: ${id} }\n  flow: { machines: [] }\n  scenarios: []\n`;
     writeFileSync(join(dir, 'root.yaml'), modern('root'));
     writeFileSync(join(dir, 'single.yaml'), 'extends: ./root.yaml\ncli:\n  nodes:\n    single: { kind: prompt, payload: single }\n');
     writeFileSync(join(dir, 'left.yaml'), 'extends: ./root.yaml\ncli:\n  nodes:\n    left: { kind: prompt, payload: left }\n');
@@ -422,7 +422,6 @@ try {
     cli: {
       router: 'kb-routing',
       flow: {
-        graph: [{ from: 'kb-routing', to: 'kb-recall', kind: 'dispatch' }],
         machines: [{ id: 'm-basic', initial: 'kb-recall', states: { 'kb-recall': { final: true } } }],
       },
       scenarios: [
@@ -510,7 +509,6 @@ try {
         'kb-plan': { kind: 'skill', ref: 'kb-plan', responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [] },
       },
       flow: {
-        graph: [],
         machines: [
           // kb-virtualhop 只在此 machine 声明，未注册为 node、未出现在 graph；machine-2 跨 machine 引用它仍应合法。
           { id: 'machine-1', initial: 'kb-recall', states: { 'kb-recall': { next: 'kb-virtualhop' }, 'kb-virtualhop': { final: true } } },

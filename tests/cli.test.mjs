@@ -800,7 +800,7 @@ try {
     },
     cli: {
       router: 'test-router',
-      flow: { graph: [], machines: [] },
+      flow: { machines: [] },
       scenarios: [...syntheticScenarios, ...shortCircuitNoise],
     },
   };
@@ -832,7 +832,6 @@ const BUCKET_ONLY_CLI_TOPOLOGY = {
       'skill-gate': { kind: 'script', run: 'node -e "process.exit(0)"', gate: true, enforce: 'hook' },
     },
     flow: {
-      graph: [],
       machines: [{ id: 'chain-x', name: '链X', initial: 'skill-a', states: { 'skill-a': { next: 'skill-gate' }, 'skill-gate': { final: true } } }],
     },
     scenarios: [
