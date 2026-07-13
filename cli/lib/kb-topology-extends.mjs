@@ -23,7 +23,7 @@ function dedupe(a = [], b = []) {
   return out;
 }
 
-const NODE_ARRAY_FIELDS = ['entry_signals', 'sub_modes'];
+const SKILL_ARRAY_FIELDS = ['entry_signals', 'sub_modes'];
 
 /** 逐字段判定两个 gate 是否内容完全相同（sub_mode + enforce + note 全等）。 */
 function gatesEqual(a, b) {
@@ -54,10 +54,8 @@ function mergeSkillGates(id, base = [], derived = []) {
 }
 
 /**
- * `skills` 桶合并（新结构）：`kind` 不可跨继承改变（冲突则报错、拒绝该 id 的派生覆盖）；
- * `entry_signals`/`sub_modes` 去重追加；`gates` 按 `sub_mode` 治理锁合并；其余标量派生覆盖。
- * 派生造成的节点形态混合（如 payload+path 并存）不在此重复实现 schema，由最终
- * `validateTopologySchema` 兜底报错。
+ * 层① `skills` 桶合并（skill 配置层，无 kind）：`entry_signals`/`sub_modes` 去重追加；
+ * `gates` 按 `sub_mode` 治理锁合并；其余标量派生覆盖。skill 配置是自由形态，无 kind-lock。
  *
  * @returns {{ skills: object, errors: string[] }}
  */
@@ -67,12 +65,8 @@ function mergeSkills(base = {}, derived = {}) {
   for (const [id, dn] of Object.entries(derived)) {
     const bn = out[id];
     if (!bn) { out[id] = dn; continue; }
-    if (bn.kind !== undefined && dn.kind !== undefined && bn.kind !== dn.kind) {
-      errors.push(`skills.${id} kind 不可跨继承改变（base=${bn.kind} derived=${dn.kind}）`);
-      continue;
-    }
     const merged = { ...bn, ...dn };
-    for (const f of NODE_ARRAY_FIELDS) {
+    for (const f of SKILL_ARRAY_FIELDS) {
       if (Array.isArray(bn[f]) || Array.isArray(dn[f])) {
         merged[f] = dedupe(bn[f] || [], dn[f] || []);
       }
@@ -85,6 +79,32 @@ function mergeSkills(base = {}, derived = {}) {
     out[id] = merged;
   }
   return { skills: out, errors };
+}
+
+/**
+ * 层② `cli.nodes` 桶合并（节点注册表）：`kind` 不可跨继承改变（冲突则报错、拒绝该 id 的派生覆盖）；
+ * `args` 参数袋浅合并；其余标量派生覆盖。派生造成的节点形态混合（如 payload+path 并存）不在此
+ * 重复实现 schema，由最终 `validateTopologySchema` 兜底报错。
+ *
+ * @returns {{ nodes: object, errors: string[] }}
+ */
+function mergeNodes(base = {}, derived = {}) {
+  const out = { ...base };
+  const errors = [];
+  for (const [id, dn] of Object.entries(derived)) {
+    const bn = out[id];
+    if (!bn) { out[id] = dn; continue; }
+    if (bn.kind !== undefined && dn.kind !== undefined && bn.kind !== dn.kind) {
+      errors.push(`cli.nodes.${id} kind 不可跨继承改变（base=${bn.kind} derived=${dn.kind}）`);
+      continue;
+    }
+    const merged = { ...bn, ...dn };
+    if (bn.args || dn.args) {
+      merged.args = { ...bn.args, ...dn.args };
+    }
+    out[id] = merged;
+  }
+  return { nodes: out, errors };
 }
 
 /** 通用「按键 upsert 数组」：同键 → 覆盖标量 + 指定数组字段去重追加；新键追加。 */
@@ -120,10 +140,13 @@ function mergeScenarios(base = [], derived = []) {
 /**
  * `cli` 桶合并：禁止整体 spread 覆盖，逐子段分别合并——
  * `enable` 标量派生覆盖（总闸经 extends 展开须存活，否则运行时文件的 cli.enable 被丢）；
- * `router` 标量派生覆盖；`flow.machines` 按键 upsert；
+ * `router` 标量派生覆盖；`nodes` 按 id 合并（kind-lock + args 浅合并）；`flow.machines` 按键 upsert；
  * `scenarios` 同 id 整项替换、新 id 追加末尾。
+ *
+ * @returns {{ cli: object, errors: string[] }}
  */
 function mergeCli(base = {}, derived = {}) {
+  const errors = [];
   const flow = {};
   // 仅当 base 或 derived 任一方实际声明了 machines 才产出该键，
   // 避免在两侧皆无 machines 时给 flow 平白添出一个空数组键（破坏既有 deepEqual 断言）。
@@ -135,6 +158,12 @@ function mergeCli(base = {}, derived = {}) {
     flow,
     scenarios: mergeScenarios(base.scenarios, derived.scenarios),
   };
+  // cli.nodes（节点注册表）合并：仅当任一侧声明才产出该键（保持既有 deepEqual 断言不被平白加键破坏）。
+  if (base.nodes !== undefined || derived.nodes !== undefined) {
+    const { nodes, errors: nodeErrors } = mergeNodes(base.nodes, derived.nodes);
+    merged.nodes = nodes;
+    errors.push(...nodeErrors);
+  }
   // cli.enable（总闸）经 extends 展开须存活：派生覆盖 base（`??` 保留显式 false），
   // 两侧皆无则省略该键（默认启用），保持既有 deepEqual 断言不被平白加键破坏。
   const enable = derived.enable ?? base.enable;
@@ -144,7 +173,7 @@ function mergeCli(base = {}, derived = {}) {
   if (base.trace !== undefined || derived.trace !== undefined) {
     merged.trace = { ...base.trace, ...derived.trace };
   }
-  return merged;
+  return { cli: merged, errors };
 }
 
 /**
@@ -159,10 +188,12 @@ export function mergeTopology(base, derived) {
   }
   const { skills, errors: skillErrors } = mergeSkills(base.skills, derived.skills);
   errors.push(...skillErrors);
+  const { cli, errors: cliErrors } = mergeCli(base.cli, derived.cli);
+  errors.push(...cliErrors);
   const data = {
     version: base.version ?? derived.version,
     skills,
-    cli: mergeCli(base.cli, derived.cli),
+    cli,
   };
   return { data, errors };
 }

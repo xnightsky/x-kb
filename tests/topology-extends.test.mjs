@@ -33,27 +33,25 @@ try {
   ok('skills 桶合并');
 } catch (e) { bad('skills bucket', e); }
 
-// 2. skills 同 id kind 跨继承改变 → 报错
+// 2. cli.nodes 同 id kind 跨继承改变 → 报错（kind-lock 现在在节点层，非 skill 配置层）
 try {
   const base = {
-    version: 2,
-    skills: { a: { kind: 'skill', ref: 'a', io: 'read-only' } },
-    cli: { router: 'kb-routing', flow: { machines: [] }, scenarios: [] },
+    version: 2, skills: {},
+    cli: { router: 'kb-routing', nodes: { a: { kind: 'skill', ref: 'a' } }, flow: { machines: [] }, scenarios: [] },
   };
-  const derived = { skills: { a: { kind: 'prompt', payload: 'x' } } };
+  const derived = { cli: { nodes: { a: { kind: 'prompt', payload: 'x' } } } };
   const { errors } = mergeTopology(base, derived);
-  assert.ok(errors.some((e) => e.includes('skills.a') && e.includes('kind')), 'kind 变化治理锁报错');
-  ok('skills kind 变化治理锁');
-} catch (e) { bad('skills kind lock', e); }
+  assert.ok(errors.some((e) => e.includes('cli.nodes.a') && e.includes('kind')), 'kind 变化治理锁报错');
+  ok('cli.nodes kind 变化治理锁');
+} catch (e) { bad('cli.nodes kind lock', e); }
 
-// 3. prompt 混合形态（payload + path 并存）：合并本身不报错，由最终 schema 兜底报错
+// 3. prompt 混合形态（payload + path 并存）：合并本身不报错，由最终 schema 兜底报错（节点层）
 try {
   const base = {
-    version: 2,
-    skills: { a: { kind: 'prompt', payload: 'hi' } },
-    cli: { router: 'kb-routing', flow: { machines: [] }, scenarios: [] },
+    version: 2, skills: {},
+    cli: { router: 'kb-routing', nodes: { a: { kind: 'prompt', payload: 'hi' } }, flow: { machines: [] }, scenarios: [] },
   };
-  const derived = { skills: { a: { kind: 'prompt', path: 'skills-def/a/SKILLS.md' } } };
+  const derived = { cli: { nodes: { a: { kind: 'prompt', path: 'skills-def/a/SKILLS.md' } } } };
   const { data, errors } = mergeTopology(base, derived);
   assert.equal(errors.length, 0, '合并本身不重复实现 schema 校验');
   const schemaErrors = validateTopologySchema(data);

@@ -25,7 +25,7 @@ export function buildChainsCatalog(topology) {
       name: c.name,
       hops: c.hops,
     })),
-    nodes: Object.entries(topology.skills || {}).map(([id, n]) => ({
+    nodes: Object.entries(topology.cli?.nodes || {}).map(([id, n]) => ({
       id,
       kind: n.kind,
       ref: n.ref,

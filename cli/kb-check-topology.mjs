@@ -13,7 +13,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
-  loadTopology, baseTopologyPath, getMemberIds, getRouterId, getVirtualNodes,
+  loadTopology, baseTopologyPath, getMemberIds, getNodeIds, getRouterId, getVirtualNodes,
 } from './lib/kb-topology.mjs';
 import { validateTopologyExtended, getSpectrumChainIds } from './domain/kb-topology-validate.mjs';
 import { ok as okPrint, fail as failPrint } from './lib/output.mjs';
@@ -36,7 +36,8 @@ const fail = (m) => { checks++; errors++; failPrint(m); };
  * @returns {string[]}
  */
 function deriveRouteIds(topology) {
-  const ids = new Set([...getMemberIds(topology), getRouterId(topology), ...getVirtualNodes(topology)]);
+  // 可路由 id 集 = 节点(cli.nodes) ∪ 调度器 ∪ 虚拟 hop；route_to 指向节点，故用 getNodeIds 而非 skill 配置。
+  const ids = new Set([...getNodeIds(topology), getRouterId(topology), ...getVirtualNodes(topology)]);
   return [...ids].sort((a, b) => b.length - a.length);
 }
 

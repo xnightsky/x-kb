@@ -1,26 +1,24 @@
 # .kb-topology.base.yaml — KB 路由编排层「基础生产真相源」
 #
-# 本文件承载全部生产枚举内容：9 成员节点、跨 skill 边、链谱、6 短路场景、
+# 本文件承载全部生产枚举内容：9 个 kb-* 成员（skill 配置 + 节点）、链谱、6 短路场景、
 # 13 生产路由场景（id/label/category/route_to）、人批闸门。被 .kb-topology.example.yaml 与运行时
 # .kb-topology.yaml 通过 `extends: .kb-topology.base.yaml` 继承。
 #
-# 根级只有三段：version（本文件元数据）、skills（可执行节点注册表，人批闸门以
-# skills.<id>.gates 下沉形式承载）、cli（确定性编排数据：router / flow / scenarios）。
-# 派生文件（如 .kb-topology.example.yaml）另可出现根级 extends，本文件不得含 extends。
-#
-# 成员节点形态：以相对 `path` 读 skills-def/skills/<id>/SKILLS.md 提示词（kind:prompt），
-#   不依赖 KB 安装/harness 激活；提示词正文承载职责/IO/约束维度/进入信号，
-#   本文件只保留调度对账所需的 sub_modes。
+# 两层 schema（权威规范见 docs/architecture/topology-schema.md）：
+#   · 根级 skills —— skill 配置层（自由形态，不遵守 node 规范）：kb-* 成员的 sub_modes / 人批 gates。
+#       全 9 成员均列此（即使无 knob 也留空 {}），作为 kb-* skill 注册表真相源，供子模式对账遍历。
+#   · cli.nodes  —— 节点注册表（遵守 node 规范）：kb-* 的「flow 参与形态」= 披露式 prompt 节点，
+#       以相对 path 读 skills-def/skills/<id>/SKILLS.md 提示词（kind:prompt），不依赖 KB 安装/harness 激活。
+# 根级只有三段：version / skills / cli。派生文件（如 example）另可出现根级 extends，本文件不得含 extends。
 #
 # 对账真相源 = 本文件：README/SKILL 镜像对 base 对账，增删成员/链谱须先改这里。
 # scenarios 顺序即匹配优先级，调整顺序=改变路由行为，须过 check 回归。
 
 version: 2
 
+# 层①:kb-* skill 配置层（自由形态，不遵守 node 规范）。全 9 成员列此,无 knob 者留空 {}。
 skills:
   kb-recall:
-    kind: prompt
-    path: skills-def/skills/kb-recall/SKILLS.md
     sub_modes:
       - boundary-sense
       - confidence-check
@@ -28,33 +26,21 @@ skills:
       - domain-understand
 
   kb-plan:
-    kind: prompt
-    path: skills-def/skills/kb-plan/SKILLS.md
     sub_modes:
       - plan-write
       - roadmap
       - stage-summary
       - retrospective
 
-  kb-websearch:
-    kind: prompt
-    path: skills-def/skills/kb-websearch/SKILLS.md
+  kb-websearch: {}
 
-  kb-ext-deepwiki:
-    kind: prompt
-    path: skills-def/skills/kb-ext-deepwiki/SKILLS.md
+  kb-ext-deepwiki: {}
 
-  kb-ext-context7:
-    kind: prompt
-    path: skills-def/skills/kb-ext-context7/SKILLS.md
+  kb-ext-context7: {}
 
-  kb-ext-notion:
-    kind: prompt
-    path: skills-def/skills/kb-ext-notion/SKILLS.md
+  kb-ext-notion: {}
 
   kb-curate:
-    kind: prompt
-    path: skills-def/skills/kb-curate/SKILLS.md
     sub_modes:
       - scan
       - propose
@@ -68,16 +54,12 @@ skills:
         note: 破坏性写改须人逐项批准
 
   kb-doctor:
-    kind: prompt
-    path: skills-def/skills/kb-doctor/SKILLS.md
     sub_modes:
       - fast-check
       - deep-check
       - followup
 
   kb-memory:
-    kind: prompt
-    path: skills-def/skills/kb-memory/SKILLS.md
     sub_modes:
       - recall
       - capture
@@ -88,8 +70,20 @@ skills:
         note: 记忆校准/破坏性写改须人批
 
 cli:
-  # 调度器节点 id（skills 腿的编排器；不是成员、不是可路由目的地）
+  # 调度器节点 id（节点腿的编排器；不是成员、不是可路由目的地）
   router: kb-routing
+
+  # 层②:节点注册表——kb-* 的「flow 参与形态」= 披露式 prompt 节点（召回读 SKILLS.md，免对端安装）。
+  nodes:
+    kb-recall:       { kind: prompt, path: skills-def/skills/kb-recall/SKILLS.md }
+    kb-plan:         { kind: prompt, path: skills-def/skills/kb-plan/SKILLS.md }
+    kb-websearch:    { kind: prompt, path: skills-def/skills/kb-websearch/SKILLS.md }
+    kb-ext-deepwiki: { kind: prompt, path: skills-def/skills/kb-ext-deepwiki/SKILLS.md }
+    kb-ext-context7: { kind: prompt, path: skills-def/skills/kb-ext-context7/SKILLS.md }
+    kb-ext-notion:   { kind: prompt, path: skills-def/skills/kb-ext-notion/SKILLS.md }
+    kb-curate:       { kind: prompt, path: skills-def/skills/kb-curate/SKILLS.md }
+    kb-doctor:       { kind: prompt, path: skills-def/skills/kb-doctor/SKILLS.md }
+    kb-memory:       { kind: prompt, path: skills-def/skills/kb-memory/SKILLS.md }
 
   flow:
     machines:

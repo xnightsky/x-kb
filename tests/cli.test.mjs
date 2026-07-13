@@ -95,7 +95,7 @@ try {
 // 4b. prompt payload/path 互斥 schema 三态
 try {
   const base = parseTopology();
-  const mk = (node) => { const t = structuredClone(base); t.skills['demo-frag'] = node; return t; };
+  const mk = (node) => { const t = structuredClone(base); t.cli.nodes['demo-frag'] = node; return t; };
   const errNeither = validateTopologySchema(mk({ kind: 'prompt' }));
   assert.ok(errNeither.some((e) => e.includes('payload 或 path')), '都缺应报错');
   const errBoth = validateTopologySchema(mk({ kind: 'prompt', payload: 'x', path: 'y.md' }));
@@ -105,22 +105,25 @@ try {
   ok('prompt payload/path 互斥 schema 三态');
 } catch (e) { bad('prompt path schema', e); }
 
-// 4c. kind:kb 已废除，schema 应判非法
+// 4c. kind:kb 已废除，schema 应判非法（节点归 cli.nodes 层）
 try {
   const t = structuredClone(parseTopology());
-  t.skills['dead-kb'] = { kind: 'kb', source: 'x' };
+  t.cli.nodes['dead-kb'] = { kind: 'kb', source: 'x' };
   const errs = validateTopologySchema(t);
   assert.ok(errs.some((e) => e.includes('kind 非法')), 'kb 应为非法 kind');
   ok('kind:kb 已废除');
 } catch (e) { bad('kb removed', e); }
 
-// 4d. kind:skill 缺必填字段应被 schema 拒绝
+// 4d. kind:skill 只需 ref===id：ref≠id 应被拒（安装式节点唯一不变量），ref===id 应通过
 try {
-  const t = structuredClone(parseTopology());
-  t.skills['bad-skill'] = { kind: 'skill', ref: 'bad-skill' };
-  const errs = validateTopologySchema(t);
-  assert.ok(errs.some((e) => e.includes('bad-skill') && e.includes('缺少字段')), 'skill 缺必填字段应报错');
-  ok('kind:skill 缺必填字段被拒');
+  const tBad = structuredClone(parseTopology());
+  tBad.cli.nodes['bad-skill'] = { kind: 'skill', ref: 'other-id' };
+  const errsBad = validateTopologySchema(tBad);
+  assert.ok(errsBad.some((e) => e.includes('bad-skill') && e.includes('ref 必须等于自身 id')), 'skill ref≠id 应报错');
+  const tGood = structuredClone(parseTopology());
+  tGood.cli.nodes['good-skill'] = { kind: 'skill', ref: 'good-skill' };
+  assert.equal(validateTopologySchema(tGood).length, 0, 'skill ref===id 应通过');
+  ok('kind:skill 仅需 ref===id（ref≠id 被拒、ref===id 通过）');
 } catch (e) { bad('skill missing fields', e); }
 
 // 5. getSpectrumChainIds 从 topology 读链谱（非硬编码）
@@ -504,8 +507,8 @@ try {
   const topoPath = join(dir, 'topo.yaml');
   const base = parseTopology();
   const modified = structuredClone(base);
-  modified.skills = {
-    ...modified.skills,
+  modified.cli.nodes = {
+    ...modified.cli.nodes,
     'test-pass': { kind: 'script', run: 'node -e "process.exit(0)"' },
   };
   writeFileSync(topoPath, stringifyYaml(modified), 'utf-8');
@@ -531,8 +534,8 @@ try {
   const topoPath = join(dir, 'topo.yaml');
   const base = parseTopology();
   const modified = structuredClone(base);
-  modified.skills = {
-    ...modified.skills,
+  modified.cli.nodes = {
+    ...modified.cli.nodes,
     'test-gate-fail': {
       kind: 'script',
       run: 'node -e "process.exit(1)"',
@@ -568,8 +571,8 @@ try {
   mkdirSync(instanceDir, { recursive: true });
   const base = parseTopology();
   const modified = structuredClone(base);
-  modified.skills = {
-    ...modified.skills,
+  modified.cli.nodes = {
+    ...modified.cli.nodes,
     'test-hook-pass': { kind: 'script', run: 'node -e "process.exit(0)"', gate: true, enforce: 'hook' },
     'test-hook-fail': { kind: 'script', run: 'node -e "process.exit(1)"', gate: true, enforce: 'hook' },
   };
@@ -610,8 +613,8 @@ try {
   const statePath = join(instanceDir, 'main.json');
   mkdirSync(instanceDir, { recursive: true });
   const modified = structuredClone(parseTopology());
-  modified.skills = {
-    ...modified.skills,
+  modified.cli.nodes = {
+    ...modified.cli.nodes,
     'test-hook-gate': { kind: 'script', run: 'node -e "process.exit(0)"', gate: true, enforce: 'hook' },
   };
   writeFileSync(topoPath, stringifyYaml(modified), 'utf-8');
@@ -821,12 +824,13 @@ try {
 // ── CLI 入口消费方（scenarios/run-node/attention/chains catalog）bucket-only fixture ──
 const BUCKET_ONLY_CLI_TOPOLOGY = {
   version: 2,
-  skills: {
-    'skill-a': { kind: 'script', run: 'node -e "process.exit(0)"' },
-    'skill-gate': { kind: 'script', run: 'node -e "process.exit(0)"', gate: true, enforce: 'hook' },
-  },
+  skills: {},
   cli: {
     router: 'test-router',
+    nodes: {
+      'skill-a': { kind: 'script', run: 'node -e "process.exit(0)"' },
+      'skill-gate': { kind: 'script', run: 'node -e "process.exit(0)"', gate: true, enforce: 'hook' },
+    },
     flow: {
       graph: [],
       machines: [{ id: 'chain-x', name: '链X', initial: 'skill-a', states: { 'skill-a': { next: 'skill-gate' }, 'skill-gate': { final: true } } }],
@@ -1188,7 +1192,7 @@ try {
     const topo = join(dir, 'test-topology.yaml');
     const tempKbRoot = join(dir, 'kb-root');
     writeFileSync(topo, readFileSync(baseTopologyPath, 'utf-8'), 'utf-8');
-    const originalLen = parseTopology(topo).skills ? Object.keys(parseTopology(topo).skills).length : 0;
+    const originalLen = Object.keys(parseTopology(topo).cli.nodes ?? {}).length;
 
     // add prompt node
     const codeAdd = runNodeConfigCli([
@@ -1197,18 +1201,18 @@ try {
     assert.equal(codeAdd, 0, 'add 应返回 0');
 
     const updated = parseTopology(topo);
-    assert.ok(updated.skills['my-test-prompt'], 'my-test-prompt 应在 skills 中');
-    assert.equal(updated.skills['my-test-prompt'].kind, 'prompt');
-    assert.equal(updated.skills['my-test-prompt'].payload, '测试用 prompt 文本');
-    assert.equal(Object.keys(updated.skills).length, originalLen + 1, '节点数应增 1');
+    assert.ok(updated.cli.nodes['my-test-prompt'], 'my-test-prompt 应在 cli.nodes 中');
+    assert.equal(updated.cli.nodes['my-test-prompt'].kind, 'prompt');
+    assert.equal(updated.cli.nodes['my-test-prompt'].payload, '测试用 prompt 文本');
+    assert.equal(Object.keys(updated.cli.nodes).length, originalLen + 1, '节点数应增 1');
 
     // rm prompt node
     const codeRm = runNodeConfigCli(['rm', 'my-test-prompt'], { topologyPath: topo, kbRoot: tempKbRoot });
     assert.equal(codeRm, 0, 'rm 应返回 0');
 
     const restored = parseTopology(topo);
-    assert.equal(restored.skills['my-test-prompt'], undefined, 'my-test-prompt 应已被删除');
-    assert.equal(Object.keys(restored.skills).length, originalLen, '节点数应恢复');
+    assert.equal(restored.cli.nodes['my-test-prompt'], undefined, 'my-test-prompt 应已被删除');
+    assert.equal(Object.keys(restored.cli.nodes).length, originalLen, '节点数应恢复');
 
     rmSync(dir, { recursive: true, force: true });
     ok(testName);
@@ -1270,9 +1274,9 @@ try {
     assert.equal(code, 0, 'add 应返回 0');
 
     const updated = parseTopology(topo);
-    assert.equal(updated.skills['ok-script'].kind, 'script');
-    assert.equal(updated.skills['ok-script'].gate, true);
-    assert.equal(updated.skills['ok-script'].enforce, 'soft');
+    assert.equal(updated.cli.nodes['ok-script'].kind, 'script');
+    assert.equal(updated.cli.nodes['ok-script'].gate, true);
+    assert.equal(updated.cli.nodes['ok-script'].enforce, 'soft');
 
     rmSync(dir, { recursive: true, force: true });
     ok(testName);
@@ -1320,7 +1324,7 @@ try {
       'add', 'my-frag', '--kind', 'prompt', '--path', 'docs/fragments/x.md',
     ], { topologyPath: topo, kbRoot: tempKbRoot });
     assert.equal(codePath, 0);
-    assert.equal(parseTopology(topo).skills['my-frag'].path, 'docs/fragments/x.md');
+    assert.equal(parseTopology(topo).cli.nodes['my-frag'].path, 'docs/fragments/x.md');
 
     // 同时给 --payload 与 --path → 失败
     const codeBoth = runNodeConfigCli([
@@ -1339,9 +1343,9 @@ try {
       'add', 'my-script', '--kind', 'script', '--run', 'npm test', '--gate', '--enforce', 'hook',
     ], { topologyPath: topo, kbRoot: tempKbRoot });
     assert.equal(codeScript, 0);
-    assert.equal(parseTopology(topo).skills['my-script'].run, 'npm test');
-    assert.equal(parseTopology(topo).skills['my-script'].gate, true);
-    assert.equal(parseTopology(topo).skills['my-script'].enforce, 'hook');
+    assert.equal(parseTopology(topo).cli.nodes['my-script'].run, 'npm test');
+    assert.equal(parseTopology(topo).cli.nodes['my-script'].gate, true);
+    assert.equal(parseTopology(topo).cli.nodes['my-script'].enforce, 'hook');
 
     // cleanup
     runNodeConfigCli(['rm', 'my-frag'], { topologyPath: topo, kbRoot: tempKbRoot });
@@ -1371,7 +1375,7 @@ try {
       'edit', 'editable', '--payload', 'modified',
     ], { topologyPath: topo, kbRoot: tempKbRoot });
     assert.equal(codeEdit, 0);
-    assert.equal(parseTopology(topo).skills['editable'].payload, 'modified');
+    assert.equal(parseTopology(topo).cli.nodes['editable'].payload, 'modified');
 
     // cleanup
     runNodeConfigCli(['rm', 'editable'], { topologyPath: topo, kbRoot: tempKbRoot });

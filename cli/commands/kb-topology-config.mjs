@@ -8,7 +8,7 @@
 
 import { readFileSync } from 'node:fs';
 import { parse as parseYaml, parseDocument, isSeq, isMap } from 'yaml';
-import { topologyPath, validateTopologySchema, getMemberIds, parseTopology, baseTopologyPath } from '../lib/kb-topology.mjs';
+import { topologyPath, validateTopologySchema, getNodeIds, parseTopology, baseTopologyPath } from '../lib/kb-topology.mjs';
 import { validateTopologyExtended } from '../domain/kb-topology-validate.mjs';
 import { writeTopologySafely } from '../lib/kb-topology-write.mjs';
 
@@ -213,7 +213,7 @@ function hasFlag(args, flag) {
 /**
  * 运行 node 配置子命令（add / edit / rm）。
  *
- * skills 是 mapping（非 seq），处理与 chains 不同。
+ * cli.nodes 是 mapping（非 seq），处理与 chains 不同。
  * 流程同 chain：内存中编辑 YAML 文档 → 转字符串 → 双重校验 → 通过才落盘。
  *
  * @param {string[]} args - 子命令及其参数，如 ['add', 'my-node', '--kind', 'prompt', '--payload', '...']
@@ -243,14 +243,24 @@ export function runNodeConfigCli(args, opts = {}) {
   }
 
   const doc = parseDocument(raw);
-  const skills = doc.get('skills');
-  if (!skills || !isMap(skills)) {
-    console.error('[kb-cli node] 拓扑文件缺少 skills 映射');
+  const cli = doc.get('cli');
+  if (!cli || !isMap(cli)) {
+    console.error('[kb-cli node] 拓扑文件缺少 cli 映射');
+    return 1;
+  }
+  // 节点注册表落 cli.nodes；派生文件若尚无 cli.nodes 则就地建空映射（首个节点也能 add）。
+  let nodes = cli.get('nodes');
+  if (nodes === undefined) {
+    cli.set('nodes', doc.createNode({}));
+    nodes = cli.get('nodes');
+  }
+  if (!isMap(nodes)) {
+    console.error('[kb-cli node] cli.nodes 不是映射');
     return 1;
   }
 
   if (subCmd === 'add') {
-    if (skills.has(id)) {
+    if (nodes.has(id)) {
       console.error(`[kb-cli node add] id 已存在: ${id}`);
       return 1;
     }
@@ -298,9 +308,9 @@ export function runNodeConfigCli(args, opts = {}) {
       entry.ref = ref;
     }
 
-    skills.set(id, doc.createNode(entry));
+    nodes.set(id, doc.createNode(entry));
   } else if (subCmd === 'edit') {
-    if (!skills.has(id)) {
+    if (!nodes.has(id)) {
       console.error(`[kb-cli node edit] id 不存在: ${id}`);
       return 1;
     }
@@ -325,7 +335,7 @@ export function runNodeConfigCli(args, opts = {}) {
       return 1;
     }
 
-    const node = skills.get(id);
+    const node = nodes.get(id);
     if (kind !== undefined) node.set('kind', kind);
     if (payload !== undefined) node.set('payload', payload);
     if (path !== undefined) node.set('path', path);
@@ -336,23 +346,23 @@ export function runNodeConfigCli(args, opts = {}) {
     }
     if (enforce !== undefined) node.set('enforce', enforce);
   } else if (subCmd === 'rm') {
-    if (!skills.has(id)) {
+    if (!nodes.has(id)) {
       console.error(`[kb-cli node rm] id 不存在: ${id}`);
       return 1;
     }
-    /** 必需 skill 成员（生产真相源 = .kb-topology.base.yaml 的 skills 段，不受当前编辑文件影响） */
-    let memberSet;
+    /** 必需节点（生产真相源 = .kb-topology.base.yaml 的 cli.nodes 段，不受当前编辑文件影响） */
+    let baseNodeSet;
     try {
-      memberSet = new Set(getMemberIds(parseTopology(baseTopologyPath)));
+      baseNodeSet = new Set(getNodeIds(parseTopology(baseTopologyPath)));
     } catch (e) {
       console.error(`[kb-cli node rm] 读取基础拓扑文件失败: ${/** @type {Error} */ (e).message}`);
       return 1;
     }
-    if (memberSet.has(id)) {
-      console.error(`[kb-cli node rm] 拒绝删除必需 skill 成员: ${id}（会破坏校验）`);
+    if (baseNodeSet.has(id)) {
+      console.error(`[kb-cli node rm] 拒绝删除必需节点: ${id}（会破坏校验）`);
       return 1;
     }
-    skills.delete(id);
+    nodes.delete(id);
   }
 
   const candidate = doc.toString();

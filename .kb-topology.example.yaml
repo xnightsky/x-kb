@@ -1,7 +1,11 @@
 # topology 派生示例：演示如何用 extends 继承基础真相源并扩展自己的节点/场景。
-# 生产 9 skill、链谱、场景、闸门全部继承自 .kb-topology.base.yaml，此处只写扩展。
+# 生产 9 成员、链谱、场景、闸门全部继承自 .kb-topology.base.yaml，此处只写扩展。
 # 消费者可 copy 为 .kb-topology.yaml 后按需增删下面的演示节点与场景。
 # 根级只允许 extends + skills + cli 三段（与 base 同形态，只是增量）。
+#
+# 两层增量（权威 schema 见 docs/architecture/topology-schema.md）：
+#   · 根级 skills —— 覆盖/追加 kb-* skill 配置（本例给 kb-recall 追加 entry_signals，extends 数组去重合并进 base）。
+#   · cli.nodes  —— 新增图节点（演示三种 kind：prompt 内联 payload / script 带 gate / prompt path 引用）。
 #
 # 本示例与 base 同仓，故 extends 用相对路径即可。**跨仓消费者**（运行时文件放在别的仓，
 # 如 $X_KB_DIR 目录）应改用内置变量免写死绝对路径：
@@ -10,21 +14,10 @@
 
 extends: .kb-topology.base.yaml
 
+# 层①:skill 配置增量——演示给基础 kb-recall 追加一条 entry_signals（extends 合并进 base 的同 id 配置）。
 skills:
-  # 演示三种非 skill kind：prompt（内联 payload）、script（带 gate）、prompt（path 引用）
-  doc-review:
-    kind: prompt
-    payload: "请根据项目规范审查以下文档：检查一致性、术语统一性、格式规范。"
-
-  health-check:
-    kind: script
-    run: node cli/kb-check-topology.mjs
-    gate: true
-    enforce: soft
-
-  fragment-recall:
-    kind: prompt
-    path: docs/fragments/recall-cheatsheet.md
+  kb-recall:
+    entry_signals: [示例·进入新模块]
 
 cli:
   enable: true
@@ -37,6 +30,22 @@ cli:
     # path 缺省 = 运行时拓扑文件同目录/recall-trace.jsonl（消费方 X_KB_DIR=.tmp/.x-kb → 落 .tmp/.x-kb/）。
     # 可用内置变量跨仓指定（load 时插值、写回保留字面）：
     path: ${REPO_ROOT}/.tmp/.x-kb/recall-trace.jsonl
+
+  # 层②:节点增量——演示三种 kind（prompt 内联 payload / script 带 gate / prompt path 引用）
+  nodes:
+    doc-review:
+      kind: prompt
+      payload: "请根据项目规范审查以下文档：检查一致性、术语统一性、格式规范。"
+
+    health-check:
+      kind: script
+      run: node cli/kb-check-topology.mjs
+      gate: true
+      enforce: soft
+
+    fragment-recall:
+      kind: prompt
+      path: docs/fragments/recall-cheatsheet.md
 
   flow:
     machines:

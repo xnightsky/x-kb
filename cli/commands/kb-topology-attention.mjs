@@ -53,7 +53,7 @@ export function runAttentionCli(args, opts = {}) {
   const blocked = topology
     ? instances.find((i) => {
         const current = i.state?.chain?.[i.state.cursor];
-        const node = current ? topology.skills?.[current.node] : null;
+        const node = current ? topology.cli?.nodes?.[current.node] : null;
         return node?.kind === 'script'
           && node.gate === true
           && node.enforce === 'hook'

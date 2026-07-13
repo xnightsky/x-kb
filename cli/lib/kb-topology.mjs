@@ -39,19 +39,20 @@ export function getEnabledScenarios(topology) {
 
 /** @param {object} topology @returns {Set<string>} 虚拟 hop 节点集（含调度器 id，供 hop 合法性判断） */
 export function getVirtualNodes(topology) {
-  const skills = new Set(Object.keys(topology?.skills ?? {}));
+  // concrete 节点集 = cli.nodes 段（节点注册表）；states 里 effective node 落在此集外的即虚拟 hop。
+  const nodeSet = new Set(Object.keys(topology?.cli?.nodes ?? {}));
   const router = getRouterId(topology);
   const nodes = new Set();
   for (const machine of topology?.cli?.flow?.machines ?? []) {
     for (const [key, st] of Object.entries(machine?.states ?? {})) {
-      // effective node = state.node ?? key：state 是流程位置（key 唯一），node 是它运行的 skill。
+      // effective node = state.node ?? key：state 是流程位置（key 唯一），node 是它运行的目标。
       // 别名 state（如 kb-plan-reprise:{node:kb-plan}）计入的是 kb-plan（随后被下方过滤剔除），
       // 别名 key 本身不污染虚拟集；无 node 的真正虚拟 state key（如 external-sources）仍照常计入。
       nodes.add((st && typeof st === 'object' && st.node) ? st.node : key);
     }
   }
   for (const id of [...nodes]) {
-    if (!id || skills.has(id) || id === router || id === 'skip' || id === 'skills') nodes.delete(id);
+    if (!id || nodeSet.has(id) || id === router || id === 'skip' || id === 'nodes' || id === 'skills') nodes.delete(id);
   }
   nodes.add(router);
   return nodes;
@@ -86,14 +87,29 @@ export const exampleTopologyPath = resolve(repoRoot, '.kb-topology.example.yaml'
 export const baseTopologyPath = resolve(repoRoot, '.kb-topology.base.yaml');
 
 /**
- * 成员 skill 的 canonical id 列表 —— 从加载后的 topology skills 段派生（唯一真相源）。
- * skills 段只含成员节点；调度器与虚拟 hop 不在其中。
+ * 成员 skill 的 canonical id 列表 —— 从加载后的 topology root skills 段派生（skill 配置层）。
+ * root skills 是 kb-* 成员的配置注册表（sub_modes/gates 等）；调度器与虚拟 hop 不在其中。
+ * 别名 `getSkillIds`（语义更准）。
  *
  * @param {object} topology
  * @returns {string[]}
  */
 export function getMemberIds(topology) {
   return Object.keys(topology?.skills ?? {});
+}
+
+/** @see getMemberIds —— skill 配置 id（root skills 段 keys）。 */
+export const getSkillIds = getMemberIds;
+
+/**
+ * 可路由节点 id 列表 —— cli.nodes 段 keys（节点注册表；flow.states 与 scenarios.route_to 可引用的具体 hop）。
+ * 与 getSkillIds 正交：base 里两者恰好都=9 个 kb-*，但派生文件的业务节点只进 cli.nodes、不进 root skills。
+ *
+ * @param {object} topology
+ * @returns {string[]}
+ */
+export function getNodeIds(topology) {
+  return Object.keys(topology?.cli?.nodes ?? {});
 }
 
 /** schema 要求的顶层段 */
@@ -135,54 +151,23 @@ export function validateTopologySchema(data) {
     errors.push(`version 必须为 2，当前: ${String(root.version)}`);
   }
 
+  // 层① root skills = skill 配置（自由形态，不遵守 node 规范）：只轻校验 sub_modes/gates 形状，
+  // 不校验 kind/载入（那是 cli.nodes 的事）。未知字段放行（前向兼容）。gate.sub_mode 须落在同条 sub_modes 内。
   const skills = root.skills;
-  if (skills && typeof skills === 'object') {
-    const knownKinds = ['skill', 'prompt', 'script'];
-    const nodeMap = /** @type {Record<string, unknown>} */ (skills);
-    for (const id of Object.keys(nodeMap)) {
-      const n = nodeMap[id];
-      if (!n || typeof n !== 'object') continue;
+  if (skills !== undefined && (typeof skills !== 'object' || Array.isArray(skills))) {
+    errors.push('skills 必须是对象');
+  } else if (skills && typeof skills === 'object') {
+    const skillMap = /** @type {Record<string, unknown>} */ (skills);
+    for (const id of Object.keys(skillMap)) {
+      const s = skillMap[id];
+      if (!s || typeof s !== 'object' || Array.isArray(s)) {
+        errors.push(`skills.${id} 必须是对象`);
+        continue;
+      }
       /** @type {Record<string, unknown>} */
-      const entry = /** @type {Record<string, unknown>} */ (n);
-      if (!('kind' in entry)) {
-        errors.push(`skills.${id} 缺少字段: kind`);
-        continue;
-      }
-      const kind = String(entry.kind);
-      if (!knownKinds.includes(kind)) {
-        errors.push(`skills.${id} kind 非法: ${kind}（合法值: ${knownKinds.join(', ')}）`);
-        continue;
-      }
-
-      if (kind === 'skill') {
-        if (entry.ref !== id) {
-          errors.push(`skills.${id} ref 必须等于自身 id（期望 ${id}，当前: ${String(entry.ref)}）`);
-        }
-        for (const field of ['responsibility', 'io', 'constraint_dimension', 'entry_signals']) {
-          if (!(field in entry)) errors.push(`skills.${id} 缺少字段: ${field}`);
-        }
-      } else if (kind === 'prompt') {
-        const hasPayload = entry.payload !== undefined && String(entry.payload).trim() !== '';
-        const hasPath = entry.path !== undefined && String(entry.path).trim() !== '';
-        if (!hasPayload && !hasPath) {
-          errors.push(`skills.${id} kind:prompt 需 payload 或 path 其一非空`);
-        } else if (hasPayload && hasPath) {
-          errors.push(`skills.${id} kind:prompt 的 payload 与 path 不可同时给出`);
-        }
-      } else if (kind === 'script') {
-        if (!entry.run || String(entry.run).trim() === '') {
-          errors.push(`skills.${id} kind:script 缺少或为空: run`);
-        }
-      }
-
-      // gate 仅 script 可带
-      if ('gate' in entry && kind !== 'script') {
-        errors.push(`skills.${id} gate 仅允许 kind:script，当前 kind:${kind}`);
-      }
-      if (entry.gate === true) {
-        if (!entry.enforce || !['soft', 'hook'].includes(String(entry.enforce))) {
-          errors.push(`skills.${id} gate:true 但 enforce 缺失或非法（须为 soft 或 hook）`);
-        }
+      const entry = /** @type {Record<string, unknown>} */ (s);
+      if ('sub_modes' in entry && !Array.isArray(entry.sub_modes)) {
+        errors.push(`skills.${id}.sub_modes 必须是数组`);
       }
       if (entry.gates !== undefined && !Array.isArray(entry.gates)) {
         errors.push(`skills.${id}.gates 必须为数组`);
@@ -204,6 +189,61 @@ export function validateTopologySchema(data) {
   }
 
   const cli = /** @type {Record<string, any>} */ (root.cli ?? {});
+
+  // 层② cli.nodes = 节点注册表（遵守 node 规范：kind + 载入目标 + args + gate）。
+  const nodes = cli.nodes;
+  if (nodes === undefined || typeof nodes !== 'object' || Array.isArray(nodes)) {
+    errors.push('cli.nodes 必填且须为对象');
+  } else {
+    const knownKinds = ['skill', 'prompt', 'script'];
+    const nodeMap = /** @type {Record<string, unknown>} */ (nodes);
+    for (const id of Object.keys(nodeMap)) {
+      const n = nodeMap[id];
+      if (!n || typeof n !== 'object') continue;
+      /** @type {Record<string, unknown>} */
+      const entry = /** @type {Record<string, unknown>} */ (n);
+      if (!('kind' in entry)) {
+        errors.push(`cli.nodes.${id} 缺少字段: kind`);
+        continue;
+      }
+      const kind = String(entry.kind);
+      if (!knownKinds.includes(kind)) {
+        errors.push(`cli.nodes.${id} kind 非法: ${kind}（合法值: ${knownKinds.join(', ')}）`);
+        continue;
+      }
+      if (kind === 'skill') {
+        // 安装式：引用已装 skill；ref 须等于自身 id（职责/IO 等元数据归 root skills 配置，不在节点上）。
+        if (entry.ref !== id) {
+          errors.push(`cli.nodes.${id} ref 必须等于自身 id（期望 ${id}，当前: ${String(entry.ref)}）`);
+        }
+      } else if (kind === 'prompt') {
+        const hasPayload = entry.payload !== undefined && String(entry.payload).trim() !== '';
+        const hasPath = entry.path !== undefined && String(entry.path).trim() !== '';
+        if (!hasPayload && !hasPath) {
+          errors.push(`cli.nodes.${id} kind:prompt 需 payload 或 path 其一非空`);
+        } else if (hasPayload && hasPath) {
+          errors.push(`cli.nodes.${id} kind:prompt 的 payload 与 path 不可同时给出`);
+        }
+      } else if (kind === 'script') {
+        if (!entry.run || String(entry.run).trim() === '') {
+          errors.push(`cli.nodes.${id} kind:script 缺少或为空: run`);
+        }
+      }
+      if ('args' in entry && (typeof entry.args !== 'object' || entry.args === null || Array.isArray(entry.args))) {
+        errors.push(`cli.nodes.${id}.args 必须是对象`);
+      }
+      // gate 仅 script 可带
+      if ('gate' in entry && kind !== 'script') {
+        errors.push(`cli.nodes.${id} gate 仅允许 kind:script，当前 kind:${kind}`);
+      }
+      if (entry.gate === true) {
+        if (!entry.enforce || !['soft', 'hook'].includes(String(entry.enforce))) {
+          errors.push(`cli.nodes.${id} gate:true 但 enforce 缺失或非法（须为 soft 或 hook）`);
+        }
+      }
+    }
+  }
+
   if ('enable' in cli && typeof cli.enable !== 'boolean') {
     errors.push('cli.enable 必须是布尔');
   }
@@ -221,13 +261,13 @@ export function validateTopologySchema(data) {
     errors.push('cli.flow.machines 必填且须为数组');
   }
   if (!Array.isArray(cli.scenarios)) errors.push('cli.scenarios 必填且须为数组');
-  const skillIds = new Set(Object.keys(/** @type {Record<string, unknown>} */ (skills ?? {})));
+  const nodeIds = new Set(Object.keys(/** @type {Record<string, unknown>} */ (cli.nodes ?? {})));
   const router = getRouterId(root);
-  const reserved = new Set([router, 'skip', 'skills']);
-  for (const id of skillIds) if (reserved.has(id)) errors.push(`skills id ${id} 为保留 id`);
+  const reserved = new Set([router, 'skip', 'nodes', 'skills']);
+  for (const id of nodeIds) if (reserved.has(id)) errors.push(`cli.nodes id ${id} 为保留 id`);
   const virtual = getVirtualNodes(root);
   virtual.delete(router);
-  const directHops = new Set([...skillIds, ...virtual]);
+  const directHops = new Set([...nodeIds, ...virtual]);
 
   // machines（statechart）结构校验——本层只查结构形状（三态互斥/非空/引用形状），
   // 不做可达性/终止性/引用目标存在性深层校验（Task 1.2 负责）。

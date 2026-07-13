@@ -117,7 +117,7 @@ export function runScenarioCli(args, opts = {}) {
   // scenario.chain 字段已在双桶迁移中废除：多跳编排链改由 route_to 指向 cli.flow.machines 的命名链 id，
   // 单跳则 route_to 本身即末跳；resolveChainTemplate 统一展开两态（与 resolve 命令共享同一取链逻辑）。
   const chain = resolveChainTemplate(topology, scenario.route_to);
-  const nodes = topology.skills ?? {};
+  const nodes = topology.cli?.nodes ?? {};
 
   /** 为 chain 中每节点标注 kind 及模式（披露/执行）。 */
   const chainInfo = chain.map((nodeId) => {

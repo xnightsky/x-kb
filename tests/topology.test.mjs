@@ -52,8 +52,9 @@ const bad = (n, e) => { fail++; console.log(`FAIL ${n}: ${e.message}`); };
 try {
   const result = loadTopology();
   assert.equal(result.ok, true, result.errors.join('; '));
-  assert.equal(Object.keys(result.data.skills).length, 12);
-  ok('loadTopology 默认回退加载 .kb-topology.example.yaml schema 通过');
+  assert.equal(Object.keys(result.data.skills).length, 9);
+  assert.equal(Object.keys(result.data.cli.nodes).length, 12);
+  ok('loadTopology 默认回退加载 .kb-topology.example.yaml schema 通过（skills 9 配置层 + cli.nodes 12 节点层）');
 } catch (e) { bad('load repo topology', e); }
 
 // 2. parseTopology 便捷入口
@@ -89,21 +90,22 @@ try {
 try {
   const errors = validateTopologySchema({
     version: 2,
-    skills: {
-      'kb-recall': {
-        kind: 'skill', ref: 'kb-recall',
-        responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [],
-      },
-    },
+    skills: {},
     cli: {
       router: 'kb-routing',
+      nodes: {
+        'kb-recall': {
+          kind: 'skill', ref: 'kb-recall',
+          responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [],
+        },
+      },
       flow: { graph: [], machines: [{ id: 'x', initial: 'a', states: { a: { next: 'b' }, b: { final: true } } }] },
       scenarios: [{ id: 's', category: '任务型', label: 'test', signal: 'test', signals: ['test'], route_to: 'kb-recall' }],
     },
   });
   assert.ok(!errors.some((e) => e.includes('nodes 缺少节点')));
   assert.equal(errors.length, 0, errors.join('; '));
-  ok('validateTopologySchema 不再断言具体 skill 成员必须存在');
+  ok('validateTopologySchema 不再断言具体 node 成员必须存在');
 } catch (e) { bad('schema missing member', e); }
 
 // 12. human_gates enforce 缺失报错（摊平为 skills.<id>.gates）
@@ -125,9 +127,10 @@ try {
 try {
   const errors = validateTopologySchema({
     version: 2,
-    skills: { 'test-prompt': { kind: 'prompt' } },
+    skills: {},
     cli: {
       router: 'router',
+      nodes: { 'test-prompt': { kind: 'prompt' } },
       flow: { graph: [], machines: [] },
       scenarios: [{ id: 's', category: '任务型', label: 'test', signal: 'test', signals: ['test'], route_to: 'test-prompt' }],
     },
@@ -140,9 +143,10 @@ try {
 try {
   const errors = validateTopologySchema({
     version: 2,
-    skills: { 'test-script': { kind: 'script', gate: true, enforce: 'soft' } },
+    skills: {},
     cli: {
       router: 'router',
+      nodes: { 'test-script': { kind: 'script', gate: true, enforce: 'soft' } },
       flow: { graph: [], machines: [] },
       scenarios: [{ id: 's', category: '任务型', label: 'test', signal: 'test', signals: ['test'], route_to: 'test-script' }],
     },
@@ -155,9 +159,10 @@ try {
 try {
   const errors = validateTopologySchema({
     version: 2,
-    skills: { 'test-gate': { kind: 'script', run: 'echo hi', gate: true } },
+    skills: {},
     cli: {
       router: 'router',
+      nodes: { 'test-gate': { kind: 'script', run: 'echo hi', gate: true } },
       flow: { graph: [], machines: [] },
       scenarios: [{ id: 's', category: '任务型', label: 'test', signal: 'test', signals: ['test'], route_to: 'test-gate' }],
     },
@@ -200,12 +205,13 @@ try {
 try {
   const errors = validateTopologySchema({
     version: 2,
-    skills: {
-      'my-prompt': { kind: 'prompt', payload: '审查文本' },
-      'my-script': { kind: 'script', run: 'node test.js', gate: true, enforce: 'hook' },
-    },
+    skills: {},
     cli: {
       router: 'kb-routing',
+      nodes: {
+        'my-prompt': { kind: 'prompt', payload: '审查文本' },
+        'my-script': { kind: 'script', run: 'node test.js', gate: true, enforce: 'hook' },
+      },
       flow: { graph: [], machines: [{ id: 'x', initial: 'my-prompt', states: { 'my-prompt': { next: 'my-script' }, 'my-script': { final: true } } }] },
       scenarios: [{ id: 's', category: '任务型', label: 'test', signal: 'test', signals: ['test'], route_to: 'my-prompt' }],
     },
@@ -336,14 +342,14 @@ try {
   assert.deepEqual(docHealthCheckChain.hops, ['doc-review', 'health-check']);
   const dir = mkdtempSync(join(tmpdir(), 'kb-topology-diamond-'));
   try {
-    const root = 'version: 2\nskills:\n  root: { kind: prompt, payload: root }\ncli:\n  router: router\n  flow: { graph: [], machines: [{ id: many-chain, initial: root, states: { root: { next: virtual }, virtual: { final: true } } }] }\n  scenarios:\n    - { id: many, category: 任务型, label: many, signal: many, signals: [many], route_to: many-chain }\n';
+    const root = 'version: 2\nskills: {}\ncli:\n  router: router\n  nodes: { root: { kind: prompt, payload: root } }\n  flow: { graph: [], machines: [{ id: many-chain, initial: root, states: { root: { next: virtual }, virtual: { final: true } } }] }\n  scenarios:\n    - { id: many, category: 任务型, label: many, signal: many, signals: [many], route_to: many-chain }\n';
     writeFileSync(join(dir, 'root.yaml'), root);
-    writeFileSync(join(dir, 'left.yaml'), 'extends: ./root.yaml\nskills:\n  left: { kind: prompt, payload: left }\n');
-    writeFileSync(join(dir, 'right.yaml'), 'extends: ./root.yaml\nskills:\n  right: { kind: prompt, payload: right }\n');
-    writeFileSync(join(dir, 'leaf.yaml'), 'extends: [./left.yaml, ./right.yaml]\nskills:\n  leaf: { kind: prompt, payload: leaf }\n');
+    writeFileSync(join(dir, 'left.yaml'), 'extends: ./root.yaml\ncli:\n  nodes:\n    left: { kind: prompt, payload: left }\n');
+    writeFileSync(join(dir, 'right.yaml'), 'extends: ./root.yaml\ncli:\n  nodes:\n    right: { kind: prompt, payload: right }\n');
+    writeFileSync(join(dir, 'leaf.yaml'), 'extends: [./left.yaml, ./right.yaml]\ncli:\n  nodes:\n    leaf: { kind: prompt, payload: leaf }\n');
     const diamond = loadTopology(join(dir, 'leaf.yaml'));
     assert.equal(diamond.ok, true, diamond.errors.join('; '));
-    assert.deepEqual(Object.keys(diamond.data.skills).sort(), ['leaf', 'left', 'right', 'root']);
+    assert.deepEqual(Object.keys(diamond.data.cli.nodes).sort(), ['leaf', 'left', 'right', 'root']);
     assert.ok(diamond.data.cli.flow.machines.some((c) => c.id === 'many-chain'));
   } finally { rmSync(dir, { recursive: true, force: true }); }
   ok('loadTopology 真实 example 数据完整 + extends diamond 展开节点齐全（双桶）');
@@ -353,9 +359,10 @@ try {
 try {
   const valid = {
     version: 2,
-    skills: { worker: { kind: 'prompt', payload: 'x', sub_modes: ['review'], gates: [{ sub_mode: 'review', enforce: 'soft', note: 'x' }] } },
+    skills: { worker: { sub_modes: ['review'], gates: [{ sub_mode: 'review', enforce: 'soft', note: 'x' }] } },
     cli: {
       router: 'router',
+      nodes: { worker: { kind: 'prompt', payload: 'x' } },
       flow: { graph: [{ from: 'router', to: 'skills', kind: 'dispatch' }, { from: 'worker', to: 'virtual', kind: 'handoff' }], machines: [{ id: 'named', initial: 'worker', states: { worker: { next: 'virtual' }, virtual: { final: true } } }] },
       scenarios: [{ id: 'virtual', category: '任务型', label: '虚拟', signal: 'virtual', signals: ['virtual'], route_to: 'virtual' }],
     },
@@ -366,8 +373,8 @@ try {
   assert.ok(validateTopologySchema({ ...valid, cli: { ...valid.cli, scenarios: [{ id: 'bad', category: '短路型', label: 'bad', signals: ['bad'], route_to: 'worker' }] } }).some((e) => e.includes('短路型')));
   assert.ok(validateTopologySchema({ ...valid, cli: { ...valid.cli, scenarios: [{ id: 'bad', category: '任务型', label: 'bad', signal: 'bad', signals: ['bad'], route_to: 'skip' }] } }).some((e) => e.includes('skip')));
   assert.ok(validateTopologySchema({ ...valid, cli: { ...valid.cli, scenarios: [{ id: 'bad', category: '任务型', label: 'bad', signal: 'bad', signals: ['bad'], route_to: 'router' }] } }).some((e) => e.includes('route_to')));
-  for (const id of ['router', 'skip', 'skills']) {
-    assert.ok(validateTopologySchema({ ...valid, skills: { [id]: { kind: 'prompt', payload: 'x' } } }).some((e) => e.includes('保留 id')));
+  for (const id of ['router', 'skip', 'nodes', 'skills']) {
+    assert.ok(validateTopologySchema({ ...valid, cli: { ...valid.cli, nodes: { [id]: { kind: 'prompt', payload: 'x' } } } }).some((e) => e.includes('保留 id')));
   }
   ok('validateTopologySchema 覆盖双桶结构、短路与命名空间');
 } catch (e) { bad('schema double bucket matrix', e); }
@@ -376,22 +383,22 @@ try {
 try {
   const dir = mkdtempSync(join(tmpdir(), 'kb-topology-modern-extends-'));
   try {
-    const modern = (id) => `version: 2\nskills:\n  ${id}: { kind: prompt, payload: ${id} }\ncli:\n  router: router\n  flow: { graph: [], machines: [] }\n  scenarios: []\n`;
+    const modern = (id) => `version: 2\nskills: {}\ncli:\n  router: router\n  nodes:\n    ${id}: { kind: prompt, payload: ${id} }\n  flow: { graph: [], machines: [] }\n  scenarios: []\n`;
     writeFileSync(join(dir, 'root.yaml'), modern('root'));
-    writeFileSync(join(dir, 'single.yaml'), 'extends: ./root.yaml\nskills:\n  single: { kind: prompt, payload: single }\n');
-    writeFileSync(join(dir, 'left.yaml'), 'extends: ./root.yaml\nskills:\n  left: { kind: prompt, payload: left }\n');
-    writeFileSync(join(dir, 'right.yaml'), 'extends: ./root.yaml\nskills:\n  right: { kind: prompt, payload: right }\n');
-    writeFileSync(join(dir, 'diamond.yaml'), 'extends: [./left.yaml, ./right.yaml]\nskills:\n  leaf: { kind: prompt, payload: leaf }\n');
+    writeFileSync(join(dir, 'single.yaml'), 'extends: ./root.yaml\ncli:\n  nodes:\n    single: { kind: prompt, payload: single }\n');
+    writeFileSync(join(dir, 'left.yaml'), 'extends: ./root.yaml\ncli:\n  nodes:\n    left: { kind: prompt, payload: left }\n');
+    writeFileSync(join(dir, 'right.yaml'), 'extends: ./root.yaml\ncli:\n  nodes:\n    right: { kind: prompt, payload: right }\n');
+    writeFileSync(join(dir, 'diamond.yaml'), 'extends: [./left.yaml, ./right.yaml]\ncli:\n  nodes:\n    leaf: { kind: prompt, payload: leaf }\n');
     const single = loadTopology(join(dir, 'single.yaml'));
     assert.equal(single.ok, true, single.errors.join('; '));
-    assert.deepEqual(Object.keys(single.data.skills).sort(), ['root', 'single']);
+    assert.deepEqual(Object.keys(single.data.cli.nodes).sort(), ['root', 'single']);
     assert.equal(single.data.cli.router, 'router');
     assert.deepEqual(single.data.cli.flow, { machines: [] });
     assert.deepEqual(single.data.cli.scenarios, []);
     for (const key of ['nodes', 'edges', 'scenarios']) assert.equal(key in single.data, false);
     const diamond = loadTopology(join(dir, 'diamond.yaml'));
     assert.equal(diamond.ok, true, diamond.errors.join('; '));
-    assert.deepEqual(Object.keys(diamond.data.skills).sort(), ['leaf', 'left', 'right', 'root']);
+    assert.deepEqual(Object.keys(diamond.data.cli.nodes).sort(), ['leaf', 'left', 'right', 'root']);
     assert.equal(diamond.data.cli.router, 'router');
     assert.deepEqual(diamond.data.cli.flow, { machines: [] });
     assert.deepEqual(diamond.data.cli.scenarios, []);
@@ -495,16 +502,17 @@ try {
 try {
   const bucketOnly = {
     version: 2,
-    skills: {
-      'kb-recall': { kind: 'skill', ref: 'kb-recall', responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [] },
-      'kb-plan': { kind: 'skill', ref: 'kb-plan', responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [] },
-    },
+    skills: {},
     cli: {
       router: 'kb-routing',
+      nodes: {
+        'kb-recall': { kind: 'skill', ref: 'kb-recall', responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [] },
+        'kb-plan': { kind: 'skill', ref: 'kb-plan', responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [] },
+      },
       flow: {
         graph: [],
         machines: [
-          // kb-virtualhop 只在此 machine 声明，未注册为 skill、未出现在 graph；machine-2 跨 machine 引用它仍应合法。
+          // kb-virtualhop 只在此 machine 声明，未注册为 node、未出现在 graph；machine-2 跨 machine 引用它仍应合法。
           { id: 'machine-1', initial: 'kb-recall', states: { 'kb-recall': { next: 'kb-virtualhop' }, 'kb-virtualhop': { final: true } } },
           { id: 'machine-2', initial: 'kb-plan', states: { 'kb-plan': { next: 'kb-virtualhop' }, 'kb-virtualhop': { final: true } } },
           // 对照组：单 machine 自证清白负例（无其它 machine/graph 声明）仍须报未知节点。
@@ -613,6 +621,7 @@ try {
     skills: {},
     cli: {
       router: 'router',
+      nodes: {},
       flow: {
         machines: [
           {
@@ -643,6 +652,7 @@ try {
     skills: {},
     cli: {
       router: 'router',
+      nodes: {},
       flow: {
         machines: [
           {
@@ -765,17 +775,18 @@ try {
 try {
   const errors = validateTopologySchema({
     version: 2,
-    skills: {
-      'kb-recall': { kind: 'skill', ref: 'kb-recall', responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [] },
-    },
+    skills: {},
     cli: {
       router: 'router',
+      nodes: {
+        'kb-recall': { kind: 'skill', ref: 'kb-recall', responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [] },
+      },
       flow: { machines: [{ id: 'kb-recall', initial: 'a', states: { a: { final: true } } }] },
       scenarios: [],
     },
   });
   assert.ok(errors.some((e) => e.includes('碰撞')));
-  ok('validateTopologySchema machine id 撞已注册 skill id 报碰撞');
+  ok('validateTopologySchema machine id 撞已注册 node id 报碰撞');
 } catch (e) { bad('machine id collide skill', e); }
 
 // N+28c. machine id 撞虚拟节点 id（另一 machine 的无-node state key）报碰撞
@@ -850,19 +861,20 @@ try {
 try {
   const data = {
     version: 2,
-    skills: {
-      'kb-recall': { kind: 'skill', ref: 'kb-recall', responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [] },
-      'kb-plan': { kind: 'skill', ref: 'kb-plan', responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [] },
-    },
+    skills: {},
     cli: {
       router: 'kb-routing',
+      nodes: {
+        'kb-recall': { kind: 'skill', ref: 'kb-recall', responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [] },
+        'kb-plan': { kind: 'skill', ref: 'kb-plan', responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [] },
+      },
       flow: { machines: [{ id: 'm-linear', initial: 'kb-recall', states: { 'kb-recall': { next: 'kb-plan' }, 'kb-plan': { final: true } } }] },
       scenarios: [{ id: 's', category: '任务型', label: 'test', signal: 'test', signals: ['test'], route_to: 'kb-recall' }],
     },
   };
   const errors = validateTopologyExtended(data);
   assert.equal(errors.length, 0, errors.join('; '));
-  ok('validateTopologyExtended machines 线性正例（真实 member id）0 错误');
+  ok('validateTopologyExtended machines 线性正例（真实 node id）0 错误');
 } catch (e) { bad('machines extended linear positive', e); }
 
 // N+34. 正例2：树 machine（root state 分支到不同 state，各以 final 收尾）
@@ -872,6 +884,7 @@ try {
     skills: {},
     cli: {
       router: 'router',
+      nodes: {},
       flow: {
         machines: [{
           id: 'm-tree', initial: 'root-state',
@@ -897,6 +910,7 @@ try {
     skills: {},
     cli: {
       router: 'router',
+      nodes: {},
       flow: {
         machines: [{
           id: 'm-graph', initial: 'start',
@@ -987,12 +1001,13 @@ try {
 try {
   const validAlias = {
     version: 2,
-    skills: {
-      'kb-recall': { kind: 'skill', ref: 'kb-recall', responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [] },
-      'kb-plan': { kind: 'skill', ref: 'kb-plan', responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [] },
-    },
+    skills: {},
     cli: {
       router: 'kb-routing',
+      nodes: {
+        'kb-recall': { kind: 'skill', ref: 'kb-recall', responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [] },
+        'kb-plan': { kind: 'skill', ref: 'kb-plan', responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [] },
+      },
       flow: {
         machines: [{
           id: 'm-alias', initial: 'kb-recall',
@@ -1050,12 +1065,13 @@ try {
 try {
   const okData = {
     version: 2,
-    skills: {
-      'kb-recall': { kind: 'skill', ref: 'kb-recall', responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [] },
-      'kb-plan': { kind: 'skill', ref: 'kb-plan', responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [] },
-    },
+    skills: {},
     cli: {
       router: 'kb-routing',
+      nodes: {
+        'kb-recall': { kind: 'skill', ref: 'kb-recall', responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [] },
+        'kb-plan': { kind: 'skill', ref: 'kb-plan', responsibility: 'x', io: 'r', constraint_dimension: 'd', entry_signals: [] },
+      },
       flow: {
         machines: [{
           id: 'm-alias-ext', initial: 'kb-recall',

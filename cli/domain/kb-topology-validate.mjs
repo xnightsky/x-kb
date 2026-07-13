@@ -19,12 +19,12 @@ export const MAX_MACHINE_STATES = 30;
  * 判断 hop 是否为合法节点（成员 skill、调度器或已知虚拟节点）。
  *
  * @param {string} hop
- * @param {Set<string>} memberSet
+ * @param {Set<string>} nodeSet
  * @param {Set<string>} virtualSet
  * @returns {boolean}
  */
-export function isValidHopNode(hop, memberSet, virtualSet) {
-  if (memberSet.has(hop)) return true;
+export function isValidHopNode(hop, nodeSet, virtualSet) {
+  if (nodeSet.has(hop)) return true;
   if (virtualSet.has(hop)) return true;
   if (hop.startsWith('kb-') && !virtualSet.has(hop)) return false;
   return true;
@@ -42,8 +42,9 @@ export function validateTopologyExtended(data) {
 
   /** @type {Record<string, unknown>} */
   const root = /** @type {Record<string, unknown>} */ (data);
-  const memberSet = new Set(Object.keys(/** @type {Record<string, unknown>} */ (root.skills ?? {})));
   const cli = /** @type {Record<string, any>} */ (root.cli ?? {});
+  // hop 合法性 / route_to 校验的 concrete 集 = cli.nodes（节点注册表），非 root skills（那是配置层）。
+  const nodeSet = new Set(Object.keys(/** @type {Record<string, unknown>} */ (cli.nodes ?? {})));
 
   // machines（statechart）图语义校验：引用完整、可达性、终止性。
   // schema 层（kb-topology.mjs validateTopologySchema）已保证结构形状（三态互斥、initial 存在、
@@ -78,7 +79,7 @@ export function validateTopologyExtended(data) {
       for (const key of stateKeys) {
         const st = states[key];
         const effectiveNode = (st && typeof st === 'object' && st.node) ? st.node : key;
-        if (!isValidHopNode(effectiveNode, memberSet, machineVirtualSet)) {
+        if (!isValidHopNode(effectiveNode, nodeSet, machineVirtualSet)) {
           errors.push(`machines.${mid} state ${key} 未知节点`);
         }
       }
@@ -146,7 +147,7 @@ export function validateTopologyExtended(data) {
       const route = s?.route_to;
       if (!route) continue;
       if (getRouterId(root) === route) continue;
-      if (route.startsWith('kb-') && !memberSet.has(route)) {
+      if (route.startsWith('kb-') && !nodeSet.has(route)) {
         errors.push(`scenarios.${s?.id ?? '?'} route_to 未知成员: ${route}`);
       }
     }
