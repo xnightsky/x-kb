@@ -1,3 +1,7 @@
+# ============ git ============
+.worktrees/
+
+
 # ============ Node.js ============
 node_modules/
 *.log
