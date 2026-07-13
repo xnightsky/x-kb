@@ -13,7 +13,7 @@
  *   next [--on <名>] [--result "<一句话>"] 记当前跳结果→标 done→推进；末跳则完成并清状态
  *   amend [--on <名>] "<new-remaining>" 动态替换 cursor 起的余链（保留已 done）
  *   status [--on <名>]                只读重打印当前链路态
- *   list                              列出所有活跃链路（跨会话；▸ 标本会话）
+ *   list [--mine]                      列出活跃链路（默认跨会话，▸ 标本会话；--mine 只列本会话）
  *   abort [--on <名>]                 清状态
  *   [--print]                         全命令通用开关：包裹成「反向提示」指令 AI 原样打印 + 续 pump（steer 模式，kb-routing 驱动时带上）；
  *                                     默认不带 → 只吐干净状态块（给人看 / 调试 / 程序读）。
@@ -373,8 +373,10 @@ export function runFlowCli(args) {
   }
 
   if (cmd === 'list') {
-    const instances = listActiveInstances();
-    if (!instances.length) { console.log('**[kb-flow]** 当前无活跃 KB 链路。'); return 0; }
+    const mineOnly = rest.includes('--mine'); // 只列本会话：滤掉他会话/他 repo 噪声（供 pi /kb-status 精准取本会话态）
+    let instances = listActiveInstances();
+    if (mineOnly) instances = instances.filter((i) => i.mine);
+    if (!instances.length) { console.log(mineOnly ? '**[kb-flow]** 本会话无活跃 KB 链路。' : '**[kb-flow]** 当前无活跃 KB 链路。'); return 0; }
     const out = [`**[kb-flow]** ${instances.length} 条活跃 KB 链路（▸ = 本会话）`];
     for (const { session, name, state } of instances) {
       const mark = session === sanitize(sessionKey()) ? '▸' : ' ';

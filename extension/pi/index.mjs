@@ -3,6 +3,10 @@
  * @module skills-def/kb/extension/pi/index
  * 设计依据 skills-def/kb/docs/design/2026-06-16-kb-routing-hook-resync-injection.md
  *
+ * 除注入外还担两件（契约见 docs/architecture/injection-contract.md「另一条投递面：slash command」）：
+ *   ① slash 命令（交互态）：registerCommand 端 CC 的 /kb-* → /kb-status(flow list --mine) + /kb-on|off|trace-on|trace-off，直跑 x-kb 直印。
+ *   ② pi 会话键：session_start 注 KB_FLOW_SESSION=pi-<getSessionId()>（尊重外部值），令 flow 状态真按 pi 会话隔离（否则全塌 'default' 桶）。
+ *
  * 与 Claude adapter 同一份纯核心（../core/kb-debt-core.mjs）；差别只在「接 I/O」：
  *   Claude = 进程外子进程 + 解析 transcript jsonl；Pi = 进程内 extension + 直接拿 in-memory 事件/messages
  *
@@ -64,13 +68,20 @@ export default function kbRoutingHook(pi) {
   /** 本会话（extension 实例）是否已注过场景菜单：closure 标志，首个 context 注一次；新进程/resume 重开随之重注（同 CC SessionStart-on-resume）。 @type {boolean} */
   let menuInjected = false;
 
+  // pi 不给子进程注 session id（无 CLAUDE_CODE_SESSION_ID）→ flow 状态会全塌进 'default' 桶（多 pi 会话互相看到）。
+  // 工厂加载时捕获外部已设值：非空则一律尊重（用户显式指定优先），否则 session_start 用 pi 稳定 sessionId 注入。
+  const EXTERNAL_FLOW_SESSION = process.env.KB_FLOW_SESSION;
+
   dbg('extension loaded');
 
-  // —— 跨进程/resume 持久：session_start 时从持久化条目重建 state（pi -p 每次新进程，闭包不跨进程）——
+  // —— 跨进程/resume 持久：session_start 时重建 state + 注 KB_FLOW_SESSION（pi -p 每次新进程，闭包不跨进程）——
   pi.on('session_start', (event, ctx) => {
     try {
+      // pi 会话键：单进程内 bash 工具继承 process.env，模型跑的 flow start/next 与 /kb-status 读取同键 → 真·按 pi 会话隔离。
+      const sid = ctx && ctx.sessionManager && typeof ctx.sessionManager.getSessionId === 'function' ? ctx.sessionManager.getSessionId() : null;
+      if (!EXTERNAL_FLOW_SESSION && sid) process.env.KB_FLOW_SESSION = `pi-${sid}`;
       state = loadState(ctx);
-      dbg(`session_start reason=${event && event.reason} restored=${state ? JSON.stringify(state) : 'none'}`);
+      dbg(`session_start reason=${event && event.reason} flowSession=${process.env.KB_FLOW_SESSION || '(none)'} restored=${state ? JSON.stringify(state) : 'none'}`);
     } catch (e) { dbg('session_start ERR ' + (e && e.message)); }
   });
 
@@ -123,6 +134,71 @@ export default function kbRoutingHook(pi) {
       if (injected) return { messages: event.messages };
     } catch (e) { dbg('context ERR ' + (e && e.message)); }
   });
+
+  // —— slash 命令（交互态）：把 CC 的 /kb-* 端到 pi。registerCommand 直跑 x-kb 直印（零模型往返）。 ——
+  // 契约见 docs/architecture/injection-contract.md「另一条投递面」。headless pi -p 无 `/` 输入面，命令仅交互态可点；
+  // 老宿主可能无 registerCommand → guard 跳过（永不破环）。
+  if (typeof pi.registerCommand === 'function') {
+    for (const c of PI_COMMANDS) {
+      pi.registerCommand(c.name, {
+        description: c.desc,
+        handler: async (_args, ctx) => {
+          try {
+            const { ok, out } = runKbCli(c.argv);
+            notify(ctx, out || (ok ? '(无输出)' : '(命令失败)'), ok ? 'info' : 'error');
+          } catch (e) {
+            try { notify(ctx, `kb 命令异常：${e && e.message}`, 'error'); } catch { /* 永不破环 */ }
+          }
+        },
+      });
+    }
+  }
+}
+
+// —— slash 命令表 + x-kb 执行（供 registerCommand handler） ——
+
+/** pi slash 命令 → x-kb 子命令映射（端 CC 的 /kb:routing-status + /kb-on|off|trace-*）。 @type {{name:string,desc:string,argv:string[]}[]} */
+const PI_COMMANDS = [
+  { name: 'kb-status', desc: '本会话 KB 链路状态（x-kb flow list --mine）', argv: ['flow', 'list', '--mine'] },
+  { name: 'kb-on', desc: '开启 KB 路由总闸（cli.enable:true）', argv: ['enable'] },
+  { name: 'kb-off', desc: '关闭 KB 路由总闸（cli.enable:false）', argv: ['disable'] },
+  { name: 'kb-trace-on', desc: '开启召回 trace（每次召回追加 JSONL）', argv: ['trace-on'] },
+  { name: 'kb-trace-off', desc: '关闭召回 trace（回默认态）', argv: ['trace-off'] },
+];
+
+/**
+ * 解析 x-kb CLI 入口：优先本仓 cli/kb-cli.mjs / skills-def/kb/cli/kb-cli.mjs，退回全局 x-kb（Windows 走 shell）。
+ * @param {string} base - 工作目录（cwd）。
+ * @returns {{cmd:string, pre:string[], shell:boolean}}
+ */
+function resolveKbCli(base) {
+  const local = [
+    resolve(base, 'cli', 'kb-cli.mjs'),
+    resolve(base, 'skills-def', 'kb', 'cli', 'kb-cli.mjs'),
+  ].find((p) => existsSync(p));
+  return local
+    ? { cmd: process.execPath, pre: [local], shell: false }
+    : { cmd: 'x-kb', pre: [], shell: process.platform === 'win32' };
+}
+
+/**
+ * 跑一次 x-kb 子命令，收 stdout+stderr（trim）。
+ * 测试 seam：KB_CMD_STUB 置位 → 不 spawn、回显子命令（避免测试触真实副作用如 enable 写配置）。
+ * @param {string[]} argv - x-kb 子命令参数（如 ['flow','list','--mine'] / ['enable']）。
+ * @returns {{ok:boolean, out:string}}
+ */
+function runKbCli(argv) {
+  if (process.env.KB_CMD_STUB !== undefined) return { ok: true, out: `[stub] ${argv.join(' ')}` };
+  const base = process.cwd();
+  const { cmd, pre, shell } = resolveKbCli(base);
+  const r = spawnSync(cmd, [...pre, ...argv], { cwd: base, encoding: 'utf-8', timeout: 8000, shell });
+  const out = `${r.stdout || ''}${r.stderr || ''}`.trim();
+  return { ok: r.status === 0, out };
+}
+
+/** best-effort 通知（ctx.ui.notify 存在才调；调用点另有 try/catch 兜底永不破环）。 @param {any} ctx @param {string} text @param {'info'|'warning'|'error'} level @returns {void} */
+function notify(ctx, text, level) {
+  if (ctx && ctx.ui && typeof ctx.ui.notify === 'function') ctx.ui.notify(text, level);
 }
 
 /**
@@ -180,13 +256,8 @@ function fetchScenarios() {
     }
     const base = process.cwd();                    // pi 跑在仓库里，cwd = 仓根
     const env = { ...process.env, X_KB_SOURCE: 'hook', X_KB_EVENT: 'context' };
-    const localCli = [
-      resolve(base, 'cli', 'kb-cli.mjs'),
-      resolve(base, 'skills-def', 'kb', 'cli', 'kb-cli.mjs'),
-    ].find((p) => existsSync(p));
-    const r = localCli
-      ? spawnSync(process.execPath, [localCli, 'scenarios', '--json'], { cwd: base, encoding: 'utf-8', timeout: 8000, env })
-      : spawnSync('x-kb', ['scenarios', '--json'], { cwd: base, encoding: 'utf-8', timeout: 8000, env, shell: process.platform === 'win32' });
+    const { cmd, pre, shell } = resolveKbCli(base); // 与命令 handler 共用同一解析（cli/kb-cli.mjs → 全局 x-kb）
+    const r = spawnSync(cmd, [...pre, 'scenarios', '--json'], { cwd: base, encoding: 'utf-8', timeout: 8000, env, shell });
     if (r.status !== 0 || !r.stdout || !r.stdout.trim()) return null;
     const v = JSON.parse(r.stdout);
     return Array.isArray(v) && v.length > 0 ? v : null;

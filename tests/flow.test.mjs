@@ -258,6 +258,32 @@ try {
   ok('list 跨会话报数 + 当前节点 + ▸ 标本会话');
 } catch (e) { bad('list multi', e); }
 
+// 12b. list --mine 只列本会话链路（滤掉他会话噪声）：供 pi /kb-status 精准取本会话态
+try {
+  const dir = mkdtempSync(join(tmpdir(), 'kbflow-mine-'));
+  const envOf = (key) => ({ ...process.env, KB_FLOW_DIR: dir, KB_FLOW_SESSION: key });
+  run(['start', 'kb-recall:L3,kb-plan'], envOf('mineA'));
+  run(['start', 'kb-ext-deepwiki:E2,kb-plan'], envOf('otherB'));
+  const { stdout } = run(['list', '--mine'], envOf('mineA'));
+  assert.match(stdout, /mineA\/main/, 'list --mine 应含本会话 mineA/main');
+  assert.doesNotMatch(stdout, /otherB\/main/, 'list --mine 不应含他会话 otherB/main');
+  assert.match(stdout, /1 条活跃/, 'list --mine 只数本会话（1 条）');
+  rmSync(dir, { recursive: true, force: true });
+  ok('list --mine 只列本会话链路');
+} catch (e) { bad('list --mine', e); }
+
+// 12c. list --mine 本会话无链路 → 明说本会话空（不误报/泄露他会话）
+try {
+  const dir = mkdtempSync(join(tmpdir(), 'kbflow-mine0-'));
+  const envOf = (key) => ({ ...process.env, KB_FLOW_DIR: dir, KB_FLOW_SESSION: key });
+  run(['start', 'kb-recall,kb-plan'], envOf('otherOnly'));
+  const { stdout } = run(['list', '--mine'], envOf('meEmpty'));
+  assert.match(stdout, /本会话无活跃 KB 链路/, '本会话无链路应明说');
+  assert.doesNotMatch(stdout, /otherOnly/, 'list --mine 不应泄露他会话实例');
+  rmSync(dir, { recursive: true, force: true });
+  ok('list --mine 本会话空态明说');
+} catch (e) { bad('list --mine empty', e); }
+
 // 13. flow --chain 实例化 spike（websearch→plan）
 try {
   const { dir, session, env } = mkEnv();
