@@ -19,6 +19,18 @@
 - 优先用 `rg` 搜索文件和文本；优先使用非交互式命令。
 - 不在未说明的情况下做大规模重构、跨模块接口改写或批量重命名。
 - 不回退不是自己产生的改动，除非用户明确要求。
+- 根目录若存在 `AGENTS.local.md`（本地私有、不提交，见 `.gitignore`），视为本文件的本地覆盖层，优先级高于 `AGENTS.md`；上面的根目录规则发现已涵盖它，冲突处以 `AGENTS.local.md` 为准。
+
+
+## 搜索与文档感知
+
+- 搜索输出应包含执行的命令与命中路径/行号（`rg`/`fd` 优先，见「工作方式」）。
+- 规则文件发现命令优先级（遵「工作方式」启动约定：默认仅根目录 `--max-depth 0`、不递归下级；仅在需要跨边界排查时才去掉深度限制）：
+  - 首选：`rg --files --max-depth 0 -g 'AGENTS.md' -g 'AGENTS.*.md'`
+  - 备选：`fd -HI --max-depth 1 -g 'AGENTS*.md' .`
+  - 兜底：`find . -maxdepth 1 \( -type f -o -type l \) -name 'AGENTS*.md'`
+- 内容搜索示例：`rg -n "关键词" cli/`、`rg -n "关键词" skills-def/`。
+- 文件查找示例：`rg --files cli/ | rg "pattern"`（或 `fd "pattern" cli/`）。
 
 
 ## 本项目不维护下游信息（硬约束）
