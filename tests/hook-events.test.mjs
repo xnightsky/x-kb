@@ -26,12 +26,13 @@ try {
 
 try {
   const menu = [
-    { id: 'write-plan', signal: '用户要求写计划' },
-    { id: 'fix-bug', signal: '用户报告 bug' },
+    { id: 'write-plan', label: '用户要求写计划' },
+    { id: 'fix-bug', label: '用户报告 bug' },
   ];
   const text = renderScenarioMenu(menu);
   assert.match(text, /候选场景/);
-  assert.match(text, /write-plan.*用户要求写计划/);
+  assert.match(text, /write-plan: 用户要求写计划/, '渲染读 label 字段（非 signal）');
+  assert.match(text, /skills get core/, '自包含：内联消费说明书');
   const expected = wrapTag({ cmd: 'hook', kind: 'menu', body: text });
   const session = buildContextOutput('SessionStart', menu);
   assert.equal(session.hookSpecificOutput.hookEventName, 'SessionStart');
@@ -39,7 +40,7 @@ try {
   const prompt = buildContextOutput('UserPromptSubmit', menu);
   assert.equal(prompt.hookSpecificOutput.hookEventName, 'UserPromptSubmit');
   assert.equal(prompt.hookSpecificOutput.additionalContext, expected);
-  ok('菜单上下文输出使用事件专属 additionalContext');
+  ok('菜单渲染读 label + 自包含 + 事件专属 additionalContext');
 } catch (e) { bad('context output', e); }
 
 try {

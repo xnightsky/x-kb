@@ -6,8 +6,10 @@
  */
 
 import { wrapTag } from '../core/kb-tag.mjs';
+import { renderScenarioMenu } from '../core/kb-menu.mjs';
 
-const MAX_CONTEXT_CHARS = 9000;
+// renderScenarioMenu 已提到 core/kb-menu.mjs（CC/pi 共享渲染，见 docs/architecture/injection-contract.md）；此处再导出保持既有引用面。
+export { renderScenarioMenu };
 
 /**
  * 判断 Bash 命令是否在命令位置调用标准 x-kb flow next。
@@ -23,28 +25,10 @@ export function isFlowNextCommand(command) {
 }
 
 /**
- * 把 topology 场景菜单渲染成给模型的候选上下文。
- *
- * @param {{id: string, signal: string}[]} menu - CLI 返回的场景条目。
- * @returns {string} 不超过 9000 字符的陈述句菜单。
- */
-export function renderScenarioMenu(menu) {
-  const entries = Array.isArray(menu) ? menu : [];
-  const lines = entries
-    .filter((item) => item && typeof item.id === 'string' && typeof item.signal === 'string')
-    .map((item) => `- ${item.id}: ${item.signal}`);
-  const text = [
-    '事实：当前仓库提供以下候选场景。AI/调用方仍需结合用户意图自行选择；CLI 不替代选择。',
-    ...lines,
-  ].join('\n');
-  return text.slice(0, MAX_CONTEXT_CHARS);
-}
-
-/**
- * 构造 SessionStart 或 UserPromptSubmit 的结构化上下文输出。
+ * 构造场景菜单的结构化上下文输出（当前只在 SessionStart 调用；UserPromptSubmit 不再重注）。
  *
  * @param {'SessionStart'|'UserPromptSubmit'} eventName - Claude hook 事件名。
- * @param {{id: string, signal: string}[]} menu - 场景菜单。
+ * @param {{id: string, label: string}[]} menu - 场景菜单。
  * @returns {{hookSpecificOutput: {hookEventName: string, additionalContext: string}}} Hook JSON。
  */
 export function buildContextOutput(eventName, menu) {

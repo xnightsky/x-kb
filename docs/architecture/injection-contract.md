@@ -84,17 +84,17 @@ async emitContext(messages) {
 ```
 
 - **契约口径：handler 返回 `{ messages }`。** pi 用返回值更新 `currentMessages` 并送 provider。
-- 原地 `event.messages.push()` 现在**也生效**（`event.messages` 别名 `currentMessages`、无返回时保留被改的引用），但那是「碰巧别名成立」——**pi 若改成给每 handler 发独立副本即哑火。故本项目注入一律用返回式，不赌别名。**
+- 原地 `event.messages.push()` **已生效**（`event.messages` 别名 `currentMessages`、无返回时保留被改的引用；mock 测试亦守此）；本项目 **`push` + `return` 双保险**——push 满足现行行为与测试，`return { messages }` 兼顾官方 `ContextEventResult` 契约，不赌单一路径。
 - handler 抛错被 `emitContext` 吞掉（`emitError`），不破 agent loop。
 
 ## 契约不变量（两 adapter 都必须守）
 
-1. **`menu` = 每会话一份·会话开始**，两 adapter 一致；**不得每回合重注**。CC 用 `SessionStart`；pi 用**首个 `context`**（本会话未注过、无 pending staleness 时，注一次并持久化标志，`--continue`/resume 不重注）。
+1. **`menu` = 每会话一份·会话开始**，两 adapter 一致；**不得每回合重注**。CC 用 `SessionStart`；pi 用**首个 `context`**（本会话未注过时注一次，closure 标志守之）。resume / 新进程重开随之重注一份——与 CC `SessionStart`（reason=resume 亦 fire）「每会话 boot 一次」同口径。
 2. **`menu` 数据取自 `x-kb scenarios --json`（字段 `{id, label}`），渲染读 `label`**；**一个共享纯函数**（`core/kb-menu.mjs`）两 adapter 同用，不各写各的。
 3. **`menu` 载荷「自包含」，两 adapter 一致**：除场景清单外内联一行消费说明书（`先 x-kb skills get core 看用法总纲，再 x-kb scenario <id> 展开`）。依据 boundary doc「hooks 不依赖 skill」——注入的菜单必须**脱离 x-kb Skill 也自明可用**（pi 无 skill 层，claude 的 Skill 只是冗余强化）。
 4. **`menu` 注入带 `X_KB_SOURCE=hook`** → recall-trace 记 `source:hook`（观测归因，与 CC 对齐）。
 5. **归属 tag**：整段套 `<x-kb cmd=hook|pi kind=menu|staleness|nudge>…</x-kb>`（cmd 标 adapter，kind 标类别）；additionalContext ≤ 10,000 字符、陈述句不可命令式。
-6. **pi 注入用返回式**（`return { messages }`），不依赖原地 push 的别名（见 emitContext）。
+6. **pi 注入 `push` + `return` 双保险**：`emitContext` 里 `event.messages` 别名被返回的 `currentMessages`，原地 `push` 已生效（mock 测试亦守此）；同时 `return { messages: event.messages }` 兼顾官方 `ContextEventResult` 契约，不赌单一路径。
 7. **恒不破环**：任何异常吞掉、不阻塞会话（CC 恒 exit 0；pi 吞错不破 agent loop）。
 
 ## kind × adapter 对齐矩阵
@@ -116,7 +116,7 @@ async emitContext(messages) {
 
 1. 修 `renderScenarioMenu`：`signal` → `label`（对齐 CLI 真实输出），同步改 `hook-events.test.mjs` 夹具。
 2. `renderScenarioMenu` 提到 `core/kb-menu.mjs`（纯函数），CC / pi 两 adapter 同 import；载荷加自包含消费说明书。
-3. pi `context`：首个 fire 注入 `menu`（返回式、持久化 `menuInjected` 标志、带 `X_KB_SOURCE=hook`）。
+3. pi `context`：首个 fire 注入 `menu`（push+return 双保险、closure `menuInjected` 标志、带 `X_KB_SOURCE=hook`；resume 重开重注）。
 4. CC：删 `UserPromptSubmit` 的 `menu` 注入，只留 `SessionStart`。
 
 ## 血缘

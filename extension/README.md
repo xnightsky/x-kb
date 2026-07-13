@@ -66,7 +66,7 @@ pi -p -e extension/pi/index.mjs "你的提示词"
 
 你照常在 harness 里干活，本件在后台累加「路由债」，到点把再同步提醒注入模型。要点：
 
-1. **候选菜单**：`SessionStart` 与 `UserPromptSubmit` 从外侧 topology 读取 `id + signal` 并注入上下文；菜单只供 AI/调用方选择，不由 CLI 自动路由。
+1. **候选菜单**：会话开始注一份候选场景菜单（会话级、只一次，同 skills list）——CC 侧走 `SessionStart`，pi 侧走首个 `context`（进程内）；从外侧 topology 读 `id + label`，载荷**自包含**（内联「先 `x-kb skills get core` 再 `x-kb scenario <id>`」消费说明书）。菜单只供 AI/调用方选择，不由 CLI 自动路由。契约见 [`docs/architecture/injection-contract.md`](../docs/architecture/injection-contract.md)。
 2. **flow 硬闸**：当前节点为 `gate:true + enforce:hook` 时，先运行 `x-kb run-node <node> --on <instance>`。成功后凭据写入当前 flow 节点；未通过时 `PreToolUse(Bash)` deny 标准 `x-kb flow next`。
 3. **有限阻断**：硬闸不拦诊断、修复、重跑 gate、`flow status`、`flow abort` 或其他业务工具，避免全局锁死。它保护标准 flow 推进，不承诺抵御恶意篡改状态文件。
 4. **路由债提醒**：Stop 侧先 arm，再按上下文体量累加；达到阈值或实例停滞时注入陈述句提醒。

@@ -44,9 +44,11 @@
 
 import { tmpdir } from 'node:os';
 import { resolve, dirname } from 'node:path';
-import { appendFileSync, mkdirSync } from 'node:fs';
+import { appendFileSync, mkdirSync, existsSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { evaluateKbDebt, KB_MARKER_RE, isKbDoctorCommand, isKbSkillPath } from '../core/kb-debt-core.mjs';
 import { wrapTag } from '../core/kb-tag.mjs';
+import { renderScenarioMenu } from '../core/kb-menu.mjs';
 
 const MAX_INJECT_CHARS = 9000;       // 与 CC 侧对齐的注入体量上限
 const STATE_ENTRY_TYPE = 'kb-debt';  // appendEntry 的 customType（持久化键）
@@ -59,6 +61,8 @@ const STATE_ENTRY_TYPE = 'kb-debt';  // appendEntry 的 customType（持久化�
 export default function kbRoutingHook(pi) {
   /** 本会话债状态（含 state.pending=待注入提醒；经 appendEntry 持久化，跨 --continue/resume 线程化）。 @type {object|null} */
   let state = null;
+  /** 本会话（extension 实例）是否已注过场景菜单：closure 标志，首个 context 注一次；新进程/resume 重开随之重注（同 CC SessionStart-on-resume）。 @type {boolean} */
+  let menuInjected = false;
 
   dbg('extension loaded');
 
@@ -84,21 +88,39 @@ export default function kbRoutingHook(pi) {
     } catch (e) { dbg('agent_end ERR ' + (e && e.message)); }
   });
 
-  // —— 注入点：下一次 LLM 调用前，把 state.pending 提醒塞进可改的 messages 数组（注一次即清并持久化清除）——
+  // —— 注入点：下一次 LLM 调用前，把菜单（首轮）/ 债 staleness（pending）塞进可改的 messages 数组 ——
+  // 契约见 docs/architecture/injection-contract.md：menu=会话开始一次（会话级、同 skills list）；staleness=回合级越阈才发。
   pi.on('context', (event) => {
-    if (!state || !state.pending || !event || !Array.isArray(event.messages)) return;
+    if (!event || !Array.isArray(event.messages)) return;
     try {
-      const lvl = state.pending.level;
-      // 整段套 <x-kb cmd=pi kind=staleness> 归属边界，再进 <system-reminder>（模型识别约定、不当成用户原话）
-      const inner = wrapTag({ cmd: 'pi', kind: 'staleness', body: renderInjection(state.pending) });
-      // pi 消息形态：{role, content:[{type:'text',text}]}
-      event.messages.push({
-        role: 'user',
-        content: [{ type: 'text', text: `<system-reminder>${inner}</system-reminder>` }],
-      });
-      state.pending = null;     // 注一次即清
-      persist(pi, state);       // 持久化清除，避免下次 --continue 重复注入
-      dbg(`context: injected L${lvl}`);
+      let injected = false;
+
+      // ① 首轮场景菜单：本会话未注过 → 取一次场景（成败都置标志、不每轮重 spawn），成功即注一份自包含菜单
+      if (!menuInjected) {
+        menuInjected = true;
+        const scenarios = fetchScenarios();
+        if (scenarios) {
+          const inner = wrapTag({ cmd: 'pi', kind: 'menu', body: renderScenarioMenu(scenarios) });
+          event.messages.push({ role: 'user', content: [{ type: 'text', text: `<system-reminder>${inner}</system-reminder>` }] });
+          injected = true;
+          dbg('context: injected menu');
+        }
+      }
+
+      // ② 路由债 staleness：有 pending 就注一条（注一次即清并持久化清除，避免 --continue 重复注入）
+      if (state && state.pending) {
+        const lvl = state.pending.level;
+        // 整段套 <x-kb cmd=pi kind=staleness> 归属边界，再进 <system-reminder>（模型识别约定、不当成用户原话）
+        const inner = wrapTag({ cmd: 'pi', kind: 'staleness', body: renderInjection(state.pending) });
+        event.messages.push({ role: 'user', content: [{ type: 'text', text: `<system-reminder>${inner}</system-reminder>` }] });
+        state.pending = null;
+        persist(pi, state);
+        injected = true;
+        dbg(`context: injected L${lvl}`);
+      }
+
+      // push + return 双保险：emitContext 里 event.messages 别名被返回的 currentMessages，push 已生效；return 兼顾官方 ContextEventResult 契约。
+      if (injected) return { messages: event.messages };
     } catch (e) { dbg('context ERR ' + (e && e.message)); }
   });
 }
@@ -139,6 +161,36 @@ function renderInjection(injection) {
     '若接下来要依赖仓库的规则/计划/决策/路由，建议先再入 kb-routing 同步当前状态';
   const tail = injection.level >= 2 ? '（已多次提示仍未同步，强烈建议先同步再继续）。' : '。';
   return clip(base + tail, MAX_INJECT_CHARS);
+}
+
+/**
+ * 取候选场景菜单数据（供首轮 menu 注入）：优先本仓 CLI（cli/kb-cli.mjs / skills-def/kb/cli/kb-cli.mjs），退回全局 x-kb。
+ * spawn 时带 X_KB_SOURCE=hook + X_KB_EVENT=context，供 recall-trace 记 source:hook（被动注入归因，与 CC 对齐）。
+ * 测试 seam：KB_MENU_SCENARIOS 给定 JSON 直接用、跳过 spawn（空数组/坏 JSON → null）。
+ * 任何失败/异常 → null（调用方降级为不注入，永不破环）。
+ *
+ * @returns {{id:string,label:string}[]|null}
+ */
+function fetchScenarios() {
+  try {
+    const stub = process.env.KB_MENU_SCENARIOS;   // 测试 seam：直接给场景 JSON，绕开 spawn
+    if (stub !== undefined) {
+      const v = JSON.parse(stub);
+      return Array.isArray(v) && v.length > 0 ? v : null;
+    }
+    const base = process.cwd();                    // pi 跑在仓库里，cwd = 仓根
+    const env = { ...process.env, X_KB_SOURCE: 'hook', X_KB_EVENT: 'context' };
+    const localCli = [
+      resolve(base, 'cli', 'kb-cli.mjs'),
+      resolve(base, 'skills-def', 'kb', 'cli', 'kb-cli.mjs'),
+    ].find((p) => existsSync(p));
+    const r = localCli
+      ? spawnSync(process.execPath, [localCli, 'scenarios', '--json'], { cwd: base, encoding: 'utf-8', timeout: 8000, env })
+      : spawnSync('x-kb', ['scenarios', '--json'], { cwd: base, encoding: 'utf-8', timeout: 8000, env, shell: process.platform === 'win32' });
+    if (r.status !== 0 || !r.stdout || !r.stdout.trim()) return null;
+    const v = JSON.parse(r.stdout);
+    return Array.isArray(v) && v.length > 0 ? v : null;
+  } catch { return null; }
 }
 
 // —— 持久化（appendEntry / getEntries）——

@@ -35,8 +35,8 @@ writeFileSync(fakeCli, `
 const command = process.argv[2];
 if (command === 'scenarios') {
   console.log(JSON.stringify([
-    { id: 'write-plan', signal: '用户要求写计划' },
-    { id: 'fix-bug', signal: '用户报告 bug' },
+    { id: 'write-plan', label: '用户要求写计划' },
+    { id: 'fix-bug', label: '用户报告 bug' },
   ]));
 } else if (command === 'attention') {
   const mode = process.env.FAKE_ATTENTION_MODE || 'menu';
@@ -175,10 +175,10 @@ try {
   const session = runEvent('SessionStart', { source: 'startup' });
   assert.equal(session.hookSpecificOutput.hookEventName, 'SessionStart');
   assert.match(session.hookSpecificOutput.additionalContext, /write-plan/);
-  const prompt = runEvent('UserPromptSubmit', { prompt: '继续' });
-  assert.equal(prompt.hookSpecificOutput.hookEventName, 'UserPromptSubmit');
-  assert.match(prompt.hookSpecificOutput.additionalContext, /fix-bug/);
-  ok('SessionStart 与 UserPromptSubmit 注入候选场景菜单');
+  assert.match(session.hookSpecificOutput.additionalContext, /skills get core/, '菜单自包含消费说明书');
+  // 菜单=会话级一份（同 skills list）：UserPromptSubmit 不再重注（会话开始已注过）
+  assert.equal(runEvent('UserPromptSubmit', { prompt: '继续' }), null, 'UserPromptSubmit 不再重注场景菜单');
+  ok('SessionStart 注入候选场景菜单；UserPromptSubmit 不重注');
 } catch (e) { bad('menu event injection', e); }
 
 try {
@@ -204,11 +204,13 @@ try {
 
 try {
   const config = JSON.parse(readFileSync(hooksConfig, 'utf-8')).hooks;
-  for (const eventName of ['Stop', 'SessionStart', 'UserPromptSubmit', 'PreToolUse']) {
+  for (const eventName of ['Stop', 'SessionStart', 'PreToolUse']) {
     assert.ok(Array.isArray(config[eventName]) && config[eventName].length > 0, `${eventName} 应已注册`);
   }
   assert.equal(config.PreToolUse[0].matcher, 'Bash');
-  ok('Claude hooks 注册 Stop/menu/PreToolUse 四事件');
+  // 菜单=会话开始一份（同 skills list）：UserPromptSubmit 不再注册（不每轮重注菜单）
+  assert.equal(config.UserPromptSubmit, undefined, 'UserPromptSubmit 已从 hooks 注销（不再重注菜单）');
+  ok('Claude hooks 注册 SessionStart/PreToolUse/Stop 三事件（UPS 已去）');
 } catch (e) { bad('hooks registration', e); }
 
 rmSync(workDir, { recursive: true, force: true });

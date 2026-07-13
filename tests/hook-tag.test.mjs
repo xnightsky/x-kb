@@ -17,7 +17,7 @@ test('wrapTag 属性转义', () => {
 
 // ---- CC 菜单注入包裹 ----
 test('buildContextOutput 菜单被 <x-kb cmd=hook kind=menu> 包裹', () => {
-  const menu = [{ id: 'fix-bug', signal: '用户报告 bug' }];
+  const menu = [{ id: 'fix-bug', label: '用户报告 bug' }];
   const out = buildContextOutput('SessionStart', menu).hookSpecificOutput.additionalContext;
   assert.match(out, /^<x-kb cmd="hook" kind="menu" v="1">\n/);
   assert.match(out, /\n<\/x-kb>$/);

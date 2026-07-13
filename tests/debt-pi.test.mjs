@@ -22,6 +22,7 @@ const workDir = mkdtempSync(join(tmpdir(), 'kbdebt-pi-'));
 process.env.KB_DEBT_THRESHOLDS = '500,1500';
 process.env.KB_DEBT_LOG = join(workDir, 'pi-inject.log');
 delete process.env.KB_DEBT_DEBUG;
+process.env.KB_MENU_SCENARIOS = '[]'; // 默认关菜单注入（空场景→null）：staleness 测试不受菜单干扰；菜单测试内临时置真实场景
 
 const { default: kbRoutingHook } = await import('../extension/pi/index.mjs');
 
@@ -140,6 +141,27 @@ try {
   assert.equal(s.reminderLevel, 1, '重建后漂移直接 L1（未因丢 arm 而重新休眠）');
   ok('appendEntry 持久化跨实例重建');
 } catch (e) { bad('persistence', e); }
+
+// 6. 首轮菜单注入：首个 context 注一份自包含菜单（<x-kb cmd=pi kind=menu>），再次 context 不重注
+try {
+  const entries = [];
+  const { pi, ctx, handlers } = makePi(entries);
+  kbRoutingHook(pi);
+  handlers.session_start({ type: 'session_start', reason: 'startup' }, ctx);
+  process.env.KB_MENU_SCENARIOS = JSON.stringify([{ id: 'frontend-unit-test', label: '前端写单元测试' }]);
+  const ev = { type: 'context', messages: [userMsg('hi')] };
+  const ret = handlers.context(ev, ctx);
+  process.env.KB_MENU_SCENARIOS = '[]'; // 复位，别影响后续
+  assert.equal(ev.messages.length, 2, '首个 context 注入菜单（messages +1）');
+  const injected = ev.messages[1].content[0].text;
+  assert.match(injected, /<x-kb cmd="pi" kind="menu" v="1">/, '菜单被 <x-kb cmd=pi kind=menu> 包裹');
+  assert.match(injected, /frontend-unit-test: 前端写单元测试/, '含场景清单（读 label）');
+  assert.match(injected, /skills get core/, '自包含消费说明书');
+  assert.ok(ret && Array.isArray(ret.messages), 'context 返回 {messages}（push+return 双保险）');
+  handlers.context(ev, ctx); // 再次 context 不应再注菜单
+  assert.equal(ev.messages.length, 2, '菜单每会话一次，不重注');
+  ok('首轮菜单注入（自包含 + 每会话一次）');
+} catch (e) { bad('menu inject', e); }
 
 rmSync(workDir, { recursive: true, force: true });
 console.log(`\ndebt-pi test: ${pass} ok, ${fail} failed`);

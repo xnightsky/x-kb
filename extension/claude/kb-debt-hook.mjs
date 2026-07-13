@@ -5,7 +5,7 @@
  *
  * ── 它在 Claude Code 里怎么接进交互流程 ──────────────────────────────────
  *
- *   SessionStart / UserPromptSubmit 注入候选场景菜单；AI/调用方仍负责选择。
+ *   SessionStart 注入候选场景菜单（会话级、一次，同 skills list）；AI/调用方仍负责选择。
  *   PreToolUse(Bash) 只在未通过 hook gate 时阻止标准 flow next，不拦诊断、修复或其它工具。
  *   Stop 在回合末检查路由债与停滞实例，延续既有状态落盘协议。
  *
@@ -88,7 +88,7 @@ function main() {
     const eventName = payload.hook_event_name || 'Stop';
     HOOK_EVENT = eventName;                      // 供 spawn 助手给召回 CLI 子进程打 X_KB_SOURCE=hook / X_KB_EVENT
 
-    if (eventName === 'SessionStart' || eventName === 'UserPromptSubmit') {
+    if (eventName === 'SessionStart') {           // 菜单只在会话开始注一次（会话级事实，同 skills list）；UPS 不再重注
       const menu = runKbCliJson(payload.cwd, ['scenarios', '--json'], payload.session_id);
       if (Array.isArray(menu) && menu.length > 0) {
         process.stdout.write(JSON.stringify(buildContextOutput(eventName, menu)));
