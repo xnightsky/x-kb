@@ -4,6 +4,7 @@ node_modules/
 npm-debug.log*
 pnpm-debug.log*
 
+
 # ============ 本机运行时/临时产物（每机一份，永不入 git） ============
 .tmp/
 data/
@@ -21,7 +22,12 @@ data/
 
 
 
-# =========== AI ============
+# ============ IDE ============
+.vscode/
+
+
+
+# ============ AI ============
 AGENTS.local.md
 .claude/settings.json
 .claude/settings.local.json
@@ -29,7 +35,7 @@ AGENTS.local.md
 .claude/scheduled_tasks.json
 .agents/skills/
 .pi/
-.pi-lens/
+.pi-*/
 skills-lock.json
 
 # SDD 进度账本/评审包（本地 scratch）
