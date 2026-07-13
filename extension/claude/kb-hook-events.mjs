@@ -5,6 +5,8 @@
  * @module extension/claude/kb-hook-events
  */
 
+import { wrapTag } from '../core/kb-tag.mjs';
+
 const MAX_CONTEXT_CHARS = 9000;
 
 /**
@@ -49,7 +51,7 @@ export function buildContextOutput(eventName, menu) {
   return {
     hookSpecificOutput: {
       hookEventName: eventName,
-      additionalContext: renderScenarioMenu(menu),
+      additionalContext: wrapTag({ cmd: 'hook', kind: 'menu', body: renderScenarioMenu(menu) }),
     },
   };
 }

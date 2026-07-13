@@ -7,6 +7,7 @@ import {
   isFlowNextCommand,
   renderScenarioMenu,
 } from '../extension/claude/kb-hook-events.mjs';
+import { wrapTag } from '../extension/core/kb-tag.mjs';
 
 let pass = 0;
 let fail = 0;
@@ -31,12 +32,13 @@ try {
   const text = renderScenarioMenu(menu);
   assert.match(text, /候选场景/);
   assert.match(text, /write-plan.*用户要求写计划/);
+  const expected = wrapTag({ cmd: 'hook', kind: 'menu', body: text });
   const session = buildContextOutput('SessionStart', menu);
   assert.equal(session.hookSpecificOutput.hookEventName, 'SessionStart');
-  assert.equal(session.hookSpecificOutput.additionalContext, text);
+  assert.equal(session.hookSpecificOutput.additionalContext, expected);
   const prompt = buildContextOutput('UserPromptSubmit', menu);
   assert.equal(prompt.hookSpecificOutput.hookEventName, 'UserPromptSubmit');
-  assert.equal(prompt.hookSpecificOutput.additionalContext, text);
+  assert.equal(prompt.hookSpecificOutput.additionalContext, expected);
   ok('菜单上下文输出使用事件专属 additionalContext');
 } catch (e) { bad('context output', e); }
 
