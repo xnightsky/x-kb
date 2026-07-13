@@ -166,5 +166,26 @@ test('chains --format raw 与默认逐字节相同（回归锁）', () => {
   assert.equal(raw.stdout, def.stdout);
 });
 
+// ---- skills tag ----
+test('skills list --format tag：kind=menu', () => {
+  const r = runCli(['skills', 'list', '--format', 'tag']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^<x-kb cmd="skills" kind="menu" v="1">\n/);
+  assert.match(r.stdout, /core\t/);
+});
+
+test('skills get core --format tag：kind=disclose 带 id=core', () => {
+  const r = runCli(['skills', 'get', 'core', '--format', 'tag']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^<x-kb cmd="skills" id="core" kind="disclose" v="1">\n/);
+  assert.match(r.stdout, /动词全集/); // 正文逐字
+});
+
+test('skills get core --format raw 与默认逐字节相同（回归锁）', () => {
+  const def = runCli(['skills', 'get', 'core']);
+  const raw = runCli(['skills', 'get', 'core', '--format', 'raw']);
+  assert.equal(raw.stdout, def.stdout);
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);

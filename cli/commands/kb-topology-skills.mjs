@@ -13,6 +13,7 @@ import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
+import { wrapTag } from '../lib/kb-format.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_SKILLS_DATA_DIR = resolve(__dirname, '../..', 'skills-data');
@@ -61,7 +62,8 @@ export function listSkillTopics(dir = DEFAULT_SKILLS_DATA_DIR) {
  * @returns {number} 退出码
  */
 export function runSkillsCli(args, opts = {}) {
-  const wantJson = opts.wantJson ?? false;
+  const format = opts.format ?? (opts.wantJson ? 'json' : 'raw');
+  const wantJson = format === 'json';
   const dir = opts.skillsDataDir ?? DEFAULT_SKILLS_DATA_DIR;
   const positional = args.filter((a) => !a.startsWith('--'));
   const sub = positional[0];
@@ -71,9 +73,14 @@ export function runSkillsCli(args, opts = {}) {
     const topics = listSkillTopics(dir);
     if (wantJson) {
       console.log(JSON.stringify(topics.map(({ id, description }) => ({ id, description })), null, 2));
-    } else {
-      for (const t of topics) console.log(`${t.id}\t${t.description}`);
+      return 0;
     }
+    if (format === 'tag') {
+      const body = topics.map((t) => `${t.id}\t${t.description}`).join('\n');
+      console.log(wrapTag({ cmd: 'skills', kind: 'menu', body }));
+      return 0;
+    }
+    for (const t of topics) console.log(`${t.id}\t${t.description}`);
     return 0;
   }
 
@@ -97,9 +104,10 @@ export function runSkillsCli(args, opts = {}) {
     const { front, body } = parseSkillDoc(readFileSync(topic.path, 'utf-8'));
     if (wantJson) {
       console.log(JSON.stringify({ id: topic.id, description: front.description ?? '', body: body.trimEnd() }, null, 2));
-    } else {
-      console.log(body.trimEnd());
+      return 0;
     }
+    const out = body.trimEnd();
+    console.log(format === 'tag' ? wrapTag({ cmd: 'skills', id: topic.id, kind: 'disclose', body: out }) : out);
     return 0;
   }
 
