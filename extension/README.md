@@ -29,9 +29,11 @@ extension/
 
 ### Claude Code（CC 插件，需 `claude` CLI）
 
+> `./extension` 仅在 **CWD = x-kb 仓根**时成立（`--scope project` 绑当前目录）。装进**别的仓**：先 `cd /path/to/x-kb && XKB=$(pwd)`，再 `cd 目标仓`，把 `./extension` 换成 `"$XKB/extension"`。
+
 ```bash
-# 装（项目级；setup-skills 已自动做这步）
-claude plugin marketplace add ./extension --scope project
+# 装（项目级；setup-skills 在 x-kb 仓根已自动做这步）
+claude plugin marketplace add ./extension --scope project     # 别的仓：改用 "$XKB/extension"
 claude plugin install kb@x-kb --scope project
 
 # 关 / 开 / 卸
@@ -48,10 +50,10 @@ claude plugin disable kb@x-kb && claude plugin install kb@x-kb --scope project
 ### pi CLI（Pi extension）
 
 ```bash
-# 装（项目级 → .pi/settings.json）
+# 装（项目级 → .pi/settings.json；别的仓同样改用 "$XKB/extension"）
 pi install ./extension -l
 
-# 卸
+# 卸（路径与装时一致；别的仓用 "$XKB/extension"）
 pi remove ./extension -l
 
 # 临时加载（不安装、单次会话）
