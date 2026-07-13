@@ -9,6 +9,7 @@
 
 import { loadTopology, getRouterId, isKbEnabled, getEnabledScenarios } from '../lib/kb-topology.mjs';
 import { resolveChainTemplate } from '../domain/kb-topology-resolve.mjs';
+import { wrapTag } from '../lib/kb-format.mjs';
 
 /** 非短路型（13 路由场景）过滤：菜单/详情只关心可路由场景，短路型走 L0 短路面另计。
  * 先经 getEnabledScenarios 剔除 per-scenario enable:false 的场景。
@@ -25,7 +26,8 @@ function getRoutedScenarios(topology) {
  * @returns {number} 退出码
  */
 export function runScenariosCli(args, opts = {}) {
-  const wantJson = opts.wantJson ?? false;
+  const format = opts.format ?? (opts.wantJson ? 'json' : 'raw');
+  const wantJson = format === 'json';
   const loaded = loadTopology(opts.topologyPath);
   if (!loaded.ok || !loaded.data) {
     if (wantJson) {
@@ -49,6 +51,11 @@ export function runScenariosCli(args, opts = {}) {
     return 0;
   }
 
+  if (format === 'tag') {
+    const body = scenarios.map((s) => `${s.id}\t${s.label}`).join('\n');
+    console.log(wrapTag({ cmd: 'scenarios', kind: 'menu', body }));
+    return 0;
+  }
   for (const s of scenarios) {
     console.log(`${s.id}\t${s.label}`);
   }
@@ -63,7 +70,8 @@ export function runScenariosCli(args, opts = {}) {
  * @returns {number} 退出码
  */
 export function runScenarioCli(args, opts = {}) {
-  const wantJson = opts.wantJson ?? false;
+  const format = opts.format ?? (opts.wantJson ? 'json' : 'raw');
+  const wantJson = format === 'json';
   const wantPrint = args.includes('--print');
   const loaded = loadTopology(opts.topologyPath);
   if (!loaded.ok || !loaded.data) {
@@ -123,7 +131,28 @@ export function runScenarioCli(args, opts = {}) {
     return 0;
   }
 
-  // 人类可读
+  // steer 反向提示块：DRY——tag steer 分支与 raw --print 共用。
+  const steerLines = chainInfo
+    .map((c, i) => `  ${i + 1}. ${c.id}  [${c.kind} · ${c.mode}]`)
+    .join('\n');
+  const steerBlock = `**[${getRouterId(loaded.data)}]** 场景「${scenario.id}」编排链如下，请逐跳执行：\n${steerLines}\n请打印以上链节并继续。`;
+
+  if (format === 'tag') {
+    if (wantPrint) {
+      console.log(wrapTag({ cmd: 'scenario', id: scenario.id, kind: 'steer', body: steerBlock }));
+    } else {
+      const detail = [
+        `场景: ${scenario.id}`,
+        `标签: ${scenario.label ?? '—'}`,
+        `编排链 (${chainInfo.length} 跳):`,
+        ...chainInfo.map((c, i) => `  ${i + 1}. ${c.id}  [${c.kind} · ${c.mode}]`),
+      ].join('\n');
+      console.log(wrapTag({ cmd: 'scenario', id: scenario.id, kind: 'disclose', body: detail }));
+    }
+    return 0;
+  }
+
+  // 人类可读（raw，逐字保持原行为）
   console.log(`场景: ${scenario.id}`);
   console.log(`标签: ${scenario.label ?? '—'}`);
   console.log(`编排链 (${chainInfo.length} 跳):`);
@@ -133,11 +162,7 @@ export function runScenarioCli(args, opts = {}) {
   }
 
   if (wantPrint) {
-    // steer 模式：包裹成反向提示
-    const lines = chainInfo.map((c, i) =>
-      `  ${i + 1}. ${c.id}  [${c.kind} · ${c.mode}]`
-    ).join('\n');
-    console.log(`\n**[${getRouterId(loaded.data)}]** 场景「${scenario.id}」编排链如下，请逐跳执行：\n${lines}\n请打印以上链节并继续。`);
+    console.log(`\n${steerBlock}`);
   }
 
   return 0;

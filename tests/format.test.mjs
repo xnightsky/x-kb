@@ -119,5 +119,38 @@ test('CLI 非披露 verb 对 --format tag 报错（validate）', () => {
   assert.match(r.stderr, /不支持|tag/);
 });
 
+// ---- scenarios / scenario tag ----
+test('scenarios --format tag：<x-kb cmd=scenarios kind=menu> 包裹菜单', () => {
+  const r = runCli(['scenarios', '--format', 'tag']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^<x-kb cmd="scenarios" kind="menu" v="1">\n/);
+  assert.match(r.stdout, /\n<\/x-kb>\n?$/);
+  assert.match(r.stdout, /fix-bug\t/); // body 逐字含菜单行
+});
+
+test('scenario <id> --format tag：kind=disclose 带 id', () => {
+  const r = runCli(['scenario', 'fix-bug', '--format', 'tag']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^<x-kb cmd="scenario" id="fix-bug" kind="disclose" v="1">\n/);
+  assert.match(r.stdout, /场景: fix-bug/);
+});
+
+test('scenario <id> --print --format tag：kind=steer，body 为反向提示', () => {
+  const r = runCli(['scenario', 'fix-bug', '--print', '--format', 'tag']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^<x-kb cmd="scenario" id="fix-bug" kind="steer" v="1">\n/);
+  assert.match(r.stdout, /请打印以上链节并继续。/);
+  assert.doesNotMatch(r.stdout, /场景: fix-bug/); // steer 只含反向提示，不含人读详情
+});
+
+test('scenario --format raw 与默认逐字节相同（回归锁）', () => {
+  const def = runCli(['scenario', 'fix-bug']);
+  const raw = runCli(['scenario', 'fix-bug', '--format', 'raw']);
+  assert.equal(raw.stdout, def.stdout);
+  const defP = runCli(['scenario', 'fix-bug', '--print']);
+  const rawP = runCli(['scenario', 'fix-bug', '--print', '--format', 'raw']);
+  assert.equal(rawP.stdout, defP.stdout);
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);
