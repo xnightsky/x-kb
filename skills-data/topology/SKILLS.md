@@ -1,0 +1,52 @@
+---
+name: topology
+description: 怎么维护 .kb-topology.yaml——手动起底 + edit + 备份规则
+---
+
+# 怎么维护 `.kb-topology.yaml`
+
+## 三文件模型
+
+| 文件 | 角色 | 入 git |
+|---|---|---|
+| `.kb-topology.base.yaml` | 基础生产真相源（成员/链谱/场景/闸门全枚举） | 是 |
+| `.kb-topology.example.yaml` | 提交模板（`extends: base` + 增量演示） | 是 |
+| `.kb-topology.yaml` | **运行时实体**（每机一份，靠 `extends` 继承 base） | **否**（默认 gitignored） |
+
+加载优先级：**`X_KB_DIR` 指定目录下的 `.kb-topology.yaml`（存在则）** > 宿主根 `.kb-topology.yaml` > `.kb-topology.example.yaml`。`X_KB_DIR` 是「配置放哪」的**目录级**覆盖（相对路径按宿主根解析），写动词的默认落盘目标 `topologyPath` 也随它走。
+
+## 起底（手动，无 init 动词）
+
+运行时文件由人工/AI 手动起底——没有 `kb-cli init` 动词。**注意 `X_KB_DIR`**：设了就落在该目录下，否则落宿主根。
+
+```bash
+# 默认（未设 X_KB_DIR）
+cp .kb-topology.example.yaml .kb-topology.yaml
+# 或：设了 X_KB_DIR 时落在该目录下
+cp .kb-topology.example.yaml "$X_KB_DIR/.kb-topology.yaml"
+
+node cli/kb-cli.mjs validate    # 起底后手动校验一次（validate 读同一 X_KB_DIR 覆盖，无需额外参数）
+```
+
+之后按需在运行时文件里增量加业务节点/链谱（`extends` 会把 base 合并进来，运行时文件只写增量即可）。
+
+## 编辑（edit）
+
+优先用动词改，别手撸 YAML（动词自带文档级编辑、保留注释、自动 validate + render）：
+
+- `kb-cli chain <add|edit|rm> ...` — 链谱模板。
+- `kb-cli node <add|edit|rm> ...` — 节点模板。
+- `kb-cli enable` / `kb-cli disable` — 路由总闸 `cli.enable`。
+
+## 备份规则（关键）
+
+**任何写 `.kb-topology.yaml` 前**，先判 git 托管状态：
+
+- **已 git 托管** → 直接写（git 已有历史，不拿 `.bak` 污染工作区）。
+- **非 git 托管**（gitignored/未跟踪/不在 git 仓，即默认情形）→ 覆盖前先快照
+  `.kb-topology.yaml.bak-<YYYYMMDD-HHmmss>`，再写新内容。
+
+经 CLI 动词（chain/node/enable/disable）改写时**自动**执行此规则（统一安全写）。
+**手动 `cp`/手撸编辑运行时文件时，请自己照此备份**——手动改不经 CLI，规则不会自动生效。
+
+判定命令：`git ls-files --error-unmatch <运行时文件>`（exit 0 = 已托管）。`<运行时文件>` 默认是宿主根 `.kb-topology.yaml`，设了 `X_KB_DIR` 则是 `$X_KB_DIR/.kb-topology.yaml`（备份 `.bak-<时间戳>` 也落在同目录）。

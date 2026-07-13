@@ -42,6 +42,7 @@ if (!cmd || cmd === '--help' || cmd === '-h') {
   scenario   按 id 精确取一个场景，吐编排链（每节点标注 kind 及披露/执行）
   run-node   执行族节点：以 shell 跑其 run 命令，输出结果与 pass/fail：以 shell 跑其 run 命令，输出结果与 pass/fail
   attention   hook 载荷决策入口：空闲→场景菜单 / 有实例僵住→催办 pump（只读，不写 sync）
+  skills     kb-cli 自说明书召回（list / get <topic>；怎么用 kb-cli，只读）
   enable     开启 KB 路由总闸（写运行时 cli.enable:true）
   disable    关闭 KB 路由总闸（cli.enable:false → 不再召回场景）`);
   process.exit(0);
@@ -109,11 +110,17 @@ if (cmd === 'attention') {
   process.exit(runAttentionCli(statusFiltered, { wantJson }));
 }
 
+if (cmd === 'skills') {
+  // 自说明书召回属只读，不写 sync 标记
+  const { runSkillsCli } = await import('./commands/kb-topology-skills.mjs');
+  process.exit(runSkillsCli(filteredRest, { wantJson }));
+}
+
 if (cmd === 'enable' || cmd === 'disable') {
   writeSyncMarker();
   const { runToggleCli } = await import('./commands/kb-topology-toggle.mjs');
   process.exit(runToggleCli(cmd === 'enable', {}));
 }
 
-console.error(`[kb-cli] 未知子命令: ${cmd}；可用: validate / render / flow / chains / chain / scenarios / scenario / run-node / attention / enable / disable`);
+console.error(`[kb-cli] 未知子命令: ${cmd}；可用: validate / render / flow / chains / chain / node / scenarios / scenario / run-node / attention / skills / enable / disable`);
 process.exit(1);

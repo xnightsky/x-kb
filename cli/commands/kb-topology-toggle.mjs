@@ -10,6 +10,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { parseDocument } from 'yaml';
 import { topologyPath, loadTopology } from '../lib/kb-topology.mjs';
+import { writeTopologySafely } from '../lib/kb-topology-write.mjs';
 
 /**
  * 设置 cli.enable 总闸。
@@ -39,7 +40,8 @@ export function runToggleCli(enabled, opts = {}) {
   const candidate = doc.toString();
 
   try {
-    writeFileSync(topologyFile, candidate, 'utf-8');
+    // 安全写：非 git 托管时覆盖前自动备份 .bak-<时间戳>。
+    writeTopologySafely(topologyFile, candidate);
   } catch (e) {
     console.error(`[kb-cli] 写入拓扑文件失败: ${/** @type {Error} */ (e).message}`);
     return 1;

@@ -6,7 +6,7 @@
  * 本模块只导出库函数，不直接调用 process.exit。
  */
 
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml, parseDocument, isSeq, isMap } from 'yaml';
@@ -14,6 +14,7 @@ import { topologyPath, validateTopologySchema, getMemberIds, parseTopology, base
 import { validateTopologyExtended } from '../domain/kb-topology-validate.mjs';
 import { renderTopologyArtifacts } from '../render/kb-topology-render.mjs';
 import { writeArtifacts } from '../lib/artifacts.mjs';
+import { writeTopologySafely } from '../lib/kb-topology-write.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -195,7 +196,8 @@ export function runChainConfigCli(args, opts = {}) {
   }
 
   try {
-    writeFileSync(topologyFile, candidate, 'utf-8');
+    // 安全写：非 git 托管时覆盖前自动备份 .bak-<时间戳>。
+    writeTopologySafely(topologyFile, candidate);
   } catch (e) {
     console.error(`[kb-cli chain] 写入拓扑文件失败: ${/** @type {Error} */ (e).message}`);
     return 1;
@@ -383,7 +385,8 @@ export function runNodeConfigCli(args, opts = {}) {
   }
 
   try {
-    writeFileSync(topologyFile, candidate, 'utf-8');
+    // 安全写：非 git 托管时覆盖前自动备份 .bak-<时间戳>。
+    writeTopologySafely(topologyFile, candidate);
   } catch (e) {
     console.error(`[kb-cli node] 写入拓扑文件失败: ${/** @type {Error} */ (e).message}`);
     return 1;
