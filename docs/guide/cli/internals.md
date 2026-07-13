@@ -9,7 +9,7 @@
 | 文件 | 角色 | 备注 |
 | --- | --- | --- |
 | `.kb-topology.base.yaml` | 生产真相源 | 9 成员、12 条 `flow.machines`、19 个场景（6 短路型 + 13 路由场景）；本身**不带** `extends` |
-| `.kb-topology.example.yaml` | 提交模板 | `extends: .kb-topology.base.yaml` + 演示增量（`doc-review`/`health-check`/`fragment-recall` 三种非成员节点、一条演示 machine、一个 `enable:false` 演示场景） |
+| `.kb-topology.example.yaml` | 提交模板 | `extends: .kb-topology.base.yaml` + 演示增量（`cli.nodes` 三种演示节点 `doc-review`/`health-check`/`fragment-recall`、root `skills` 给 `kb-recall` 追加 `entry_signals`、一条演示 machine、一个 `enable:false` 演示场景） |
 | `.kb-topology.yaml` | 运行时实体（gitignored） | 消费方 copy example 后按需扩展；写动词（`chain`/`node`/`enable`/`disable`）默认落盘目标 |
 
 加载策略（`resolveTopologyPath` / `loadTopology`）：
@@ -25,8 +25,9 @@ env X_KB_DIR（若其下 .kb-topology.yaml 存在）
 根级恰好三段：
 
 - **`version`**：固定 `2`。
-- **`skills`**：节点注册表。`kind: prompt`（`payload` 内联或 `path` 引用文件二选一）/ `script`（`run` 命令，可选 `gate`+`enforce: soft|hook`，或更细粒度的 `gates: [{sub_mode, enforce}]`）/ `skill`（`ref` 须等于自身 id，另需 `responsibility`/`io`/`constraint_dimension`/`entry_signals` 四字段——目前无生产用例，CLI `node add` 也没有对应 flag 能填这四个字段，见 [`commands.md`](commands.md) 的 `node` 一节）。
-- **`cli`**：确定性编排数据——`router`（调度器 id，默认 `kb-routing`）、`enable`（总闸，可选布尔）、`flow.machines`（statechart 库）、`scenarios`（路由场景表）。
+- **`skills`**：kb-* skill **配置层**（自由形态，不遵守 node 规范）——`sub_modes` / 人批 `gates: [{sub_mode, enforce}]` / `entry_signals` / `enable`。只轻校验（gate.sub_mode 须 ∈ sub_modes）。
+- **`cli`**：确定性编排数据——`router`（调度器 id，默认 `kb-routing`）、`enable`（总闸，可选布尔）、`nodes`（**节点注册表**，见下）、`flow.machines`（statechart 库）、`scenarios`（路由场景表）。
+  - **`cli.nodes`**：`kind: prompt`（`payload` 内联或 `path` 引用文件二选一）/ `script`（`run` 命令，可选 `gate`+`enforce: soft|hook`）/ `skill`（`ref` 须等于自身 id）；可选 `args`（参数袋）。flow/scenarios 只引用这里的 id。权威 schema 见 [`../../architecture/topology-schema.md`](../../architecture/topology-schema.md)。
 
 ## machines/statechart 模型（实现落点）
 

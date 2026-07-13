@@ -11,8 +11,8 @@
 | 段 | 内容 |
 | --- | --- |
 | `version` | 固定为 `2`（schema 版本） |
-| `skills` | 节点注册表：每个节点 `kind: prompt \| script \| skill`，script 节点可带 `gate`/`enforce`/`gates` 人批闸门声明 |
-| `cli` | 确定性编排数据：`router`（调度器 id）、`enable`（总闸）、`flow.machines`（statechart 库）、`scenarios`（路由场景表） |
+| `skills` | kb-* skill **配置层**（自由形态）：`sub_modes` / 人批 `gates` / `entry_signals` / `enable` |
+| `cli` | 确定性编排数据：`router`（调度器 id）、`enable`（总闸）、`nodes`（**节点注册表**：每个节点 `kind: prompt \| script \| skill` + 可选 `args`）、`flow.machines`（statechart 库）、`scenarios`（路由场景表） |
 
 三份实体文件，靠 `extends` 分层：
 
@@ -90,7 +90,7 @@ cli:
 
 - `initial` 存在且 ∈ `states`。
 - 每个 state 恰为 `next`/`branches`/`final` 之一；`branches` 每条须非空 `when` + 恰有 `next` 或 `final`。
-- machine id 不与 router / `skip` / `skills` 保留字冲突，不与直接 hop id 碰撞；id 在 `cli.flow.machines` 内不重复。
+- machine id 不与 router / `skip` / `nodes` / `skills` 保留字冲突，不与直接 hop id 碰撞；id 在 `cli.flow.machines` 内不重复。
 - `node`（若给出）须是非空字符串。
 
 （可达性「所有 state 从 initial 可达」与终止性「至少一条路径抵 final」属扩展校验层，随分支/图用例落地一并加固——见 `cli/domain/kb-topology-validate.mjs`。）
@@ -131,7 +131,7 @@ getEnabledScenarios(topology)  // (topology?.cli?.scenarios ?? []).filter(s => s
 | 展开某条 machine 的线性路径并驱动状态机 | `x-kb flow start --chain <id>` |
 | 列全部 machines + 节点 + 短路场景 | `x-kb chains` |
 | 增删改 machine（`chain` 是历史命名，内部落 `cli.flow.machines`） | `x-kb chain add\|edit\|rm` |
-| 增删改节点（`skills` 注册表） | `x-kb node add\|edit\|rm` |
+| 增删改节点（`cli.nodes` 注册表） | `x-kb node add\|edit\|rm` |
 | 看/定位路由场景 | `x-kb scenarios` / `x-kb scenario <id>` |
 | 执行 script 节点（人批闸门） | `x-kb run-node <id>` |
 | hook 载荷决策（menu/gate/nudge/disabled 四态） | `x-kb attention` |

@@ -15,6 +15,15 @@ description: 怎么维护 .kb-topology.yaml——手动起底 + edit + 备份规
 
 加载优先级：**`X_KB_DIR` 指定目录下的 `.kb-topology.yaml`（存在则）** > 宿主根 `.kb-topology.yaml` > `.kb-topology.example.yaml`。`X_KB_DIR` 是「配置放哪」的**目录级**覆盖（相对路径按宿主根解析），写动词的默认落盘目标 `topologyPath` 也随它走。
 
+## 两层 schema（skills 配置 / cli.nodes 节点）
+
+`.kb-topology.yaml` 分两层（权威规范见 [`docs/architecture/topology-schema.md`](../../docs/architecture/topology-schema.md)）：
+
+- **根级 `skills`** —— kb-* skill 的**配置**（`sub_modes` / 人批 `gates` / `entry_signals` / `enable`）。自由形态，不遵守 node 规范。
+- **`cli.nodes`** —— **节点注册表**：flow/scenarios 可引用的可执行位。每个节点 `kind` ∈ {prompt, script, skill} + 载入目标（prompt 的 `payload`/`path`、script 的 `run`、skill 的 `ref===id`）+ 可选 `args`（参数袋）。**业务节点 / 内联 prompt / script 都加在这里，不是 root `skills`。**
+
+一句判据：**带 `kind` 的是节点 → `cli.nodes`；只描述某 kb-* skill 怎么配的 → root `skills`。**
+
 ## 起底（手动，无 init 动词）
 
 运行时文件由人工/AI 手动起底——没有 `kb-cli init` 动词。**注意 `X_KB_DIR`**：设了就落在该目录下，否则落宿主根。
@@ -56,8 +65,8 @@ node cli/kb-cli.mjs validate    # 起底后手动校验一次（validate 读同�
 
 优先用动词改，别手撸 YAML（动词自带文档级编辑、保留注释、自动 validate）：
 
-- `kb-cli chain <add|edit|rm> ...` — 链谱模板。
-- `kb-cli node <add|edit|rm> ...` — 节点模板。
+- `kb-cli chain <add|edit|rm> ...` — 链谱模板（`cli.flow.machines`）。
+- `kb-cli node <add|edit|rm> ...` — 节点模板（写 **`cli.nodes`**）。root `skills` 配置目前手编（无专用动词）。
 - `kb-cli enable` / `kb-cli disable` — 路由总闸 `cli.enable`。
 
 ## 备份规则（关键）

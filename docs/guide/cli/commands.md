@@ -239,7 +239,7 @@ pure_output  纯输出阶段
 small_known_change  小范围已知改动
 ```
 
-> 「节点」段的 `信号:` 列取自 `skills.<id>.entry_signals`（职责列取自 `.responsibility`）——生产 9 个成员都是 `kind:prompt`（提示词读自各自 `SKILLS.md`），拓扑里没有重复维护这两个字段，所以显示为 `—`；schema 只对 `kind:skill` **强制要求**这两个字段，但没有禁止其它 kind 附带同名字段，手工补上同样会显示出来。
+> 「节点」段列自 `cli.nodes`。`信号:`/职责列取自节点上的同名字段（`entry_signals`/`responsibility`）——但**这两个是 skill 配置层字段，归 root `skills.<id>`，不挂在节点上**，故生产 9 个 `kind:prompt` 节点这两列恒显示 `—`。要在渲染里看到它们，须手工在对应 `cli.nodes.<id>` 上补同名字段（节点 schema 不禁止附带）。
 
 `x-kb chains --json` 输出 `{ ok, instances, chains, nodes, l0 }`：`chains[].hops` 是每条 machine 展开后的线性 effective-node 序列（同 `x-kb scenario` 的编排链取自同一套展开逻辑）。
 
@@ -309,20 +309,15 @@ x-kb node rm my-skill
 | `script` | `--run "<命令>"` 必填；`--gate` 打开闸门时须配 `--enforce soft\|hook` | 可执行族节点，供 `run-node` 调用 |
 | `skill` | `--ref <id>` | 见下方注意事项 |
 
-> **注意**：schema 要求 `kind:skill` 节点还须有 `responsibility`/`io`/`constraint_dimension`/`entry_signals` 四个字段，但 `node add/edit` **没有对应的 flag**（`--responsibility` 等不存在）。这意味着 `x-kb node add <id> --kind skill --ref <id>` 单独执行**必然因缺字段被 `validateTopologySchema` 拒绝、不写文件**：
-> ```text
-> ✗ skills.my-skill2 缺少字段: responsibility
-> ✗ skills.my-skill2 缺少字段: io
-> ✗ skills.my-skill2 缺少字段: constraint_dimension
-> ✗ skills.my-skill2 缺少字段: entry_signals
-> ```
-> 生产 9 个成员都是 `kind:prompt`（职责/IO/信号写在各自 `SKILLS.md` 正文里，不复制进拓扑），`kind:skill` 目前没有生产用例。如确需要，用 `node add --kind prompt` 起个骨架后手改 YAML 补齐四字段。
+> **`kind:skill`（安装式）**：只要求 `ref===id`（引用已装 skill，需对端安装 + harness 激活）。旧 schema 曾强制 `responsibility`/`io`/`constraint_dimension`/`entry_signals` 四字段，**已随 skills/cli.nodes 两层分家取消**——那些属 skill 配置层，归 root `skills.<id>`，不再挂在节点上。故 `x-kb node add <id> --kind skill --ref <id>` 现可直接写入。生产 9 个成员的节点都是 `kind:prompt`（披露式读各自 `SKILLS.md`，免安装），`kind:skill` 目前没有生产用例。
 
-删除会保护「必需 skill 成员」（真相源 = `.kb-topology.base.yaml` 的 `skills` 段）：
+> **落位**：`node` 动词写 **`cli.nodes`**（节点注册表）；root `skills`（kb-* 配置：sub_modes/gates）目前手编，无专用动词。
+
+删除会保护「必需节点」（真相源 = `.kb-topology.base.yaml` 的 `cli.nodes` 段）：
 
 ```bash
 x-kb node rm kb-recall
-# → [kb-cli node rm] 拒绝删除必需 skill 成员: kb-recall（会破坏校验）（退出码 1）
+# → [kb-cli node rm] 拒绝删除必需节点: kb-recall（会破坏校验）（退出码 1）
 ```
 
 ---
