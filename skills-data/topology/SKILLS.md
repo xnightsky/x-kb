@@ -69,6 +69,8 @@ node cli/kb-cli.mjs validate    # 起底后手动校验一次（validate 读同�
 - `kb-cli node <add|edit|rm> ...` — 节点模板（写 **`cli.nodes`**）。root `skills` 配置目前手编（无专用动词）。
 - `kb-cli enable` / `kb-cli disable` — 路由总闸 `cli.enable`。
 
+> **改哪些场景、凭什么改**（删/禁用死场景、给缺口新增、把固化的宽场景裂开）——本文只讲机制,判断另见 `kb-cli skills get topology-curate`。
+
 ## 备份规则（关键）
 
 **任何写 `.kb-topology.yaml` 前**，先判 git 托管状态：
