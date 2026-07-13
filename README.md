@@ -337,7 +337,7 @@ expected:
 | [`docs/README.md`](docs/README.md) | **文档索引入口**——设计/调研/协议全清单在此 |
 | `skills-data/` | **`x-kb skills` 自说明书**(`core`=怎么用 CLI、`topology`=怎么维护 `.kb-topology.yaml`),CLI 用法真相源 |
 | `docs/guide/cli/` | x-kb CLI 人类操作教程(入口 `quickstart.md`) |
-| `docs/design/2026-07-08-skill-ai-cli-topology-boundary.md` | Skill/AI/CLI/topology 四层职责边界(承重锚点,opaque-id 防火墙真相源) |
+| `docs/architecture/skill-ai-cli-topology-boundary.md` | Skill/AI/CLI/topology 四层职责边界(承重锚点,opaque-id 防火墙真相源) |
 
 ---
 

@@ -15,7 +15,7 @@ date: 2026-07-10
 
 **Truth sources:**
 
-- `docs/design/2026-07-08-skill-ai-cli-topology-boundary.md`
+- `docs/architecture/skill-ai-cli-topology-boundary.md`
 - `docs/design/2026-07-06-kb-node-engine.md` §3、§5、§8
 - Claude Code Hooks Reference（2026-07-10 校准）：`SessionStart`/`UserPromptSubmit` 使用 `additionalContext`；`PreToolUse` 使用 `hookSpecificOutput.permissionDecision`。
 

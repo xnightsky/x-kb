@@ -2,7 +2,7 @@
 /**
  * @file kb-check-boundary.mjs — opaque-id 防火墙静态守卫。
  * 扫 cli 目录下所有 .mjs（递归）：CLI 源码不得出现 kb-* skill 名字面量。
- * 真相源边界见 docs/design/2026-07-08-skill-ai-cli-topology-boundary.md。
+ * 真相源边界见 docs/architecture/skill-ai-cli-topology-boundary.md。
  *
  * 禁止 id 集不再硬编码 alternation：从 `skills-def/skills/` 派生——含 `SKILLS.md` 的子目录名即 skill id
  * （kb-recall/kb-plan/.../kb-routing/kb-memory/kb-ext-*），未来新增/删除 skill 自动同步，不会漂移。

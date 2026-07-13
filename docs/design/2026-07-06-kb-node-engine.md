@@ -7,7 +7,7 @@ date: 2026-07-06
 > 承接并升维：[`2026-07-04-routing-cli-runtime-skill-shell.md`](2026-07-04-routing-cli-runtime-skill-shell.md)（skill 薄壳 + CLI 运行时化 + hook 深绑）。
 > 该设计埋的两条伏笔——「内卷物理下限 = frontmatter 是 harness 触发 skill 的唯一机制」与「去 skill 化时把 hook 升级即可，CLI 不改」——本设计正式兑现。
 >
-> **现行边界说明（2026-07-10）**：本文保留 node schema、执行器与 hook 的历史设计依据；职责口径以 [`2026-07-08-skill-ai-cli-topology-boundary.md`](2026-07-08-skill-ai-cli-topology-boundary.md) 为准：Skill 是能力包，AI/调用方是选择者，CLI 是确定性执行器，topology 是外侧配置数据。本文不再把 CLI 描述为路由大脑，也不要求任何 skill 以 CLI 为前置入口。
+> **现行边界说明（2026-07-10）**：本文保留 node schema、执行器与 hook 的历史设计依据；职责口径以 [`skill-ai-cli-topology-boundary.md`](../architecture/skill-ai-cli-topology-boundary.md) 为准：Skill 是能力包，AI/调用方是选择者，CLI 是确定性执行器，topology 是外侧配置数据。本文不再把 CLI 描述为路由大脑，也不要求任何 skill 以 CLI 为前置入口。
 
 ## 一句话
 

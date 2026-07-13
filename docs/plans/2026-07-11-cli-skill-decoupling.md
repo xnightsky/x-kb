@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- 目标边界真相源：`docs/design/2026-07-08-skill-ai-cli-topology-boundary.md`（本计划落地其「代码合规」验收项）。
+- 目标边界真相源：`docs/architecture/skill-ai-cli-topology-boundary.md`（本计划落地其「代码合规」验收项）。
 - 判据：topology YAML 里出现 skill 名 = 合法；CLI `.mjs` 源码里出现 skill 名字面量/枚举/路径 = 违规。
 - 抽象 wiring 词汇（`external-sources`/`business-implement`/`comparison-matrix`/`persist` 等）**不是** skill 名，不受防火墙约束，但需去重为单一导出常量。
 - 测试风格照仓库现状：不引入新框架；每个测试文件用 `assert/strict` + `try/catch` + `ok()/bad()` 计数，末尾 `process.exit`。新增脚本必须同步加 `test:*` 并接进 `package.json` 的 `check`。
@@ -590,7 +590,7 @@ Run: `node tests/boundary.test.mjs` → 若前序 Task 有残留则 FAIL 并列�
 /**
  * @file kb-check-boundary.mjs — opaque-id 防火墙静态守卫。
  * 扫 cli/**/*.mjs：CLI 源码不得出现 kb-* skill 名字面量。
- * 真相源边界见 docs/design/2026-07-08-skill-ai-cli-topology-boundary.md。
+ * 真相源边界见 docs/architecture/skill-ai-cli-topology-boundary.md。
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { resolve, join, dirname, relative } from 'node:path';
