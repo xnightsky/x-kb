@@ -46,6 +46,7 @@ import { tmpdir } from 'node:os';
 import { resolve, dirname } from 'node:path';
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { evaluateKbDebt, KB_MARKER_RE, isKbDoctorCommand, isKbSkillPath } from '../core/kb-debt-core.mjs';
+import { wrapTag } from '../core/kb-tag.mjs';
 
 const MAX_INJECT_CHARS = 9000;       // 与 CC 侧对齐的注入体量上限
 const STATE_ENTRY_TYPE = 'kb-debt';  // appendEntry 的 customType（持久化键）
@@ -88,11 +89,12 @@ export default function kbRoutingHook(pi) {
     if (!state || !state.pending || !event || !Array.isArray(event.messages)) return;
     try {
       const lvl = state.pending.level;
-      const text = renderInjection(state.pending);
-      // pi 消息形态：{role, content:[{type:'text',text}]}。用 <system-reminder> 包裹（模型识别约定、不当成用户原话）
+      // 整段套 <x-kb cmd=pi kind=staleness> 归属边界，再进 <system-reminder>（模型识别约定、不当成用户原话）
+      const inner = wrapTag({ cmd: 'pi', kind: 'staleness', body: renderInjection(state.pending) });
+      // pi 消息形态：{role, content:[{type:'text',text}]}
       event.messages.push({
         role: 'user',
-        content: [{ type: 'text', text: `<system-reminder>${text}</system-reminder>` }],
+        content: [{ type: 'text', text: `<system-reminder>${inner}</system-reminder>` }],
       });
       state.pending = null;     // 注一次即清
       persist(pi, state);       // 持久化清除，避免下次 --continue 重复注入

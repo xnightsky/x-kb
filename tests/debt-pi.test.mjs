@@ -96,6 +96,8 @@ try {
   handlers.context(ev, ctx);
   assert.equal(ev.messages.length, 2, 'context 注入后 messages +1');
   assert.match(ev.messages[1].content[0].text, /system-reminder.*建议先再入 kb-routing/s, '注入的是 <system-reminder> 再入提醒');
+  assert.match(ev.messages[1].content[0].text, /<x-kb cmd="pi" kind="staleness" v="1">/, '注入被 <x-kb> 包裹');
+  assert.match(ev.messages[1].content[0].text, /<\/x-kb><\/system-reminder>$/, '闭合正确');
   handlers.context(ev, ctx); // 第二次不应再注
   assert.equal(ev.messages.length, 2, '注一次即清，不重复注入');
   ok('context 注入 <system-reminder>（注一次即清）');
