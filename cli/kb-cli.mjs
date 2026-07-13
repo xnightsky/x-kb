@@ -20,13 +20,25 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 // runValidateCli/runChainsCli 等子命令内部使用 loadTopology() 默认回退策略，不再传 topologyPath
 import { runFlowCli, writeSyncMarker } from './domain/kb-flow.mjs';
+import { parseFormat, TAG_VERBS } from './lib/kb-format.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const kbRoot = resolve(__dirname, '..');
 
 const [cmd, ...rest] = process.argv.slice(2);
-const wantJson = rest.includes('--json');
-const filteredRest = rest.filter((a) => a !== '--json');
+const parsedFormat = parseFormat(rest);
+if (!parsedFormat.ok) {
+  console.error(parsedFormat.error);
+  process.exit(1);
+}
+const format = parsedFormat.format;
+// tag 仅限披露/get verb；非披露 verb 对 --format tag 显式报错，不静默忽略。
+if (format === 'tag' && !TAG_VERBS.has(cmd)) {
+  console.error(`[kb-cli] 命令「${cmd}」不支持 --format tag（仅 ${[...TAG_VERBS].join(' / ')} 支持）`);
+  process.exit(1);
+}
+const wantJson = format === 'json';
+const filteredRest = parsedFormat.rest;
 
 if (!cmd || cmd === '--help' || cmd === '-h') {
   console.log(`用法: x-kb <validate|flow|chains|chain|scenarios|scenario|run-node|enable|disable> [options]
@@ -74,19 +86,19 @@ if (cmd === 'chains') {
   // --status 是 hook 的机器探针，绝不能写 sync 标记；否则 hook 注入会自己归零债形成假同步回路。
   if (!isStatusProbe) writeSyncMarker();
   const { runChainsCli } = await import('./commands/kb-topology-chains.mjs');
-  process.exit(runChainsCli(filteredRest, { wantJson }));
+  process.exit(runChainsCli(filteredRest, { format, wantJson }));
 }
 
 if (cmd === 'scenarios') {
   // 场景菜单属只读，不写 sync 标记
   const { runScenariosCli } = await import('./commands/kb-topology-scenarios.mjs');
-  process.exit(runScenariosCli(filteredRest, { wantJson }));
+  process.exit(runScenariosCli(filteredRest, { format, wantJson }));
 }
 
 if (cmd === 'scenario') {
   writeSyncMarker();
   const { runScenarioCli } = await import('./commands/kb-topology-scenarios.mjs');
-  process.exit(runScenarioCli(filteredRest, { wantJson }));
+  process.exit(runScenarioCli(filteredRest, { format, wantJson }));
 }
 
 if (cmd === 'run-node') {
@@ -105,7 +117,7 @@ if (cmd === 'attention') {
 if (cmd === 'skills') {
   // 自说明书召回属只读，不写 sync 标记
   const { runSkillsCli } = await import('./commands/kb-topology-skills.mjs');
-  process.exit(runSkillsCli(filteredRest, { wantJson }));
+  process.exit(runSkillsCli(filteredRest, { format, wantJson }));
 }
 
 if (cmd === 'enable' || cmd === 'disable') {

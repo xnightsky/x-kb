@@ -87,5 +87,37 @@ test('wrapTag 转义 id 中的特殊字符', () => {
   assert.match(s, /id="a&lt;b&amp;&quot;c"/);
 });
 
+// ---- dispatcher：别名 / 冲突 / 非披露 verb 守卫 ----
+test('CLI --json 仍工作（别名），与旧输出一致', () => {
+  const a = runCli(['scenarios', '--json']);
+  const b = runCli(['scenarios', '--format', 'json']);
+  assert.equal(a.status, 0);
+  assert.equal(b.status, 0);
+  assert.equal(b.stdout, a.stdout);
+  JSON.parse(a.stdout); // 可解析
+});
+
+test('CLI --format raw 与默认逐字节相同（回归锁）', () => {
+  const def = runCli(['scenarios']);
+  const raw = runCli(['scenarios', '--format', 'raw']);
+  assert.equal(raw.stdout, def.stdout);
+});
+
+test('CLI 非法 --format → exit 非 0', () => {
+  const r = runCli(['scenarios', '--format', 'bogus']);
+  assert.notEqual(r.status, 0);
+});
+
+test('CLI --json + --format 冲突 → exit 非 0', () => {
+  const r = runCli(['scenario', 'fix-bug', '--json', '--format', 'tag']);
+  assert.notEqual(r.status, 0);
+});
+
+test('CLI 非披露 verb 对 --format tag 报错（validate）', () => {
+  const r = runCli(['validate', '--format', 'tag']);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /不支持|tag/);
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);
