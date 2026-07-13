@@ -1,6 +1,6 @@
 ---
 name: kb-ext-context7
-description: "External KB source — KNOWN-library doc fragments & function signatures via context7 MCP (resolve-library-id → query-docs). Entry: EVEN a clear single-source signal goes through kb-routing FIRST — single-source is a dispatch verdict, not a bypass ticket; kb-routing announces the chain (single-hop or multi-source) then dispatches here; direct invocation is the exception and must carry its own announcement; requires mcp:context7 mounted. Do NOT use for discovery (kb-websearch) or repo-structure deep reads (kb-ext-deepwiki)."
+description: "External KB source — KNOWN-library doc fragments & function signatures via context7 MCP (resolve-library-id → query-docs). Entry: EVEN a clear single-source signal goes through kb-routing FIRST — single-source is a dispatch verdict, not a bypass ticket; kb-routing announces the chain (single-hop or multi-source) then dispatches here; direct invocation is the exception; requires mcp:context7 mounted. Do NOT use for discovery (kb-websearch) or repo-structure deep reads (kb-ext-deepwiki)."
 ---
 
 # KB Ext: Docs（外部源 · 已知库文档速查 / context7）
@@ -10,10 +10,6 @@ description: "External KB source — KNOWN-library doc fragments & function sign
 ## 可用性
 
 probe=mcp:context7：会话态探测，未挂载 → `⏭跳过(MCP未挂载)`。
-
-## 调用宣告（第一动作）
-
-`**[kb-ext-context7]** 信号"这个函数怎么用" → ①resolve-library-id ②query-docs 取签名/示例`
 
 ## 配方
 

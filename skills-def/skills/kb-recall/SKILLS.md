@@ -1,6 +1,6 @@
 ---
 name: kb-recall
-description: "Read internal repository state — AGENTS rules, TODO.md, docs/plans/, skill definitions, prior decisions. Decision-map scanning uses CLI-driven mode when available, else direct ${plans}/ anchor reads. Read-only; never writes files. Normal entry is kb-routing — if it has not announced a chain this turn, go there FIRST; direct invocation is the exception and must carry its own one-line announcement with the trigger signal. Do NOT use for external knowledge (external source skills cover that)."
+description: "Read internal repository state — AGENTS rules, TODO.md, docs/plans/, skill definitions, prior decisions. Decision-map scanning uses CLI-driven mode when available, else direct ${plans}/ anchor reads. Read-only; never writes files. Normal entry is kb-routing — if it has not announced a chain this turn, go there FIRST; direct invocation is the exception. Do NOT use for external knowledge (external source skills cover that)."
 sub_modes: [boundary-sense, confidence-check, history-trace, domain-understand]
 default_depth: L1
 max_cascade_depth: 2
@@ -11,16 +11,6 @@ max_cascade_depth: 2
 ## Overview
 
 项目内部知识召回。读取规则、计划、决策和 skill 状态，生成决策地图，识别冲突。不写入任何文件。
-
-## Invocation Announcement（调用宣告 · 第一动作）
-
-> 触发链路宣告由 kb-routing 维护（强提示词机制见其 SKILLS.md）；本 skill 进入后第一动作输出**一行调用宣告**——在读任何文件、取任何决策地图之前（零读取，慢召回必须在宣告之后）。AI 自主直调（未经路由）时在宣告里自带信号语境即可，同样合法。子代理/无人值守同样适用，最终输出开头必须带宣告行。
-
-```text
-**[kb-recall]** history-trace · L3(≤20文件) · 信号"为什么当初" → ①决策地图扫描 ②读 plans/Evidence ③git log ④输出根因假设+证据链
-```
-
-格式：`**[kb-recall]** 子模式 · 深度 · 命中信号 → 接下来按序做哪几步`；L0/L1 或 `ceremony: minimal` 时步骤可省。
 
 ## When to Use
 
@@ -98,7 +88,7 @@ max_cascade_depth: 2
 | --- | --- | --- |
 | `default_depth` | `L1` | 召回默认深度（见 Depth Protocol）；越低越先尽量不读 |
 | `scan_decisions` | `lazy` | 决策地图扫描时机：`always` / `lazy` / `off`（见 Workflow 1） |
-| `ceremony` | `minimal` | 召回输出仪式：`minimal`（默认轻量）/ `auto`（随深度伸缩）/ `full`（见 Invocation Announcement 与 Source Tracking） |
+| `ceremony` | `minimal` | 召回输出仪式：`minimal`（默认轻量）/ `auto`（随深度伸缩）/ `full`（见 Source Tracking） |
 | `cascade` | `auto` | 是否自动级联子模式：`auto` / `off`（见 Cascade Protocol） |
 
 ## Source Types
@@ -114,7 +104,6 @@ max_cascade_depth: 2
 
 ## Workflow
 
-0. **调用宣告（必做第一步，零读取）**：按 Invocation Announcement 段输出一行调用宣告；未宣告不得执行后续任何步骤。
 1. **按需取决策地图（默认 `lazy`）**：`lazy` 时仅 history-trace、冲突排查、或任务直接涉及 `TODO.md`·`${plans}/` 才取决策地图；轻召回（boundary-sense / confidence-check / 单模块明确任务）跳过此步，直接读相关锚点。`always` 则每次都取，`off` 则从不取。
 2. 根据任务边界批读锚点：规则、面板、相关 skill、相关计划。
 3. 输出四组判断：`当前真相源 / 历史依据 / 潜在冲突 / 未读但可能相关`。
@@ -167,7 +156,3 @@ Agent 在执行任何任务过程中，如果发现信息不足，可主动调�
 ## Verification Protocol
 
 验收协议见子代理重放协议（subagent-replay-protocol）。
-
----
-
-⚠️ **现在的第一动作**：先输出 `**[kb-recall]**` 一行调用宣告，然后才允许调用第一个工具。

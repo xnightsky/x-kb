@@ -1,6 +1,6 @@
 ---
 name: kb-curate
-description: "CLEAN the knowledge base — merge duplicate research, mark superseded plans, archive stale docs, prune bloated rules, scan doc-repo drift. Deterministic recon (dead-path / consistency) runs via CLI-driven mode when a caller provides an executor, else degrades to Agent-side approximation. Normal entry is kb-routing or a kb-doctor alert — go there FIRST if no chain is announced this turn; invoking scan directly is the exception and must carry its own announcement. Hard gates unchanged: propose stays human-initiated, execute requires a human-approved proposal. Do NOT use for writing new plans (use kb-plan), reading state (use kb-recall), or external research (route via kb-routing to external source skills)."
+description: "CLEAN the knowledge base — merge duplicate research, mark superseded plans, archive stale docs, prune bloated rules, scan doc-repo drift. Deterministic recon (dead-path / consistency) runs via CLI-driven mode when a caller provides an executor, else degrades to Agent-side approximation. Normal entry is kb-routing or a kb-doctor alert — go there FIRST if no chain is announced this turn; invoking scan directly is the exception. Hard gates unchanged: propose stays human-initiated, execute requires a human-approved proposal. Do NOT use for writing new plans (use kb-plan), reading state (use kb-recall), or external research (route via kb-routing to external source skills)."
 sub_modes: [scan, propose, execute]
 ---
 
@@ -11,16 +11,6 @@ sub_modes: [scan, propose, execute]
 文档园丁：清理、合并、去冗余、账实校准。四段式 **scan → propose → 人批 → execute**——Agent 只产提案，写入目标文档永远发生在人批之后。默认人工触发，不进任何主流程级联。
 
 设计依据：文档整合 / 园丁 / 漂移检测三项调研（consolidation-mechanism / document-curation / drift-detection）与文档园丁计划。
-
-## Invocation Announcement（调用宣告 · 第一动作）
-
-> 触发链路宣告由 kb-routing 维护（强提示词机制见其 SKILLS.md）；本 skill 进入后第一动作输出**一行调用宣告**——在跑任何确定性侦察、读任何文件之前。AI 自主直调 scan 时在宣告里自带信号语境即可（propose/execute 人批闸门与调用方式无关，始终生效）。子代理/无人值守同样适用，最终输出开头必须带宣告行。
-
-```text
-**[kb-curate]** scan → propose（停在人批） · 信号"清理文档" → ①确定性侦察 ②轻语义抽查 ③提案(≤10项) ④等人批
-```
-
-格式：`**[kb-curate]** 四段式段位 · 命中信号 → 接下来按序做哪几步`；execute 须在宣告中注明引用的已批准提案。
 
 ## When to Use
 
@@ -138,14 +128,12 @@ sub_modes: [scan, propose, execute]
 
 ## Scan Workflow
 
-0. **调用宣告（必做第一步）**：按 Invocation Announcement 段输出一行调用宣告；未宣告不得跑确定性侦察。
 1. 确定性侦察（只查死路径/脏链这一件能证伪的死事实；只读）→ 候选清单。孤儿/陈旧/漏写/语义冗余等判断本就不在确定性侦察内——走本步第 2 项的轻语义抽查与 kb-doctor deep-check。
 2. 轻语义抽查（≤L2：≤10 文件）：对候选项读 frontmatter/首段，确认分型与疑似问题。**另：对"对代码做账实断言的结构文档"（architecture/`${plans}`-INDEX/specs 等）主动做 doc↔code 对账（N1）——不依赖确定性侦察先报**（确定性侦察只查死路径、漏写型查不到）；安全阀同 kb-doctor 深诊断清单第 2 项（只判当前实现段、历史段宽容、反合理化、拿不准圈候选）。
 3. 输出候选清单：`对象 / 分型 / 疑似问题 / 证据`；不做任何写入。
 
 ## Propose Workflow
 
-0. 调用宣告（见 Invocation Announcement；scan→propose 连跑时进 skill 宣告一次即可）。
 1. 以 scan 清单为输入（没有就先跑 scan）。
 2. 按分型协议表给每项定动作；动作必须落在删除梯度内；`${rules}` 类一律单列并标注"需逐项人批"。
 3. 给每项打**处置三分标**（减法/对账/重建，见上节）：减法可偏自动，对账须先判现实、重建只提议转交。
@@ -153,7 +141,6 @@ sub_modes: [scan, propose, execute]
 
 ## Execute Workflow
 
-0. 调用宣告（见 Invocation Announcement；execute 须注明引用的已批准提案）。
 1. 校验输入：提案存在 + 含用户批准记录（会话内逐项编号/"全批"）。缺任一 → 拒绝，退回 propose。
 2. 仅执行被批准项。合并动作三步走：内容并入目标 → 二次整理去重 → 源文件标 `status: superseded` + `superseded_by`（保留入口，不删文件）。
 3. 同步 `${plans}/INDEX.md` 与相关链接；归档遵循 `${plans}/_archive/` 既有约定。
@@ -195,7 +182,3 @@ sub_modes: [scan, propose, execute]
 ## Verification Protocol
 
 验收协议见子代理重放协议（subagent-replay-protocol）。curate 场景行为评测在本 skill 的 `.recall/queue.yaml`（scan / propose / execute 三子模式 + 硬边界，decision 具名裁决）。
-
----
-
-⚠️ **现在的第一动作**：先输出 `**[kb-curate]**` 一行调用宣告，然后才允许跑第一个确定性侦察。

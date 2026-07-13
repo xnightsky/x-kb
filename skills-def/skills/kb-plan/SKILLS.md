@@ -1,6 +1,6 @@
 ---
 name: kb-plan
-description: "WRITE execution plans — TODO.md, docs/plans/ entries, Decision Log, Evidence, roadmap updates and direction synthesis. Normal entry is kb-routing — if it has not announced a chain this turn, go there FIRST; direct invocation is the exception and must carry its own one-line announcement with the trigger signal. Do NOT use for read-only state checks (use kb-recall) or external research (external source skills cover that)."
+description: "WRITE execution plans — TODO.md, docs/plans/ entries, Decision Log, Evidence, roadmap updates and direction synthesis. Normal entry is kb-routing — if it has not announced a chain this turn, go there FIRST; direct invocation is the exception. Do NOT use for read-only state checks (use kb-recall) or external research (external source skills cover that)."
 sub_modes: [plan-write, roadmap, stage-summary, retrospective]
 ---
 
@@ -9,16 +9,6 @@ sub_modes: [plan-write, roadmap, stage-summary, retrospective]
 ## Overview
 
 落地执行计划与长期路线图。支持灵活存储:临时文档或规范归档位置,由调用者决定。合并了原 kb-roadmap 的路线图维护职责。
-
-## Invocation Announcement（调用宣告 · 第一动作）
-
-> 触发链路宣告由 kb-routing 维护（强提示词机制见其 SKILLS.md）；本 skill 进入后第一动作输出**一行调用宣告**——在读任何文件、写任何内容之前。AI 自主直调时在宣告里自带信号语境即可。子代理/无人值守同样适用，最终输出开头必须带宣告行。多子模式命中时宣告中必须列出执行顺序（即 Sub-mode 消歧规则的"显式告知"在此完成）。
-
-```text
-**[kb-plan]** stage-summary → plan-write · 信号"总结并写新计划" → ①读 TODO+计划 Verify 段 ②输出阶段总结 ③落新计划
-```
-
-格式：`**[kb-plan]** 子模式（多个按序列出） · 命中信号 → 接下来按序做哪几步`。
 
 ## When to Use
 
@@ -95,7 +85,6 @@ sub_modes: [plan-write, roadmap, stage-summary, retrospective]
 
 ## Plan Mode Workflow
 
-0. **调用宣告(必做第一步)**:按 Invocation Announcement 段输出一行调用宣告;未宣告不得读写任何文件。
 1. 判断是否需要落地(对话建议不写文件)。
 2. 选择存储位置(临时 or 规范)。
 3. 用 kb-recall 确认当前面板和相关锚点。
@@ -108,7 +97,6 @@ sub_modes: [plan-write, roadmap, stage-summary, retrospective]
 
 当任务涉及"先做什么、暂缓什么、能力优先级"时,进入路线图子模式:
 
-0. 调用宣告(见 Invocation Announcement)。
 1. 读取当前路线图、相关 `${research}/` 和 `TODO.md`。
 2. 理想路线图承载趋势;最小路线图只承载 1-3 个最阻塞切口。
 3. 专家建议维护为章节(见下方模板)。
@@ -129,7 +117,6 @@ sub_modes: [plan-write, roadmap, stage-summary, retrospective]
 
 当触发"总结""收口""汇报"时:
 
-0. 调用宣告(见 Invocation Announcement)。
 1. 读取 `TODO.md` 当前活跃项。
 2. 读取对应 `${plans}/*.md` 的 Progress / Evidence / Verify 段落。
 3. 汇总输出:已完成项 / 未完成项 / 验证状态 / 剩余风险。
@@ -139,7 +126,6 @@ sub_modes: [plan-write, roadmap, stage-summary, retrospective]
 
 当触发"复盘""回顾""教训"时:
 
-0. 调用宣告(见 Invocation Announcement)。
 1. 读取原始计划的目标定义和验收标准。
 2. 读取 Evidence 段落和实际产出。
 3. 输出:目标 vs 结果对比 → 偏差分析(主观失误 vs 客观限制)→ 方法论沉淀(可执行 SOP)。
@@ -181,7 +167,3 @@ sub_modes: [plan-write, roadmap, stage-summary, retrospective]
 ## Agent-Initiated Retrieval
 
 Agent 在执行任何任务过程中,如果发现需要落地计划、更新进度或阶段收口,可主动调用 kb-plan。不需要等场景分类器,携带明确的 intent + 当前上下文即可触发对应子模式。
-
----
-
-⚠️ **现在的第一动作**:先输出 `**[kb-plan]**` 一行调用宣告,然后才允许读写第一个文件。

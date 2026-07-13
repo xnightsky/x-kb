@@ -1,6 +1,6 @@
 ---
 name: kb-ext-deepwiki
-description: "External KB source — deep-read a LOCKED GitHub repo/package via DeepWiki MCP (structure, public API, version diffs, hidden constraints). Entry: EVEN a clear single-source signal goes through kb-routing FIRST — single-source is a dispatch verdict, not a bypass ticket; kb-routing announces the chain (single-hop or multi-source) then dispatches here; direct invocation is the exception and must carry its own announcement; requires mcp:deepwiki mounted in session. Do NOT use for ecosystem discovery (kb-websearch) or quick signature lookup (kb-ext-context7)."
+description: "External KB source — deep-read a LOCKED GitHub repo/package via DeepWiki MCP (structure, public API, version diffs, hidden constraints). Entry: EVEN a clear single-source signal goes through kb-routing FIRST — single-source is a dispatch verdict, not a bypass ticket; kb-routing announces the chain (single-hop or multi-source) then dispatches here; direct invocation is the exception; requires mcp:deepwiki mounted in session. Do NOT use for ecosystem discovery (kb-websearch) or quick signature lookup (kb-ext-context7)."
 ---
 
 # KB Ext: DeepWiki（外部源 · 已锁定仓库深读）
@@ -10,10 +10,6 @@ description: "External KB source — deep-read a LOCKED GitHub repo/package via 
 ## 可用性
 
 probe=mcp:deepwiki：**会话态探测**，调度时查当前工具列表/ToolSearch 是否挂载该 server；未挂载 → `⏭跳过(MCP未挂载)`（装回指引见 `skills-def/INSTALL.md` 外部源段）。
-
-## 调用宣告（第一动作）
-
-`**[kb-ext-deepwiki]** 信号"这个仓库的 API 边界" → ①research-first 查沉淀 ②read_wiki_structure 定位 ③ask_question 收口`
 
 ## 配方
 
