@@ -61,19 +61,18 @@ try {
   ok('prompt 混合形态最终 schema 报错');
 } catch (e) { bad('mixed shape schema', e); }
 
-// 4. cli.router / cli.render 覆盖（标量/对象覆盖，非整体 spread）
+// 4. cli.router 覆盖（标量覆盖，非整体 spread；flow 不被 derived 缺省清空）
 try {
   const base = {
     version: 2, skills: {},
-    cli: { router: 'kb-routing', render: { output_dir: 'a/b' }, flow: { machines: [] }, scenarios: [] },
+    cli: { router: 'kb-routing', flow: { machines: [] }, scenarios: [] },
   };
-  const derived = { cli: { router: 'kb-routing-2', render: { output_dir: 'c/d' } } };
+  const derived = { cli: { router: 'kb-routing-2' } };
   const { data } = mergeTopology(base, derived);
   assert.equal(data.cli.router, 'kb-routing-2', 'router 覆盖');
-  assert.equal(data.cli.render.output_dir, 'c/d', 'render 覆盖');
   assert.deepEqual(data.cli.flow, { machines: [] }, 'flow 未被 derived 缺省清空');
-  ok('cli.router/render 覆盖');
-} catch (e) { bad('cli router/render', e); }
+  ok('cli.router 覆盖');
+} catch (e) { bad('cli router', e); }
 
 // 6. cli.flow.machines 同 id → states/initial 整体替换
 try {
@@ -100,7 +99,7 @@ try {
   ok('cli.flow.machines 新 id 追加合并（base m1 + derived m2 并存）');
 } catch (e) { bad('cli flow machines new id append', e); }
 
-// 6c. cli.enable（总闸）经 extends 合并存活——回归：mergeCli 曾只拼 router/render/flow/scenarios
+// 6c. cli.enable（总闸）经 extends 合并存活——回归：mergeCli 曾只拼 router/flow/scenarios
 // 丢掉 enable，致运行时 extends 文件的 cli.enable 被静默清除、enable/disable 动词对其失效。
 try {
   const baseNoEnable = { version: 2, skills: {}, cli: { router: 'r', flow: { machines: [] }, scenarios: [] } };

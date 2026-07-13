@@ -7,16 +7,10 @@
  */
 
 import { readFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { parse as parseYaml, parseDocument, isSeq, isMap } from 'yaml';
 import { topologyPath, validateTopologySchema, getMemberIds, parseTopology, baseTopologyPath } from '../lib/kb-topology.mjs';
 import { validateTopologyExtended } from '../domain/kb-topology-validate.mjs';
-import { renderTopologyArtifacts } from '../render/kb-topology-render.mjs';
-import { writeArtifacts } from '../lib/artifacts.mjs';
 import { writeTopologySafely } from '../lib/kb-topology-write.mjs';
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
 
 /**
  * 从命令行参数中解析某个 --flag 的下一个非 -- 值。
@@ -75,16 +69,15 @@ function hopsToMachineFields(hops) {
 /**
  * 运行 chain 配置子命令（add / edit / rm）。
  *
- * 流程：内存中编辑 YAML 文档 → 转字符串 → 解析 + 双重校验 → 通过才落盘并重新渲染生成物。
+ * 流程：内存中编辑 YAML 文档 → 转字符串 → 解析 + 双重校验 → 通过才落盘。
  * 失败时只向 stderr 输出错误，不写入拓扑文件，返回非零退出码。
  *
  * @param {string[]} args - 子命令及其参数，如 ['add', 'id', '--name', '名', '--hops', 'a,b']
- * @param {{ topologyPath?: string, kbRoot?: string }} [opts]
+ * @param {{ topologyPath?: string }} [opts]
  * @returns {number} 退出码（0 成功，1 失败）
  */
 export function runChainConfigCli(args, opts = {}) {
   const topologyFile = opts.topologyPath ?? topologyPath;
-  const kbRoot = opts.kbRoot ?? resolve(__dirname, '..');
 
   const [subCmd, id] = args;
   if (!subCmd || !['add', 'edit', 'rm'].includes(subCmd)) {
@@ -203,10 +196,6 @@ export function runChainConfigCli(args, opts = {}) {
     return 1;
   }
 
-  const artifacts = renderTopologyArtifacts(topologyData);
-  const { skipped } = writeArtifacts(kbRoot, artifacts);
-  if (skipped.length > 0) console.warn('[kb-cli chain] 生成物未同步（目录缺失）');
-
   return 0;
 }
 
@@ -225,15 +214,14 @@ function hasFlag(args, flag) {
  * 运行 node 配置子命令（add / edit / rm）。
  *
  * skills 是 mapping（非 seq），处理与 chains 不同。
- * 流程同 chain：内存中编辑 YAML 文档 → 转字符串 → 双重校验 → 通过才落盘并重新渲染生成物。
+ * 流程同 chain：内存中编辑 YAML 文档 → 转字符串 → 双重校验 → 通过才落盘。
  *
  * @param {string[]} args - 子命令及其参数，如 ['add', 'my-node', '--kind', 'prompt', '--payload', '...']
- * @param {{ topologyPath?: string, kbRoot?: string }} [opts]
+ * @param {{ topologyPath?: string }} [opts]
  * @returns {number} 退出码（0 成功，1 失败）
  */
 export function runNodeConfigCli(args, opts = {}) {
   const topologyFile = opts.topologyPath ?? topologyPath;
-  const kbRoot = opts.kbRoot ?? resolve(__dirname, '..');
 
   const [subCmd, id] = args;
   if (!subCmd || !['add', 'edit', 'rm'].includes(subCmd)) {
@@ -391,10 +379,6 @@ export function runNodeConfigCli(args, opts = {}) {
     console.error(`[kb-cli node] 写入拓扑文件失败: ${/** @type {Error} */ (e).message}`);
     return 1;
   }
-
-  const artifacts = renderTopologyArtifacts(topologyData);
-  const { skipped } = writeArtifacts(kbRoot, artifacts);
-  if (skipped.length > 0) console.warn('[kb-cli node] 生成物未同步（目录缺失）');
 
   return 0;
 }

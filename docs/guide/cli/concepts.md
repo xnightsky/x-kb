@@ -12,7 +12,7 @@
 | --- | --- |
 | `version` | 固定为 `2`（schema 版本） |
 | `skills` | 节点注册表：每个节点 `kind: prompt \| script \| skill`，script 节点可带 `gate`/`enforce`/`gates` 人批闸门声明 |
-| `cli` | 确定性编排数据：`router`（调度器 id）、`enable`（总闸）、`render.output_dir`、`flow.machines`（statechart 库）、`scenarios`（路由场景表） |
+| `cli` | 确定性编排数据：`router`（调度器 id）、`enable`（总闸）、`flow.machines`（statechart 库）、`scenarios`（路由场景表） |
 
 三份实体文件，靠 `extends` 分层：
 
@@ -111,7 +111,7 @@ cli:
 
 | 开关 | 位置 | 默认 | `false` 时的效果 |
 | --- | --- | --- | --- |
-| **总闸** `cli.enable` | 顶层 | `true`（省略即真） | **召回/菜单面全静默**：`attention` 输出为空（json `{"mode":"disabled"}`），`scenarios`/`scenario` 视为空/不可用；`chains` 的 l0 段清空。**validate/render/flow/chain·node 配置面不受影响**（关了 KB 也能修拓扑）。 |
+| **总闸** `cli.enable` | 顶层 | `true`（省略即真） | **召回/菜单面全静默**：`attention` 输出为空（json `{"mode":"disabled"}`），`scenarios`/`scenario` 视为空/不可用；`chains` 的 l0 段清空。**validate/flow/chain·node 配置面不受影响**（关了 KB 也能修拓扑）。 |
 | **场景闸** `cli.scenarios[].enable` | 每个场景 | `true`（省略即真） | 该场景从菜单/`chains` l0/`attention`/`scenario` 定位**全线剔除**，不影响其它场景。 |
 
 判据 helper（`cli/lib/kb-topology.mjs` 导出，供其它模块复用）：
@@ -128,7 +128,6 @@ getEnabledScenarios(topology)  // (topology?.cli?.scenarios ?? []).filter(s => s
 | 概念 | 对应命令 |
 | --- | --- |
 | 校验拓扑结构/machines 形状 | `x-kb validate` |
-| 拓扑 → Mermaid 生成物 | `x-kb render` |
 | 展开某条 machine 的线性路径并驱动状态机 | `x-kb flow start --chain <id>` |
 | 列全部 machines + 节点 + 短路场景 | `x-kb chains` |
 | 增删改 machine（`chain` 是历史命名，内部落 `cli.flow.machines`） | `x-kb chain add\|edit\|rm` |

@@ -12,11 +12,10 @@ description: 怎么用 kb-cli——动词全集 / 路由消费模型 / skills-de
 | 动词 | 作用 | 写 `.kb-topology.yaml` |
 |---|---|---|
 | `validate [--json]` | 拓扑 schema + 结构约束校验 | 否 |
-| `render [--stdout]` | 拓扑 → Mermaid 生成物 | 否 |
 | `flow <start\|next\|amend\|...>` | 多跳链路状态机（多实例 `--as/--on`） | 是（flow 状态） |
 | `chains [--status] [--json]` | 路由目录（链谱/成员/活跃实例） | 否 |
-| `chain <add\|edit\|rm>` | 配置链谱模板 → 自动 validate → render | **是** |
-| `node <add\|edit\|rm>` | 配置节点模板 → 自动 validate → render | **是** |
+| `chain <add\|edit\|rm>` | 配置链谱模板 → 自动 validate | **是** |
+| `node <add\|edit\|rm>` | 配置节点模板 → 自动 validate | **是** |
 | `scenarios [--json]` | 场景菜单（仅 id+label，省 token，供 hook 注入） | 否 |
 | `scenario <id> [--json] [--print]` | 单场景定位 → 吐编排链（每节点标 kind/披露·执行） | 否 |
 | `run-node <id>` | 执行 **script 类** 节点（跑 shell、记 gate 凭据） | 否 |

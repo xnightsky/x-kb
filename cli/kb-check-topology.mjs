@@ -16,7 +16,6 @@ import {
   loadTopology, baseTopologyPath, getMemberIds, getRouterId, getVirtualNodes,
 } from './lib/kb-topology.mjs';
 import { validateTopologyExtended, getSpectrumChainIds } from './domain/kb-topology-validate.mjs';
-import { renderTopologyArtifacts, DEFAULT_OUTPUT_DIR } from './render/kb-topology-render.mjs';
 import { ok as okPrint, fail as failPrint } from './lib/output.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -170,30 +169,6 @@ export function reconcileTopology(topology, sources) {
   return issues;
 }
 
-/**
- * 校验 Mermaid 生成物与 `.kb-topology.base.yaml` 同步（重新 render 后 diff 须为空）。
- *
- * @param {object} topology
- * @param {string} kbRootPath
- * @returns {string[]}
- */
-export function checkGeneratedArtifactsSync(topology, kbRootPath) {
-  const issues = [];
-  const expected = renderTopologyArtifacts(topology);
-  for (const [relPath, content] of Object.entries(expected)) {
-    const abs = join(kbRootPath, relPath);
-    if (!existsSync(abs)) {
-      issues.push(`生成物缺失: ${relPath}（运行 kb-cli render）`);
-      continue;
-    }
-    const actual = readFileSync(abs, 'utf-8');
-    if (actual !== content) {
-      issues.push(`生成物漂移: ${relPath}（运行 kb-cli render 重生成）`);
-    }
-  }
-  return issues;
-}
-
 // 仅作为主模块执行时才跑 CLI：顶层 process.exit 会把静态 import 本文件的测试进程无声杀死（exit 0 假绿），
 // 2026-07-04 实测 cli.test/topology.test 因此从未真正执行过断言——库用途必须走此闸门。
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
@@ -218,10 +193,9 @@ if (extErrors.length === 0) {
 }
 
 const readme = readFileSync(join(kbRoot, 'README.md'), 'utf-8');
-// cli.render 段不在 REQUIRED_TOP_LEVEL_KEYS / schema 校验范围内，手改丢失时须优雅降级而非硬崩溃。
-const outputDir = loaded.data.cli?.render?.output_dir ?? DEFAULT_OUTPUT_DIR;
+// routing doc 落在 router skill 的 references 下；router id 从拓扑读，不硬编码 skill 名（边界防火墙）。
 const chainsDoc = readFileSync(
-  join(kbRoot, outputDir, 'routing-topology-and-chains.md'),
+  join(kbRoot, 'skills-def', 'skills', getRouterId(loaded.data), 'references', 'routing-topology-and-chains.md'),
   'utf-8',
 );
 const skillSubModes = loadSkillSubModes(loaded.data);
@@ -236,14 +210,6 @@ if (reconcileIssues.length === 0) {
   ok('子模式 / 场景 / 链谱 与文档镜像一致');
 } else {
   for (const issue of reconcileIssues) fail(issue);
-}
-
-console.log('\n[G] 生成物 ↔ topology 同步');
-const syncIssues = checkGeneratedArtifactsSync(loaded.data, kbRoot);
-if (syncIssues.length === 0) {
-  ok('Mermaid 生成物与 .kb-topology.base.yaml 同步');
-} else {
-  for (const issue of syncIssues) fail(issue);
 }
 
 console.log('');

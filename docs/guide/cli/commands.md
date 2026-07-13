@@ -8,14 +8,13 @@
 用 `x-kb --help`（或 `node cli/kb-cli.mjs --help`）随时看可用动词：
 
 ```text
-用法: x-kb <validate|render|flow|chains|chain|scenarios|scenario|run-node|enable|disable> [options]
+用法: x-kb <validate|flow|chains|chain|scenarios|scenario|run-node|enable|disable> [options]
 
   validate   拓扑 schema + 结构约束（无环/跳数/成员/闸门）
-  render     .kb-topology.yaml → Mermaid 生成物（默认写 topology.render.output_dir 指定目录）
   flow       链路状态机（多实例：--as/--on）
   chains     路由目录（链谱/成员/L0/活跃实例；--status 只吐实例态）
-  chain      配置链谱模板（add/edit/rm；写 .kb-topology.yaml → 自动 validate → 自动 render）
-  node       配置节点模板（add/edit/rm；写 .kb-topology.yaml → 自动 validate → 自动 render）
+  chain      配置链谱模板（add/edit/rm；写 .kb-topology.yaml → 自动 validate）
+  node       配置节点模板（add/edit/rm；写 .kb-topology.yaml → 自动 validate）
   scenarios  场景菜单（仅 id+label，省 token；供 hook 注入）
   scenario   按 id 精确取一个场景，吐编排链（每节点标注 kind 及披露/执行）
   run-node   执行族节点：以 shell 跑其 run 命令，输出结果与 pass/fail
@@ -48,46 +47,6 @@ x-kb validate --json
 ```
 
 失败时人类可读模式把每条错误各打一行 `✗ ...` 到 stderr，退出码 1；`--json` 模式把 `errors` 数组塞进同一个对象、退出码同样非零。
-
----
-
-## `render` — 拓扑渲染
-
-校验通过后把拓扑渲染成 4 份 Mermaid 生成物：
-
-| 产物 | 说明 |
-| --- | --- |
-| `kb-routing/references/generated-topology-macro.mmd.md` | 宏观任务生命周期（KB 作为再入调度面） |
-| `kb-routing/references/generated-topology-meso.mmd.md` | 中观多级决策树 |
-| `kb-routing/references/generated-topology-micro.mmd.md` | 微观成员协作网（router 分发扇出 + 人批闸门） |
-| `kb-routing/references/generated-chains.mmd.md` | 链谱 hop 序列 |
-
-写盘目录由 `topology.cli.render.output_dir` 指定（生产值 `skills-def/skills/kb-routing/references`），相对仓库根拼接。
-
-```bash
-x-kb render            # 写盘（无 --stdout 时的默认目标）
-x-kb render --stdout   # 只打印，不写盘（调试/查看）
-x-kb render --strict   # 目标目录缺失导致有生成物被跳过时，视为失败（非零退出）
-```
-
-`--stdout` 真实输出片段（对生产 `.kb-topology.base.yaml`）：
-
-~~~text
---- skills-def/skills/kb-routing/references/generated-topology-macro.mmd.md ---
-<!-- GENERATED — 勿手改 -->
-<!-- 真相源: .kb-topology.base.yaml · 再生: x-kb render -->
-
-# generated-topology-macro
-
-```mermaid
-flowchart LR
-  s0["理解需求"] --> s1["设计选型"]
-  ...
-```
-~~~
-
-> 这些生成物都是「真相源导出件」，不要手改。改了也会在下次 `render` 时被覆盖。
-> 无 `--stdout`/`--strict` 时，目标目录不存在会对每个生成物打印 `⚠ 跳过写入 <relPath>（目录不存在）` 并优雅降级（不 throw），仍返回 0——只有 `--strict` 才把「有跳过」当失败。
 
 ---
 
@@ -274,7 +233,7 @@ small_known_change  小范围已知改动
 
 ## `chain` / `node` — 配置链谱与节点模板
 
-`chain`/`node` 动词族直接修改运行时拓扑文件（`.kb-topology.yaml`，或 `X_KB_DIR` 指定目录下的同名文件），并在落盘前自动 `validate` + 自动 `render`。**失败时不会写文件**（内存中编辑 → 转字符串 → 双重校验通过才落盘）。
+`chain`/`node` 动词族直接修改运行时拓扑文件（`.kb-topology.yaml`，或 `X_KB_DIR` 指定目录下的同名文件），并在落盘前自动 `validate`。**失败时不会写文件**（内存中编辑 → 转字符串 → 双重校验通过才落盘）。
 
 ### `chain add|edit|rm`
 
@@ -304,8 +263,6 @@ x-kb chain add x --hops "a,b"
 x-kb chain add tech-selection --name x --hops "kb-recall,kb-plan"
 # → [kb-cli chain add] id 已存在: tech-selection
 ```
-
-> **已知行为**：本仓库自身跑 `chain add/edit/rm` 时，落盘成功后会看到 4 行 `⚠ 跳过写入 skills-def/skills/kb-routing/references/generated-*.mmd.md（目录不存在）` + `[kb-cli chain] 生成物未同步（目录缺失）`——`.kb-topology.yaml` 本体确已正确写入（可用 `x-kb validate`/`x-kb chains` 确认），只是本次调用没有同步 Mermaid 生成物。想要生成物同步，额外单独跑一次 `x-kb render`。
 
 ### `node add|edit|rm`
 
@@ -347,8 +304,6 @@ x-kb node rm my-skill
 x-kb node rm kb-recall
 # → [kb-cli node rm] 拒绝删除必需 skill 成员: kb-recall（会破坏校验）（退出码 1）
 ```
-
-`chain`/`node` 共享同一份「生成物未同步」已知行为，见上文。
 
 ---
 
@@ -452,10 +407,7 @@ KB Topology Reconciliation (.kb-topology.base.yaml ↔ 文档镜像)
 [D] topology ↔ 文档对账
 ✓ 子模式 / 场景 / 链谱 与文档镜像一致
 
-[G] 生成物 ↔ topology 同步
-✓ Mermaid 生成物与 .kb-topology.base.yaml 同步
-
-Checks: 3, Errors: 0
+Checks: 2, Errors: 0
 退出码: 0
 ✓ PASS
 ```
@@ -529,7 +481,7 @@ x-kb attention --json
 
 ## `enable` / `disable` — `cli.enable` 总闸
 
-`cli.enable`（顶层布尔，省略即 `true`）是 KB 路由的总 kill-switch：`false` 时 **attention/scenarios/scenario 等召回面全静默**（第一次 session 输入起零场景召回），但 `validate`/`render`/`flow`/`chain`·`node` 等工具/维护面**照常可用**（关了 KB 也能修拓扑）。完整语义见 [`concepts.md`](concepts.md) 「cli.enable 总闸 + per-scenario enable」一节。
+`cli.enable`（顶层布尔，省略即 `true`）是 KB 路由的总 kill-switch：`false` 时 **attention/scenarios/scenario 等召回面全静默**（第一次 session 输入起零场景召回），但 `validate`/`flow`/`chain`·`node` 等工具/维护面**照常可用**（关了 KB 也能修拓扑）。完整语义见 [`concepts.md`](concepts.md) 「cli.enable 总闸 + per-scenario enable」一节。
 
 ```bash
 x-kb enable

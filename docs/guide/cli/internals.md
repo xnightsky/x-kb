@@ -26,7 +26,7 @@ env X_KB_DIR（若其下 .kb-topology.yaml 存在）
 
 - **`version`**：固定 `2`。
 - **`skills`**：节点注册表。`kind: prompt`（`payload` 内联或 `path` 引用文件二选一）/ `script`（`run` 命令，可选 `gate`+`enforce: soft|hook`，或更细粒度的 `gates: [{sub_mode, enforce}]`）/ `skill`（`ref` 须等于自身 id，另需 `responsibility`/`io`/`constraint_dimension`/`entry_signals` 四字段——目前无生产用例，CLI `node add` 也没有对应 flag 能填这四个字段，见 [`commands.md`](commands.md) 的 `node` 一节）。
-- **`cli`**：确定性编排数据——`router`（调度器 id，默认 `kb-routing`）、`enable`（总闸，可选布尔）、`render.output_dir`（生成物写盘目录）、`flow.machines`（statechart 库）、`scenarios`（路由场景表）。
+- **`cli`**：确定性编排数据——`router`（调度器 id，默认 `kb-routing`）、`enable`（总闸，可选布尔）、`flow.machines`（statechart 库）、`scenarios`（路由场景表）。
 
 ## machines/statechart 模型（实现落点）
 
@@ -48,15 +48,14 @@ env X_KB_DIR（若其下 .kb-topology.yaml 存在）
 
 ## 代码分层
 
-`cli/` 目录结构一句话：根目录放 x-kb 主入口和独立 check/resolver 脚本，`lib/` 是共享内核+持久化，`domain/` 是领域逻辑，`render/` 是 Mermaid 渲染，`commands/` 是子命令 handler。
+`cli/` 目录结构一句话：根目录放 x-kb 主入口和独立 check/resolver 脚本，`lib/` 是共享内核+持久化，`domain/` 是领域逻辑，`commands/` 是子命令 handler。
 
 | 目录 | 代表文件 | 职责 |
 | --- | --- | --- |
 | `cli/` | `kb-cli.mjs`（x-kb 主入口）、独立 check/resolver 脚本（`kb-resolve.mjs`、`kb-check-consistency.mjs`、`kb-check-routing.mjs`、`kb-check-topology.mjs`、`kb-check-boundary.mjs`、`kb-scan-drift.mjs`） | 可执行入口；主 CLI 范围是 topology/node/flow/attention 编排，独立脚本不属于主 CLI |
-| `cli/lib/` | `kb-paths.mjs`、`kb-topology.mjs`、`kb-topology-extends.mjs`、`artifacts.mjs` | 共享解析、`extends` 展开、写盘 |
+| `cli/lib/` | `kb-paths.mjs`、`kb-topology.mjs`、`kb-topology-extends.mjs`、`kb-topology-write.mjs` | 共享解析、`extends` 展开、安全写盘 |
 | `cli/domain/` | `kb-topology-validate.mjs`、`kb-topology-resolve.mjs`、`kb-topology-flow.mjs`、`kb-flow.mjs` | 校验、链模板展开、machine 实例化、flow 状态机 reducer |
-| `cli/render/` | `kb-topology-render.mjs` | 拓扑 → Mermaid |
-| `cli/commands/` | `validate.mjs`、`render.mjs`、`kb-topology-chains.mjs`、`kb-topology-config.mjs`、`kb-topology-scenarios.mjs`、`kb-topology-run-node.mjs`、`kb-topology-attention.mjs`、`kb-topology-toggle.mjs` | 子命令 handler，一文件对一/两个动词 |
+| `cli/commands/` | `validate.mjs`、`kb-topology-chains.mjs`、`kb-topology-config.mjs`、`kb-topology-scenarios.mjs`、`kb-topology-run-node.mjs`、`kb-topology-attention.mjs`、`kb-topology-toggle.mjs` | 子命令 handler，一文件对一/两个动词 |
 
 `kb-cli.mjs` 是纯分发器：按 `process.argv` 的第一个 token 动态 `import()` 对应 handler、转发退出码；`flow` 子命令直接调用已收编的 `kb-flow.mjs` reducer（不再是独立脚本）。
 
@@ -66,10 +65,8 @@ env X_KB_DIR（若其下 .kb-topology.yaml 存在）
 
 `chain`/`node`/`enable`/`disable` 四个写动词共享一套模式：**内存编辑 → 转字符串 → 双重校验 → 校验通过才落盘**（用 `yaml.parseDocument` 做文档级编辑，保留原文件的注释与格式）：
 
-- `chain`/`node`：编辑内存中的 YAML 文档树 → `doc.toString()` → 重新 `parseYaml` 成对象 → 跑 `validateTopologySchema` + `validateTopologyExtended` → 全通过才 `writeFileSync`，随后同步渲染 Mermaid 生成物（`renderTopologyArtifacts` + `writeArtifacts`；目标目录不存在时优雅降级——`writeArtifacts` 打印 `⚠ 跳过写入 ...` 并跳过，不 throw）。
+- `chain`/`node`：编辑内存中的 YAML 文档树 → `doc.toString()` → 重新 `parseYaml` 成对象 → 跑 `validateTopologySchema` + `validateTopologyExtended` → 全通过才经 `writeTopologySafely` 落盘（非 git 托管时覆盖前自动 `.bak` 备份）。
 - `enable`/`disable`：只改 `cli.enable` 一个字段 → 写盘 → 用 `loadTopology()`（**展开 `extends` 后**）重新校验，因为运行时文件本身可能只有 `extends` + 增量、裸校验会假失败；若校验不过，**自动回滚写回原始内容**并非零退出。
-
-> **已知行为（不在本次文档范围内修复）**：`kb-cli.mjs` 分发 `chain`/`node` 时没有显式传 `kbRoot`（对比 `render` 命令会传 `{ kbRoot }`），`runChainConfigCli`/`runNodeConfigCli` 因此退回默认值 `resolve(__dirname, '..')`——这里 `__dirname` 是 handler 模块自身所在的 `cli/commands/`，退回结果是 `cli/`（而非仓库根）。`cli/skills-def/...` 这个目录并不存在，导致 `chain`/`node` 落盘 `.kb-topology.yaml` 成功后，生成物写入总是被 `writeArtifacts` 判定「目录不存在」而跳过（见 [`commands.md`](commands.md) 「已知行为」提示）。`.kb-topology.yaml` 本体不受影响，只是当次调用不会顺带同步 Mermaid；补跑一次 `x-kb render` 即可。
 
 ## AI 在环路由与 flow stepper 如何协作
 
@@ -88,7 +85,7 @@ env X_KB_DIR（若其下 .kb-topology.yaml 存在）
 | `scenarios` | 过滤后列表为空（human 无行 / `--json` `[]`） | `kb-topology-scenarios.mjs` `runScenariosCli` |
 | `scenario <id>` | 视为不可用（`{ok:false, disabled:true}`） | `kb-topology-scenarios.mjs` `runScenarioCli` |
 | `chains` | 只清空 `l0` 段（`chains`/`nodes` 结构面照常显示） | `kb-topology-chains.mjs` `buildChainsCatalog` |
-| `validate`/`render`/`flow`/`chain`/`node` | 不受影响 | — |
+| `validate`/`flow`/`chain`/`node` | 不受影响 | — |
 
 `attention` 是**主战场**：它是 hook 每次注入的入口，`cli.enable:false` 直接在最前面短路，做到「第一次 session 输入起零场景召回」——这是本特性证明「KB 路由对下游无影响」的核心机制。设计全文见 [`docs/design/2026-07-12-cli-enable-toggle.md`](../../design/2026-07-12-cli-enable-toggle.md)。
 

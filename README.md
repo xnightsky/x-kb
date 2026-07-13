@@ -57,10 +57,10 @@
             .kb-topology.yaml        ── 运行时实体(每机一份,gitignored;X_KB_DIR 可改目录)
                       │
      ┌────────────────┼──────────────────────────────┐
-     │ 校验 / 渲染      │ 投影给 AI / hook               │ 多跳执行
+     │ 校验            │ 投影给 AI / hook               │ 多跳执行
      ▼                 ▼                              ▼
- validate/render   scenarios(场景菜单,省 token)     flow(状态机,多实例 --as/--on)
- schema · Mermaid  scenario <id>(编排链;节点标        run-node(script 类节点执行)
+ validate           scenarios(场景菜单,省 token)     flow(状态机,多实例 --as/--on)
+ schema             scenario <id>(编排链;节点标        run-node(script 类节点执行)
                     prompt·披露 / script·执行)
                    attention(空闲→菜单 / 僵住→催办)
                       │ hook 载荷
@@ -69,8 +69,8 @@
             SessionStart·UserPromptSubmit 注场景菜单 · PreToolUse flow 硬闸 · Stop 路由债提醒
 ```
 
-> **对账(单真相源保证)**:`x-kb` 的 `kb-check-topology` 把 `.kb-topology.base.yaml` ↔ 三处镜像(**本 README 场景速查表** / 成员 `SKILLS.md` 子模式 / 生成链谱图)单向对齐;镜像只跟随真相源,不各自维护。
-> **拓扑视图产物**:`x-kb render` 导出的 Mermaid 生成物(`generated-topology-*.mmd.md`)与 `x-kb chains` 运行时目录在 [`skills-def/skills/kb-routing/references/`](skills-def/skills/kb-routing/references/)。
+> **对账(单真相源保证)**:`x-kb` 的 `kb-check-topology` 把 `.kb-topology.base.yaml` ↔ 三处镜像(**本 README 场景速查表** / 成员 `SKILLS.md` 子模式 / 链谱参考文档)单向对齐;镜像只跟随真相源,不各自维护。
+> **路由参考文档**:kb-routing 的三层拓扑 + 链谱参考在 [`skills-def/skills/kb-routing/references/routing-topology-and-chains.md`](skills-def/skills/kb-routing/references/routing-topology-and-chains.md)（`SKILLS.md` 的按需加载附录）。
 
 **约束维度各不相同**(别套错):
 `kb-recall` 用**深度协议**(读几个文件,L0–L4);外部源 skills 用**信源等级**(S0–S4)+ **E0–E3 档位**(动几个源);`kb-plan` 用**存储策略**(临时 or 规范归档);`kb-curate` 用**审批闸门**(scan 只读 / propose 只写提案 / execute 必须人批)。深度分层是 recall 专属。
@@ -266,7 +266,7 @@ node cli/kb-resolve.mjs plans
 
 | 脚本 | 路径 | 用途 |
 |------|------|------|
-| `kb-cli.mjs` | `cli/` | CLI 总入口/分发器(`bin: x-kb`):`validate / render / flow / chains / chain / node / scenarios / scenario / run-node / attention / skills / enable / disable`。动词细节见 `x-kb skills get core` |
+| `kb-cli.mjs` | `cli/` | CLI 总入口/分发器(`bin: x-kb`):`validate / flow / chains / chain / node / scenarios / scenario / run-node / attention / skills / enable / disable`。动词细节见 `x-kb skills get core` |
 | `kb-resolve.mjs` | `cli/` | 默认路径别名解析器,输出 `DEFAULT_PATHS` 中的约定路径 |
 | `kb-scan-drift.mjs` | `cli/` | 死路径侦察(kb-curate scan 的确定性子步骤) |
 | `kb-check-consistency.mjs` | `cli/` | 一致性检测:TODO.md 归档链接、plans/ status、superseded_by 指向 |
@@ -276,7 +276,7 @@ node cli/kb-resolve.mjs plans
 | `lib/kb-paths.mjs` | `cli/lib/` | 路径默认值与仓库根工具;不读任何配置文件 |
 | `lib/kb-topology.mjs` | `cli/lib/` | `.kb-topology.yaml` 唯一解析入口(加载优先级 `X_KB_DIR` > 宿主根 > `.example`) |
 | `lib/kb-topology-extends.mjs` | `cli/lib/` | `extends` 继承合并(运行时实体只写增量,base 经此并入) |
-| `commands/kb-topology-config.mjs` | `cli/commands/` | `x-kb chain\|node <add\|edit\|rm>` 配置动词:写 `.kb-topology.yaml`→自动 validate→render(经统一安全写,非 git 托管覆盖前自动 `.bak`) |
+| `commands/kb-topology-config.mjs` | `cli/commands/` | `x-kb chain\|node <add\|edit\|rm>` 配置动词:写 `.kb-topology.yaml`→自动 validate(经统一安全写,非 git 托管覆盖前自动 `.bak`) |
 | `commands/kb-topology-{chains,scenarios,attention,run-node,toggle,skills}.mjs` | `cli/commands/` | 分别驱动 `chains` / `scenarios·scenario` / `attention` / `run-node` / `enable·disable`(总闸) / `skills`(自说明书) |
 
 ---
@@ -297,7 +297,7 @@ pnpm -F @skill/kb run test:paths            # 默认路径别名解析
 pnpm -F @skill/kb run test:flow             # flow 链路状态机(多实例 + TTL 淘汰)
 pnpm -F @skill/kb run test:topology         # .kb-topology 解析 + 对账 + 畸形回退
 pnpm -F @skill/kb run test:topology-extends # extends 合并/展开(双桶末态)
-pnpm -F @skill/kb run test:cli              # x-kb validate/render
+pnpm -F @skill/kb run test:cli              # x-kb validate 等子命令
 pnpm -F @skill/kb run test:boundary         # kb-check-boundary 扫描器自测
 pnpm -F @skill/kb run test:calibration      # resync 静态重放标定 runner
 pnpm -F @skill/kb run test:debt             # 路由债判定 reducer(kb-debt-core)
@@ -390,9 +390,8 @@ x-kb/                                    # 仓库根（package.json bin: x-kb �
 │   │   ├── kb-topology-resolve.mjs      # 命名链模板展开（route_to → hops）
 │   │   ├── kb-topology-flow.mjs         # cli.flow.machines（线性路径）→ kb-flow 链实例化
 │   │   └── kb-flow.mjs                  # 多跳链 reducer 状态机（内部库，入口 x-kb flow）
-│   ├── render/kb-topology-render.mjs    # .kb-topology.yaml → Mermaid 生成物
 │   └── commands/                        # 子命令 handler（每动词一支）
-│       ├── validate.mjs / render.mjs                 # validate / render 入口
+│       ├── validate.mjs                              # validate 入口
 │       ├── kb-topology-chains.mjs                    # chains 路由目录装配
 │       ├── kb-topology-config.mjs                    # chain|node add/edit/rm（统一安全写）
 │       ├── kb-topology-scenarios.mjs                 # scenarios / scenario

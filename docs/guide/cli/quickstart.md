@@ -39,12 +39,6 @@ x-kb validate
 # → ✓ 拓扑文件校验通过 (D:\workspace\project\x-kb\.kb-topology.base.yaml)
 ```
 
-```bash
-# 3. 重新生成 Mermaid 生成物（拓扑 / 链谱）
-x-kb render
-# 产物写入 skills-def/skills/kb-routing/references/generated-*.mmd.md，勿手改
-```
-
 ## 端到端 worked example：跑通一条链
 
 拿 `recall-external-plan`（recall → 外部源 → plan，3 跳）走一遍从启动到完成的全过程。
@@ -112,4 +106,4 @@ Claude 会话内对应 `/kb-off` / `/kb-on` slash 命令。完整语义见 [`con
 
 ## 一句话总结
 
-日常操作三板斧：`x-kb chains` 看目录，`x-kb validate` 保健康，`x-kb render` 同步图；多跳链交给 `x-kb flow` 管状态；拓扑配置用 `x-kb chain add|edit|rm` / `x-kb node add|edit|rm`；需要临时熄火用 `x-kb enable` / `x-kb disable`；定期检查交给 `kb-scan-drift` / `kb-check-*` 独立脚本（见 [`standalone.md`](standalone.md)）。
+日常操作两板斧：`x-kb chains` 看目录，`x-kb validate` 保健康；多跳链交给 `x-kb flow` 管状态；拓扑配置用 `x-kb chain add|edit|rm` / `x-kb node add|edit|rm`；需要临时熄火用 `x-kb enable` / `x-kb disable`；定期检查交给 `kb-scan-drift` / `kb-check-*` 独立脚本（见 [`standalone.md`](standalone.md)）。

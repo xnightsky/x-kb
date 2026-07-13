@@ -4,7 +4,7 @@
  * @module cli/lib/kb-topology
  *
  * 作为 topology 的唯一解析入口：其余消费方（doctor / check / 测试）共享此模块，不重复实现解析。
- * Phase 1 只做加载 + schema 校验；resolve/render/flow 属 Phase 2。
+ * Phase 1 只做加载 + schema 校验；resolve/flow 属 Phase 2。
  *
  * 加载策略：env `X_KB_DIR`（其下 `.kb-topology.yaml` 存在则）覆盖 → 宿主根 `.kb-topology.yaml`（运行时实体）
  * → 回退 `.kb-topology.example.yaml`（提交模板）。

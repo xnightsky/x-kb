@@ -32,7 +32,7 @@ node cli/kb-cli.mjs validate    # 起底后手动校验一次（validate 读同�
 
 ## 编辑（edit）
 
-优先用动词改，别手撸 YAML（动词自带文档级编辑、保留注释、自动 validate + render）：
+优先用动词改，别手撸 YAML（动词自带文档级编辑、保留注释、自动 validate）：
 
 - `kb-cli chain <add|edit|rm> ...` — 链谱模板。
 - `kb-cli node <add|edit|rm> ...` — 节点模板。

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * @file cli.test.mjs — kb-cli validate/render 确定性测试
+ * @file cli.test.mjs — kb-cli validate 确定性测试
  * @module skills-def/kb/tests/cli
  *
  * 用法: node tests/cli.test.mjs  （或 pnpm run test:cli）
@@ -12,22 +12,13 @@ import { readFileSync, writeFileSync, mkdtempSync, rmSync, existsSync, mkdirSync
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseTopology, validateTopologySchema, baseTopologyPath, getRouterId, isKbEnabled } from '../cli/lib/kb-topology.mjs';
+import { parseTopology, validateTopologySchema, baseTopologyPath, getRouterId, isKbEnabled, getEnabledScenarios } from '../cli/lib/kb-topology.mjs';
 import {
   validateTopologyExtended,
   MAX_MACHINE_STATES,
   getSpectrumChainIds,
 } from '../cli/domain/kb-topology-validate.mjs';
 import {
-  renderTopologyArtifacts,
-  renderMacroMermaid,
-  renderMesoMermaid,
-  renderMicroMermaid,
-  renderChainsMermaid,
-  GENERATED_ARTIFACTS,
-} from '../cli/render/kb-topology-render.mjs';
-import {
-  checkGeneratedArtifactsSync,
   reconcileTopology,
   loadSkillSubModes,
 } from '../cli/kb-check-topology.mjs';
@@ -40,8 +31,6 @@ import { runToggleCli } from '../cli/commands/kb-topology-toggle.mjs';
 import { runScenariosCli, runScenarioCli } from '../cli/commands/kb-topology-scenarios.mjs';
 import { runNodeCli } from '../cli/commands/kb-topology-run-node.mjs';
 import { runAttentionCli, ATTENTION_STALL_MS } from '../cli/commands/kb-topology-attention.mjs';
-import { runRenderCli } from '../cli/commands/render.mjs';
-import { writeArtifacts } from '../cli/lib/artifacts.mjs';
 import { runFlowCli } from '../cli/domain/kb-flow.mjs';
 import { stringify as stringifyYaml } from 'yaml';
 
@@ -143,82 +132,6 @@ try {
   ok('getSpectrumChainIds 5 条附录链谱');
 } catch (e) { bad('spectrum ids', e); }
 
-// 6. render 生成物与 sync 校验（生成物真相源 = base）
-try {
-  const topo = parseTopology(baseTopologyPath);
-  const issues = checkGeneratedArtifactsSync(topo, kbRoot);
-  assert.deepEqual(issues, [], issues.join('\n'));
-  ok('checkGeneratedArtifactsSync 当前仓库零漂移');
-} catch (e) { bad('sync check', e); }
-
-// 6b. render 输出目录来自 topology.cli.render.output_dir（非硬编码）
-try {
-  const { renderTopologyArtifacts } = await import('../cli/render/kb-topology-render.mjs');
-  const data = parseTopology(baseTopologyPath);
-  const arts = renderTopologyArtifacts(data);
-  assert.ok(Object.keys(arts).length > 0, '至少产出一个生成物');
-  assert.ok(Object.keys(arts).every((k) => k.startsWith(data.cli.render.output_dir)));
-  ok('render 输出目录来自 topology.cli.render.output_dir');
-} catch (e) { bad('render output dir', e); }
-
-// 7. 手改生成物 → check 报错（随后还原）
-try {
-  const rel = 'skills-def/skills/kb-routing/references/generated-topology-macro.mmd.md';
-  const abs = join(kbRoot, rel);
-  const original = readFileSync(abs, 'utf-8');
-  writeFileSync(abs, original + '\n<!-- tampered -->\n', 'utf-8');
-  const topo = parseTopology(baseTopologyPath);
-  const issues = checkGeneratedArtifactsSync(topo, kbRoot);
-  assert.ok(issues.some((i) => i.includes('生成物漂移')));
-  writeFileSync(abs, original, 'utf-8');
-  ok('手改生成物后 sync 校验报错（已还原）');
-} catch (e) { bad('tamper sync', e); }
-
-// 8. render CLI 写盘
-try {
-  const r = runCli(['render']);
-  assert.equal(r.status, 0, r.stderr);
-  const topo = parseTopology(baseTopologyPath);
-  const outputDir = topo.cli.render.output_dir;
-  for (const name of Object.keys(GENERATED_ARTIFACTS)) {
-    const content = readFileSync(join(kbRoot, outputDir, name), 'utf-8');
-    assert.match(content, /GENERATED — 勿手改/);
-  }
-  ok('kb-cli render 写入全部生成物');
-} catch (e) { bad('render cli', e); }
-
-// 8b. writeArtifacts 缺目录优雅降级：不 throw，warn 后 skip，不写文件
-try {
-  const dir = mkdtempSync(join(tmpdir(), 'kbartifacts-' + Date.now() + '-'));
-  const missingRel = 'skills-def/skills/kb-routing/references/generated-topology-macro.mmd.md';
-  const warnLines = [];
-  const origWarn = console.warn;
-  console.warn = (...a) => warnLines.push(a.join(' '));
-  let result;
-  try {
-    result = writeArtifacts(dir, { [missingRel]: 'content' });
-  } finally {
-    console.warn = origWarn;
-  }
-  assert.deepEqual(result.written, []);
-  assert.deepEqual(result.skipped, [missingRel]);
-  assert.ok(!existsSync(join(dir, missingRel)), '目录不存在时不应写文件');
-  assert.ok(warnLines.some((l) => l.includes(missingRel)), '应 warn 提示缺目录');
-  rmSync(dir, { recursive: true, force: true });
-  ok('writeArtifacts 缺目录 warn+skip 不 throw');
-} catch (e) { bad('writeArtifacts missing dir', e); }
-
-// 8c. runRenderCli 缺目录：默认优雅降级返回 0，--strict 返回非零
-try {
-  const dir = mkdtempSync(join(tmpdir(), 'kbrender-strict-' + Date.now() + '-'));
-  const codeSoft = runRenderCli([], { kbRoot: dir });
-  assert.equal(codeSoft, 0, '缺目录默认优雅降级应返回 0');
-  const codeStrict = runRenderCli(['--strict'], { kbRoot: dir });
-  assert.notEqual(codeStrict, 0, '--strict 下缺目录应返回非零');
-  rmSync(dir, { recursive: true, force: true });
-  ok('render CLI 缺目录：默认降级 0，--strict 非零');
-} catch (e) { bad('render strict missing dir', e); }
-
 // 9. reconcile 仍全绿（对账真相源 = base；链谱从 topology 读；SKILL.md 成员表已退役，无需对账）
 try {
   const topo = parseTopology(baseTopologyPath);
@@ -231,12 +144,12 @@ try {
   ok('reconcileTopology 链谱改从 topology 读后仍一致');
 } catch (e) { bad('reconcile after refactor', e); }
 
-// 10. kb-check-topology 聚合含 sync
+// 10. kb-check-topology 聚合对账全绿
 try {
   const r = spawnSync(process.execPath, [checkTopologyCli], { encoding: 'utf-8' });
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.match(r.stdout, /Mermaid 生成物与 \.kb-topology\.base\.yaml 同步/);
-  ok('kb-check-topology 含生成物 sync 校验');
+  assert.match(r.stdout, /子模式 \/ 场景 \/ 链谱 与文档镜像一致/);
+  ok('kb-check-topology 聚合对账全绿');
 } catch (e) { bad('check topology full', e); }
 
 // 11. resolveChainTemplate：命中线性 machine 展开其 effective node 路径
@@ -416,17 +329,11 @@ try {
 try {
   const dir = mkdtempSync(join(tmpdir(), 'kbchain-' + Date.now() + '-'));
   const topo = join(dir, 'test-topology.yaml');
-  const tempKbRoot = join(dir, 'kb-root');
   writeFileSync(topo, readFileSync(baseTopologyPath, 'utf-8'), 'utf-8');
-  // writeArtifacts 缺目录优雅降级、不再自动 mkdir：round-trip 需预先模拟「skill 已安装」的目录树。
-  mkdirSync(join(tempKbRoot, 'skills-def', 'skills', 'kb-routing', 'references'), { recursive: true });
-  const code = runChainConfigCli(['add', 'test-chain', '--name', '测试链', '--hops', 'kb-recall,kb-plan'], { topologyPath: topo, kbRoot: tempKbRoot });
+  const code = runChainConfigCli(['add', 'test-chain', '--name', '测试链', '--hops', 'kb-recall,kb-plan'], { topologyPath: topo });
   assert.equal(code, 0);
   const updated = parseTopology(topo);
   assert.ok(updated.cli.flow.machines.some((c) => c.id === 'test-chain'));
-  const chainsArtifact = join(tempKbRoot, 'skills-def', 'skills', 'kb-routing', 'references', 'generated-chains.mmd.md');
-  assert.ok(existsSync(chainsArtifact), '应生成链谱 Mermaid');
-  assert.match(readFileSync(chainsArtifact, 'utf-8'), /GENERATED/);
   ok('add round-trip');
 } catch (e) { bad('add round-trip', e); }
 
@@ -479,12 +386,10 @@ try {
 try {
   const dir = mkdtempSync(join(tmpdir(), 'kbchain-' + Date.now() + '-'));
   const topo = join(dir, 'test-topology.yaml');
-  const tempKbRoot = join(dir, 'kb-root');
   writeFileSync(topo, readFileSync(baseTopologyPath, 'utf-8'), 'utf-8');
-  mkdirSync(join(tempKbRoot, 'skills-def', 'skills', 'kb-routing', 'references'), { recursive: true });
   const code = runChainConfigCli(
     ['add', 'dup-flow', '--name', '重复演示', '--hops', 'kb-recall,kb-plan,kb-recall'],
-    { topologyPath: topo, kbRoot: tempKbRoot },
+    { topologyPath: topo },
   );
   assert.equal(code, 0);
   const updated = parseTopology(topo);
@@ -513,7 +418,8 @@ try {
 // 验证输出格式与内容完整性。
 try {
   const topo = parseTopology();
-  const expected = (topo.cli?.scenarios ?? [])
+  // 与 CLI 行为对齐：scenarios 命令走 getEnabledScenarios（剔除 per-scenario enable:false）再过滤短路型。
+  const expected = getEnabledScenarios(topo)
     .filter((s) => s.category !== '短路型')
     .map((s) => `${s.id}\t${s.label}`);
   // 通过 CLI 入口验证
@@ -865,78 +771,6 @@ const runAttentionCliMenuTest = () => {
   }
 };
 try { runAttentionCliMenuTest(); } catch (e) { bad('attention cli menu', e); }
-
-// ── Task 4：渲染/对账/scenarios 命令迁移到 skills/cli 双桶 ──
-// 下列 fixture 刻意不含任何旧顶层键（nodes/chains/edges/scenarios/render/router/l0_short_circuit/
-// human_gates），只用双桶数据；旧读取路径遇此 fixture 必得空结果，借此证明消费方已改读双桶。
-
-const RENDER_BUCKET_FIXTURE = {
-  skills: {
-    'skill-a': {
-      kind: 'skill', ref: 'skill-a', responsibility: '测试职责A', io: 'in/out',
-      constraint_dimension: 'x', entry_signals: ['sig-a'],
-      gates: [{ sub_mode: 'stageA', enforce: 'soft' }],
-    },
-    'skill-b': {
-      kind: 'skill', ref: 'skill-b', responsibility: '测试职责B', io: 'in/out',
-      constraint_dimension: 'x', entry_signals: ['sig-b'],
-    },
-  },
-  cli: {
-    router: 'test-router',
-    render: { output_dir: 'custom/render/dir' },
-    flow: {
-      graph: [{ from: 'test-router', to: 'skill-a', kind: 'dispatch' }],
-      machines: [{ id: 'chain-x', name: '链X', spectrum: 9, initial: 'skill-a', states: { 'skill-a': { next: 'skill-b' }, 'skill-b': { final: true } } }],
-    },
-    scenarios: [
-      { id: 'short-a', category: '短路型', label: '短路A', signals: ['sig-short'], route_to: 'skip' },
-      {
-        id: 'normal-a', category: '任务型', label: '普通A', signal: 'sig-normal',
-        signals: ['sig-normal'], route_to: 'skill-a', sub_mode: null, default_depth: 'L1',
-      },
-    ],
-  },
-};
-
-// 46) renderMacroMermaid：L0 计数含短路型（全量场景），从 cli.scenarios 统计而非旧 l0_short_circuit
-try {
-  const md = renderMacroMermaid(RENDER_BUCKET_FIXTURE);
-  assert.match(md, /L0 短路判据 ×1/);
-  ok('renderMacroMermaid L0 计数从 cli.scenarios 短路型统计（bucket-only fixture）');
-} catch (e) { bad('renderMacroMermaid bucket-only', e); }
-
-// 47) renderMesoMermaid：过滤短路型，仅普通场景入图
-try {
-  const md = renderMesoMermaid(RENDER_BUCKET_FIXTURE);
-  assert.match(md, /普通A/);
-  assert.ok(!md.includes('短路A'), 'meso 图不应含短路型场景');
-  ok('renderMesoMermaid 过滤短路型仅留普通场景（bucket-only fixture）');
-} catch (e) { bad('renderMesoMermaid bucket-only', e); }
-
-// 48) renderMicroMermaid：router 分发扇出到成员，闸门读 skills.*.gates（摊平）；跨成员协作边已于 L2 下线
-try {
-  const md = renderMicroMermaid(RENDER_BUCKET_FIXTURE);
-  assert.match(md, /routing --> skill_a/);
-  assert.match(md, /skill_a -\.->\|✋ stageA\| gate_skill_a_stageA/);
-  ok('renderMicroMermaid router 分发扇出 + skills.*.gates 摊平闸门（bucket-only fixture）');
-} catch (e) { bad('renderMicroMermaid bucket-only', e); }
-
-// 49) renderChainsMermaid：链谱读 cli.flow.machines 线性投影
-try {
-  const md = renderChainsMermaid(RENDER_BUCKET_FIXTURE);
-  assert.match(md, /chain_x/);
-  assert.match(md, /链谱 9 · 链X/);
-  ok('renderChainsMermaid 从 cli.flow.machines 生成（bucket-only fixture）');
-} catch (e) { bad('renderChainsMermaid bucket-only', e); }
-
-// 50) renderTopologyArtifacts：输出目录读 cli.render.output_dir
-try {
-  const arts = renderTopologyArtifacts(RENDER_BUCKET_FIXTURE);
-  assert.ok(Object.keys(arts).length > 0);
-  assert.ok(Object.keys(arts).every((k) => k.startsWith('custom/render/dir/')));
-  ok('renderTopologyArtifacts 输出目录读 cli.render.output_dir（bucket-only fixture）');
-} catch (e) { bad('renderTopologyArtifacts bucket-only', e); }
 
 // 51) reconcileTopology：README 对账仅认 13 路由场景，混入短路型噪声验证过滤；sub_modes 读 skills 桶
 try {

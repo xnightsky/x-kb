@@ -119,7 +119,7 @@ function mergeScenarios(base = [], derived = []) {
 /**
  * `cli` 桶合并：禁止整体 spread 覆盖，逐子段分别合并——
  * `enable` 标量派生覆盖（总闸经 extends 展开须存活，否则运行时文件的 cli.enable 被丢）；
- * `router` 标量派生覆盖；`render` 对象浅合并；`flow.machines` 按键 upsert；
+ * `router` 标量派生覆盖；`flow.machines` 按键 upsert；
  * `scenarios` 同 id 整项替换、新 id 追加末尾。
  */
 function mergeCli(base = {}, derived = {}) {
@@ -131,7 +131,6 @@ function mergeCli(base = {}, derived = {}) {
   }
   const merged = {
     router: derived.router ?? base.router,
-    render: { ...(base.render ?? {}), ...(derived.render ?? {}) },
     flow,
     scenarios: mergeScenarios(base.scenarios, derived.scenarios),
   };
