@@ -152,5 +152,19 @@ test('scenario --format raw 与默认逐字节相同（回归锁）', () => {
   assert.equal(rawP.stdout, defP.stdout);
 });
 
+// ---- chains tag ----
+test('chains --format tag：kind=catalog 包裹目录', () => {
+  const r = runCli(['chains', '--format', 'tag']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^<x-kb cmd="chains" kind="catalog" v="1">\n/);
+  assert.match(r.stdout, /链谱模板/); // body 逐字
+});
+
+test('chains --format raw 与默认逐字节相同（回归锁）', () => {
+  const def = runCli(['chains']);
+  const raw = runCli(['chains', '--format', 'raw']);
+  assert.equal(raw.stdout, def.stdout);
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);

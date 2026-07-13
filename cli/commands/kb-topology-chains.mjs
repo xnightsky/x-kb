@@ -10,6 +10,7 @@
 import { loadTopology, getRouterId, isKbEnabled, getEnabledScenarios } from '../lib/kb-topology.mjs';
 import { listActiveInstances } from '../domain/kb-flow.mjs';
 import { getLinearChains } from '../domain/kb-topology-resolve.mjs';
+import { wrapTag } from '../lib/kb-format.mjs';
 
 /**
  * 装配路由目录数据。
@@ -145,7 +146,8 @@ function buildJson(topology, args) {
  * @returns {number} 退出码
  */
 export function runChainsCli(args, opts = {}) {
-  const wantJson = opts.wantJson ?? false;
+  const format = opts.format ?? (opts.wantJson ? 'json' : 'raw');
+  const wantJson = format === 'json';
   const loaded = loadTopology(opts.topologyPath);
   if (!loaded.ok || !loaded.data) {
     if (wantJson) {
@@ -159,7 +161,8 @@ export function runChainsCli(args, opts = {}) {
 
   if (args.includes('--status')) {
     const status = renderStatus();
-    if (status) console.log(status);
+    if (!status) return 0; // 无实例：与原行为一致，不输出
+    console.log(format === 'tag' ? wrapTag({ cmd: 'chains', kind: 'status', body: status }) : status);
     return 0;
   }
 
@@ -168,6 +171,7 @@ export function runChainsCli(args, opts = {}) {
     return 0;
   }
 
-  console.log(renderHuman(topology, args));
+  const body = renderHuman(topology, args);
+  console.log(format === 'tag' ? wrapTag({ cmd: 'chains', kind: 'catalog', body }) : body);
   return 0;
 }
