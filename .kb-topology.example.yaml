@@ -2,6 +2,11 @@
 # 生产 9 skill、链谱、场景、闸门全部继承自 .kb-topology.base.yaml，此处只写扩展。
 # 消费者可 copy 为 .kb-topology.yaml 后按需增删下面的演示节点与场景。
 # 根级只允许 extends + skills + cli 三段（与 base 同形态，只是增量）。
+#
+# 本示例与 base 同仓，故 extends 用相对路径即可。**跨仓消费者**（运行时文件放在别的仓，
+# 如 $X_KB_DIR 目录）应改用内置变量免写死绝对路径：
+#     extends: ${X_KB_HOME}/.kb-topology.base.yaml
+# 变量说明见 `x-kb skills get topology` 的「内置变量」段（${X_KB_HOME} / ${REPO_ROOT}）。
 
 extends: .kb-topology.base.yaml
 
