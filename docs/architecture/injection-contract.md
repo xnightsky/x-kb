@@ -167,4 +167,4 @@ pi 的 slash 命令有三个来源（`SlashCommandSource = "extension" | "prompt
 - 边界总纲：[`skill-ai-cli-topology-boundary.md`](skill-ai-cli-topology-boundary.md)
 - staleness 半的定点设计：[`../design/2026-06-16-kb-routing-hook-resync-injection.md`](../design/2026-06-16-kb-routing-hook-resync-injection.md)、[`../design/2026-07-10-resync-behavior-replay-calibration.md`](../design/2026-07-10-resync-behavior-replay-calibration.md)
 - pi 事件校准源：`@earendil-works/pi-coding-agent@0.80.3` `dist/core/extensions/types.d.ts` + `runner.js`
-- pi slash command 校准源：同包 `dist/core/slash-commands.d.ts`（`SlashCommandSource`）+ `extensions/types.d.ts`（`registerCommand` / `ResourcesDiscoverResult.promptPaths`）+ `docs/prompt-templates.md`·`docs/skills.md`；DeepWiki 仅粗描述、不作准
+- pi slash command 校准源：同包 `dist/core/slash-commands.d.ts`（`SlashCommandSource`）+ `extensions/types.d.ts`（`registerCommand` / `ResourcesDiscoverResult.promptPaths`）；DeepWiki 仅粗描述、不作准
