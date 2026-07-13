@@ -87,7 +87,7 @@ x-kb disable       # /kb-off：完全静默，不再召回任何场景
 
 x-kb 的 `extension/`（core + Claude 插件 + Pi 扩展）注册 hooks 与 `/kb-on` `/kb-off` 等 slash 命令，**只支持项目级、每台机装一次**（配置落 gitignored 的 `.claude/settings.json`，不入库）。
 
-**完整装/卸命令见 [`install.md`](install.md) 的「extension 安装」节。** 这里只提最容易踩的坑：`--scope project` 绑**你当前所在的仓**，所以要**先 `cd` 进目标仓**再装；而 `cd` 走后 `./extension` 就不再指向 x-kb 了——得先在 x-kb 目录 `XKB=$(pwd)` 把它记进 shell 变量，再用 `"$XKB/extension"`（`./extension` 只在 CWD=x-kb 源仓时能用）。
+**完整装/卸/升级命令见 [`install.md`](install.md) 的「extension 安装」节（升级有坑：改了源必须 bump `plugin.json` 版本号，否则 CC 吃旧缓存）。** 这里只提最容易踩的坑：`--scope project` 绑**你当前所在的仓**，所以要**先 `cd` 进目标仓**再装；而 `cd` 走后 `./extension` 就不再指向 x-kb 了——得先在 x-kb 目录 `XKB=$(pwd)` 把它记进 shell 变量，再用 `"$XKB/extension"`（`./extension` 只在 CWD=x-kb 源仓时能用）。
 
 装完，hook 挂在四个事件：`SessionStart`、`UserPromptSubmit`、`PreToolUse(Bash)`、`Stop`——各干什么见下一节。
 

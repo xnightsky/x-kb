@@ -70,7 +70,7 @@ claude plugin install  kb@x-kb --scope project   # kb=插件名 @ x-kb=marketpla
 
 **唯一能直接 `./extension` 的情形**：给 x-kb 仓自己装（CWD 本就是 x-kb）。别的仓都用 `$XKB`。
 
-> **加完即入缓存**：`marketplace add` 把插件**拷进** `~/.claude/plugins/cache/`，`$XKB` 只需在执行那刻有效；改了 extension 源要刷新缓存 —— `claude plugin disable kb@x-kb && claude plugin install kb@x-kb --scope project`（`/reload-plugins` 或重启会话生效）。
+> **装完即入缓存（按版本号）**：插件按 `plugin.json` 的 **`version`** 拷进 `~/.claude/plugins/cache/<marketplace>/<plugin>/<version>/`（如 `~/.claude/plugins/cache/x-kb/kb/0.4.1/`），`$XKB` 只需在执行那刻有效。**改了 extension 源要生效，必须 bump 版本号再重装**——同版本号下 CC 永远吃这份旧缓存拷贝。完整流程见下面「[升级 / 更新 extension](#升级--更新-extension改了源之后)」，别只跑 `disable && install`（同版本号不会重拷）。
 > **变量展开**：`claude plugin marketplace add` 自己**不**展开 `${VAR}`——上面靠 **shell** 把 `$XKB` 展成绝对路径才成立。CC 本地示例多用 `./` 相对路径，绝对路径首次用验证一下（或改用从目标仓到 x-kb 的相对路径 `../…/x-kb/extension`）。
 
 卸载：
@@ -96,6 +96,40 @@ pi uninstall "$XKB/extension" -l    # 路径与装时一致；CWD=x-kb 源仓时
 ```
 
 两者装好后，Claude Code 会话即获得候选场景注入/flow hook gate/Stop 路由债提醒，pi 会话获得 agent_end 路由债再同步注入。
+
+### 升级 / 更新 extension（改了源之后）
+
+改完 `extension/` 源码，要让**运行中 / 下一个会话**真正用上——两个 adapter 机制不同。
+
+#### Claude Code —— 必须 bump 版本号（否则永远吃旧缓存）
+
+CC 把插件按 **`plugin.json` 的 `version` 字符串**做缓存 key，落 `~/.claude/plugins/cache/<marketplace>/<plugin>/<version>/`（如 `~/.claude/plugins/cache/x-kb/kb/0.4.1/`）——一份**按版本号命名的源码拷贝**。
+
+> **同一版本号下改了源 = 白改。** `claude plugin marketplace update`、重跑 `marketplace add`、`plugin disable && install`、`/reload-plugins`、乃至新开会话，**都不会在同版本号下重新从源拷贝**。目录源插件也没有 git-SHA 回退——`version` 字符串是**唯一**的缓存失效开关。
+
+所以升级 = **先 bump 版本、再重装**，缺一不可：
+
+```bash
+# 1) 改了 extension/ 后，bump 版本号（唯一的缓存失效手段）
+#    编辑 extension/.claude-plugin/plugin.json 的 "version"：0.4.1 → 0.4.2
+#    （迭代调试可用时间戳版本，如 0.4.1-20260713-1，保证每次都是新 key）
+
+# 2) 刷新 marketplace 元数据（读到新版本号）+ 卸载重装（在新版本号下重拷源）
+cd /path/to/目标仓                                 # --scope 绑 CWD，先 cd 进去
+claude plugin marketplace update x-kb              # x-kb = marketplace 名
+claude plugin uninstall kb@x-kb --scope project
+claude plugin install   kb@x-kb --scope project    # install 在新版本目录下重拷源
+
+# 3) 生效：运行中的会话打 /reload-plugins；或直接重启会话
+```
+
+> `/reload-plugins` 只让当前会话**重读缓存目录**、不从源拷贝——它是第 2 步 bump + 重装之后「让本会话认新缓存」的收尾，**替代不了 bump**。忘了 bump 就 reload，读到的还是旧版本目录。
+
+#### Pi —— 重装即可（幂等）
+
+```bash
+pi install "$XKB/extension" -l     # 重跑安装即升级（幂等）；若旧行为残留，先 pi uninstall "$XKB/extension" -l 再 install
+```
 
 ## 卸载
 
