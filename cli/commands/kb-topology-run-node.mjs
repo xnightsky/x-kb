@@ -26,7 +26,7 @@ export function runNodeCli(args, opts = {}) {
     ? args[onIndex + 1]
     : null;
   if (!nodeId) {
-    console.error('✗ 用法: kb-cli run-node <id>');
+    console.error('✗ 用法: x-kb run-node <id>');
     return 1;
   }
 

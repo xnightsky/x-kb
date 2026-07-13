@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * @file kb-topology-skills.mjs — kb-cli 自说明书召回（skills list / get）
+ * @file kb-topology-skills.mjs — x-kb 自说明书召回（skills list / get）
  * @module cli/commands/kb-topology-skills
  *
- * `kb-cli skills` 教 AI/用户「怎么用 kb-cli 本身」，只读、确定性。数据源是顶层
+ * `x-kb skills` 教 AI/用户「怎么用 x-kb 本身」，只读、确定性。数据源是顶层
  * `skills-data/<topic>/SKILLS.md`（与 `skills-def/skills/` 的 kb-* 领域 skill 物理分开）。
  *   - list：扫 skills-data/*，输出 id + frontmatter.description。
  *   - get <topic>：吐该主题 SKILLS.md 正文。
@@ -87,7 +87,7 @@ export function runSkillsCli(args, opts = {}) {
   if (sub === 'get') {
     const topicId = positional[1];
     if (!topicId) {
-      console.error('✗ 用法: kb-cli skills get <topic>');
+      console.error('✗ 用法: x-kb skills get <topic>');
       return 1;
     }
     const topics = listSkillTopics(dir);

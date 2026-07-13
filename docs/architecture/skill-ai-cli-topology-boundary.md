@@ -125,7 +125,7 @@ Topology 可以引用 skill，但不拥有 skill。新增 skill 时，应先让 
 
 以下口径应逐步删除或迁移：
 
-- 在 `SKILLS.md` 中写“运行 `kb-cli ...` 后再继续”。
+- 在 `SKILLS.md` 中写“运行 `x-kb ...` 后再继续”。
 - 在 `SKILLS.md` 中写“由 CLI/topology/flow 注入某策略”。
 - 在 skill 文档中把 topology 叫作本 skill 的真相源。
 - 让 CLI 文档或**代码**看起来像“CLI 天然知道有哪些 skill”。
@@ -210,7 +210,7 @@ CLI 驱动模式是「CLI + hooks」增强态的运行方式，是一种**可选
 | --- | --- |
 | `CLI/topology 注入参数` | `调用方传入参数` |
 | `flow 注入可用性` | `调用方上下文提供可用性观察` |
-| `运行 kb-cli chains 后再分发` | `如调用方提供运行时目录，可参考；否则按决策表分发` |
+| `运行 x-kb chains 后再分发` | `如调用方提供运行时目录，可参考；否则按决策表分发` |
 | `topology 是 skill 真相源` | `topology 是外侧配置数据` |
 | `kb-resolve 解析 manifest` | `默认路径别名解析器` |
 | `.kb-manifest.yaml` | 删除，不再作为当前机制 |

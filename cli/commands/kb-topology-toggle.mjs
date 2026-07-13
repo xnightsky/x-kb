@@ -35,13 +35,13 @@ export function runToggleCli(enabled, opts = {}) {
   try {
     raw = readFileSync(topologyFile, 'utf-8');
   } catch (e) {
-    console.error(`[kb-cli ${verb}] 读取拓扑文件失败: ${/** @type {Error} */ (e).message}`);
+    console.error(`[x-kb ${verb}] 读取拓扑文件失败: ${/** @type {Error} */ (e).message}`);
     return 1;
   }
 
   const doc = parseDocument(raw);
   if (doc.get('cli') === undefined) {
-    console.error('[kb-cli] 拓扑文件缺少 cli 段');
+    console.error('[x-kb] 拓扑文件缺少 cli 段');
     return 1;
   }
   // 深路径（如 cli.trace.enable）若中间段缺失先建真·YAMLMap 节点（createNode，plain {} 不被 setIn 当集合）；
@@ -56,7 +56,7 @@ export function runToggleCli(enabled, opts = {}) {
     // 安全写：非 git 托管时覆盖前自动备份 .bak-<时间戳>。
     writeTopologySafely(topologyFile, candidate);
   } catch (e) {
-    console.error(`[kb-cli] 写入拓扑文件失败: ${/** @type {Error} */ (e).message}`);
+    console.error(`[x-kb] 写入拓扑文件失败: ${/** @type {Error} */ (e).message}`);
     return 1;
   }
 
@@ -66,7 +66,7 @@ export function runToggleCli(enabled, opts = {}) {
     try {
       writeFileSync(topologyFile, raw, 'utf-8');
     } catch (e) {
-      console.error(`[kb-cli] 回滚写入失败: ${/** @type {Error} */ (e).message}`);
+      console.error(`[x-kb] 回滚写入失败: ${/** @type {Error} */ (e).message}`);
     }
     for (const e of result.errors) console.error(`✗ ${e}`);
     return 1;

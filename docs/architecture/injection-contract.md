@@ -110,7 +110,7 @@ async emitContext(messages) {
 
 - **staleness 默认开关不对称**：CC 侧 `Stop` staleness 受 `KB_DEBT_EMIT` 闸门、**默认关**；pi 侧 `context` staleness `evaluateKbDebt` 命中即注、**默认开**（arm 后越阈）。本次不动，记此差异。
 - **pi 无 `nudge` / flow-gate**：pi 无 `Stop` 停滞催办、无 `PreToolUse` 硬闸等价物。停滞催办可挂 `agent_end`、硬闸可挂 `tool_call`*（有 Result 可拦），均属后续增量。
-- **pi 无 skill 层的根治路径**：`resources_discover`* 可返回 `skillPaths/promptPaths` ——理论上 extension 能像 CC 的全局 skill 那样，给 pi 动态挂 skill/prompt 文件。这是把 x-kb Skill「怎么用 kb-cli」正文注入 pi 的正道；本次先用「自包含 menu」折中（不变量 3），根治留作演进。
+- **pi 无 skill 层的根治路径**：`resources_discover`* 可返回 `skillPaths/promptPaths` ——理论上 extension 能像 CC 的全局 skill 那样，给 pi 动态挂 skill/prompt 文件。这是把 x-kb Skill「怎么用 x-kb」正文注入 pi 的正道；本次先用「自包含 menu」折中（不变量 3），根治留作演进。
 
 ## 落地清单（随 `pi-scenario-menu` 分支收敛到本契约）
 

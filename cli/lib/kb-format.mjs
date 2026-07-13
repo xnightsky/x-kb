@@ -33,10 +33,10 @@ export function parseFormat(argv) {
     if (a === '--format') {
       const v = argv[i + 1];
       if (v === undefined || !VALID_FORMATS.has(v)) {
-        return { ok: false, error: `[kb-cli] --format 需要值 raw|json|tag，收到: ${v ?? '(空)'}` };
+        return { ok: false, error: `[x-kb] --format 需要值 raw|json|tag，收到: ${v ?? '(空)'}` };
       }
       if (format !== null && format !== v) {
-        return { ok: false, error: '[kb-cli] --format 指定了多个不同值' };
+        return { ok: false, error: '[x-kb] --format 指定了多个不同值' };
       }
       format = v;
       i++; // 吃掉值 token
@@ -45,10 +45,10 @@ export function parseFormat(argv) {
     if (a.startsWith('--format=')) {
       const v = a.slice('--format='.length);
       if (!VALID_FORMATS.has(v)) {
-        return { ok: false, error: `[kb-cli] --format 非法值: ${v}（需 raw|json|tag）` };
+        return { ok: false, error: `[x-kb] --format 非法值: ${v}（需 raw|json|tag）` };
       }
       if (format !== null && format !== v) {
-        return { ok: false, error: '[kb-cli] --format 指定了多个不同值' };
+        return { ok: false, error: '[x-kb] --format 指定了多个不同值' };
       }
       format = v;
       continue;
@@ -56,7 +56,7 @@ export function parseFormat(argv) {
     rest.push(a);
   }
   if (sawJson && format !== null && format !== 'json') {
-    return { ok: false, error: '[kb-cli] --json 与 --format 冲突，请只用其一' };
+    return { ok: false, error: '[x-kb] --json 与 --format 冲突，请只用其一' };
   }
   if (sawJson) format = 'json';
   return { ok: true, format: format ?? DEFAULT_FORMAT, rest };

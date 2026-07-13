@@ -34,7 +34,7 @@ if (!parsedFormat.ok) {
 const format = parsedFormat.format;
 // tag 仅限披露/get verb；非披露 verb 对 --format tag 显式报错，不静默忽略。
 if (format === 'tag' && !TAG_VERBS.has(cmd)) {
-  console.error(`[kb-cli] 命令「${cmd}」不支持 --format tag（仅 ${[...TAG_VERBS].join(' / ')} 支持）`);
+  console.error(`[x-kb] 命令「${cmd}」不支持 --format tag（仅 ${[...TAG_VERBS].join(' / ')} 支持）`);
   process.exit(1);
 }
 const wantJson = format === 'json';
@@ -52,7 +52,7 @@ if (!cmd || cmd === '--help' || cmd === '-h') {
   scenario   按 id 精确取一个场景，吐编排链（每节点标注 kind 及披露/执行）
   run-node   执行族节点：以 shell 跑其 run 命令，输出结果与 pass/fail：以 shell 跑其 run 命令，输出结果与 pass/fail
   attention   hook 载荷决策入口：空闲→场景菜单 / 有实例僵住→催办 pump（只读，不写 sync）
-  skills     kb-cli 自说明书召回（list / get <topic>；怎么用 kb-cli，只读）
+  skills     x-kb 自说明书召回（list / get <topic>；怎么用 x-kb，只读）
   enable     开启 KB 路由总闸（写运行时 cli.enable:true）
   disable    关闭 KB 路由总闸（cli.enable:false → 不再召回场景）
   trace-on   开启召回 trace（写 cli.trace.enable:true；召回追加 JSONL 留痕，区分 hook/manual）
@@ -134,5 +134,5 @@ if (cmd === 'trace-on' || cmd === 'trace-off') {
   process.exit(runToggleCli(cmd === 'trace-on', { keyPath: ['cli', 'trace', 'enable'], label: 'KB 召回 trace' }));
 }
 
-console.error(`[kb-cli] 未知子命令: ${cmd}；可用: validate / flow / chains / chain / node / scenarios / scenario / run-node / attention / skills / enable / disable / trace-on / trace-off`);
+console.error(`[x-kb] 未知子命令: ${cmd}；可用: validate / flow / chains / chain / node / scenarios / scenario / run-node / attention / skills / enable / disable / trace-on / trace-off`);
 process.exit(1);

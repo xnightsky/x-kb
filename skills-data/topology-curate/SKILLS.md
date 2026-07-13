@@ -5,7 +5,7 @@ description: 怎么策展 .kb-topology.yaml 场景——trace 挖死场景 / 软
 
 # 怎么策展 `.kb-topology.yaml` 场景
 
-`topology` skill 教「怎么**安全改**拓扑」(机制);本文教「**改哪些场景、凭什么改**」(判断)。机制细节(备份 / validate / 动词 / 变量)一律回 `kb-cli skills get topology`,这里不重抄。
+`topology` skill 教「怎么**安全改**拓扑」(机制);本文教「**改哪些场景、凭什么改**」(判断)。机制细节(备份 / validate / 动词 / 变量)一律回 `x-kb skills get topology`,这里不重抄。
 
 三类动作,一一对应可从 trace 读出的信号:**删/禁用**死场景、给**缺口新增**、把**固化**的宽场景裂开。
 
@@ -13,7 +13,7 @@ description: 怎么策展 .kb-topology.yaml 场景——trace 挖死场景 / 软
 
 场景策展是数据活,不是审美活。动手前:
 
-1. `kb-cli trace-on`(或 skill `kb-trace-on`)开召回留痕。
+1. `x-kb trace-on`(或 skill `kb-trace-on`)开召回留痕。
 2. 攒一个**代表性窗口**——若干真实 session、几天用量。别拿三五条就下结论。
 3. 回看 `recall-trace.jsonl`(默认落**运行时拓扑同目录**;消费方 `X_KB_DIR=.tmp/.x-kb` → 落 `.tmp/.x-kb/recall-trace.jsonl`)。
 
@@ -53,11 +53,11 @@ trace 从没开过 = 没有证据 = **不要策展**。先开、先攒。
 
 **base-owner**(改 `.kb-topology.base.yaml` 本身):
 
-- 才有权**真删**条目 / **调整顺序**。任一改动**影响所有下游仓**——删前想清楚谁在用,`kb-cli validate` + `pnpm run check` 回归缺一不可。
+- 才有权**真删**条目 / **调整顺序**。任一改动**影响所有下游仓**——删前想清楚谁在用,`x-kb validate` + `pnpm run check` 回归缺一不可。
 
 ## 收尾:每次改完必做
 
-1. `kb-cli validate` —— `route_to` 必指已声明 member/flow;短路型必 `route_to: skip`(反之亦然)。
+1. `x-kb validate` —— `route_to` 必指已声明 member/flow;短路型必 `route_to: skip`(反之亦然)。
 2. 非 git 托管的运行时文件,覆盖前按 `topology` skill 的备份规则先快照(手编不经 CLI,不自动备份)。
 3. 动过顺序 / 删过条目 → 跑 `pnpm run check` 回归,确认路由没塌。
 

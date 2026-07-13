@@ -120,7 +120,7 @@ try {
   usr(toolResult(big(1500)));
   const r4 = runHook();
   const ctx4 = ctxOf(r4);
-  assert.match(ctx4, /kb-cli chains --status/, '升级 L2 → 文案含 chains --status 相关信息');
+  assert.match(ctx4, /x-kb chains --status/, '升级 L2 → 文案含 chains --status 相关信息');
   assert.match(ctx4, /^<x-kb cmd="hook" kind="staleness" v="1">\n/, 'L2 注入被 <x-kb> 包裹');
   assert.match(ctx4, /\n<\/x-kb>$/, 'L2 闭合正确');
   assert.equal(readSt().reminderLevel, 2, 'reminderLevel 升到 2');

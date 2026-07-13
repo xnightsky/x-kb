@@ -54,7 +54,7 @@ export function writeTopologySafely(filePath, content) {
   if (existsSync(filePath) && !isGitTracked(filePath)) {
     backup = `${filePath}.bak-${backupTimestamp()}`;
     copyFileSync(filePath, backup);
-    console.error(`[kb-cli] 非 git 托管，已备份旧拓扑 → ${backup}`);
+    console.error(`[x-kb] 非 git 托管，已备份旧拓扑 → ${backup}`);
   }
   writeFileSync(filePath, content, 'utf-8');
   return backup;

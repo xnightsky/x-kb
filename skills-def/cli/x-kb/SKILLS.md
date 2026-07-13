@@ -28,6 +28,6 @@ description: >-
 
 ## 怎么用
 
-跑 `x-kb skills get core`,按它说的做。它是「怎么用 kb-cli」的权威正文:动词全集、路由消费模型、`[prompt · 披露]` 节点正文如何定位。维护 `.kb-topology.yaml` 另见 `x-kb skills get topology`。
+跑 `x-kb skills get core`,按它说的做。它是「怎么用 x-kb」的权威正文:动词全集、路由消费模型、`[prompt · 披露]` 节点正文如何定位。维护 `.kb-topology.yaml` 另见 `x-kb skills get topology`。
 
 **不要**在本文（或调用方 prompt 里）复制动词表、锚点路径或推导规则——一律以 `x-kb skills get core` 现打印的内容为准,避免二次漂移。

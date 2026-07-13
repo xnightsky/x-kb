@@ -1,5 +1,5 @@
 /**
- * @file kb-flow.mjs — KB 族动态链路状态机（reducer）。已收编于 kb-cli，作为内部库使用；
+ * @file kb-flow.mjs — KB 族动态链路状态机（reducer）。已收编于 x-kb，作为内部库使用；
  *   多实例语义：同一会话可并发多条链（主链 + 再入支链），状态按 `<会话>/<实例名>.json` 两级落盘。
  * @module cli/domain/kb-flow
  *
@@ -263,7 +263,7 @@ function render(title, state, instanceName, opt = {}) {
 
 /**
  * 内部 reducer 主入口：解析参数、执行命令、返回退出码。
- * 库内绝不调用 process.exit，只返回退出码供 kb-cli 使用。
+ * 库内绝不调用 process.exit，只返回退出码供 x-kb 使用。
  * @param {string[]} args
  * @returns {number}
  */

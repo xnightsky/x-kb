@@ -18,15 +18,15 @@
 
 ## 多跳链流转：kb-flow（确定性载体，治"只点第一跳"）
 
-CLI 驱动模式下，多跳链的流转可不靠 AI 记：调用方排出链后可交 **kb-cli flow** 脚本驱动——脚本持有链路状态（落 OS 临时目录、按会话隔离、TTL 自然淘汰，`kb-cli flow list` 可看断链）。使用 `--print`（**steer 模式**）时，每跳返回一段**反向提示（instructions-as-data）**：`[kb-flow▸AI] 请把下面这段原样打印 + 执行下一步`；打印内容、下一跳 dispatch、续 pump 指令**全由脚本 author**，AI 只 relay + pump → 零漂移、每跳 self-perpetuating。不带 `--print` 时只吐干净状态块（查看/调试用）。
+CLI 驱动模式下，多跳链的流转可不靠 AI 记：调用方排出链后可交 **x-kb flow** 脚本驱动——脚本持有链路状态（落 OS 临时目录、按会话隔离、TTL 自然淘汰，`x-kb flow list` 可看断链）。使用 `--print`（**steer 模式**）时，每跳返回一段**反向提示（instructions-as-data）**：`[kb-flow▸AI] 请把下面这段原样打印 + 执行下一步`；打印内容、下一跳 dispatch、续 pump 指令**全由脚本 author**，AI 只 relay + pump → 零漂移、每跳 self-perpetuating。不带 `--print` 时只吐干净状态块（查看/调试用）。
 
 | 命令 | 作用 |
 | --- | --- |
-| `kb-cli flow start --chain <id> --as <名> --print` | 排链播种（≥2 跳；单跳/L0 不起 flow），打印首跳 dispatch |
-| `kb-cli flow start --chain <id> --as <名>` | 从 `topology.yaml` 链谱实例化（干净状态块） |
-| `kb-cli flow next --on <名> [--result "<一句话>"]` | 记上一跳结果→标 done→推进；末跳完成清状态 |
-| `kb-cli flow amend --on <名> "<new-remaining>"` | 动态改余链（再入环的脚本表述：下一个是谁随结果变） |
-| `kb-cli flow list` / `status --on <名>` / `abort --on <名>` | 列全部活跃实例（`▸` 标本会话）/ 重打印当前态 / 中止清状态 |
+| `x-kb flow start --chain <id> --as <名> --print` | 排链播种（≥2 跳；单跳/L0 不起 flow），打印首跳 dispatch |
+| `x-kb flow start --chain <id> --as <名>` | 从 `topology.yaml` 链谱实例化（干净状态块） |
+| `x-kb flow next --on <名> [--result "<一句话>"]` | 记上一跳结果→标 done→推进；末跳完成清状态 |
+| `x-kb flow amend --on <名> "<new-remaining>"` | 动态改余链（再入环的脚本表述：下一个是谁随结果变） |
+| `x-kb flow list` / `status --on <名>` / `abort --on <名>` | 列全部活跃实例（`▸` 标本会话）/ 重打印当前态 / 中止清状态 |
 
 **诚实的地板**：markdown-skill 世界无外部 runtime，pump 仍需 AI 自己发起——kb-flow 把 goodwill 压到「pump 一下脚本」的理论最小，并非消除。设计依据/杀死条件见 `skills-def/kb/docs/plans/2026-06-13-kb-flow-dynamic-workflow.md`（仓库内文档，非本 skill 包内）。
 

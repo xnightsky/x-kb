@@ -95,7 +95,7 @@ export function runAttentionCli(args, opts = {}) {
     } else {
       console.log(`⚠ KB flow 实例停滞超过 ${Math.round(ATTENTION_STALL_MS / 60000)} 分钟，需推进：`);
       for (const i of stalled) {
-        console.log(`  · ${i.session}/${i.name}  提示: kb-cli flow next/amend 推进`);
+        console.log(`  · ${i.session}/${i.name}  提示: x-kb flow next/amend 推进`);
       }
     }
     return 0;

@@ -26,7 +26,7 @@ description: 怎么维护 .kb-topology.yaml——手动起底 + edit + 备份规
 
 ## 起底（手动，无 init 动词）
 
-运行时文件由人工/AI 手动起底——没有 `kb-cli init` 动词。**注意 `X_KB_DIR`**：设了就落在该目录下，否则落宿主根。
+运行时文件由人工/AI 手动起底——没有 `x-kb init` 动词。**注意 `X_KB_DIR`**：设了就落在该目录下，否则落宿主根。
 
 ```bash
 # 默认（未设 X_KB_DIR）
@@ -65,11 +65,11 @@ node cli/kb-cli.mjs validate    # 起底后手动校验一次（validate 读同�
 
 优先用动词改，别手撸 YAML（动词自带文档级编辑、保留注释、自动 validate）：
 
-- `kb-cli chain <add|edit|rm> ...` — 链谱模板（`cli.flow.machines`）。
-- `kb-cli node <add|edit|rm> ...` — 节点模板（写 **`cli.nodes`**）。root `skills` 配置目前手编（无专用动词）。
-- `kb-cli enable` / `kb-cli disable` — 路由总闸 `cli.enable`。
+- `x-kb chain <add|edit|rm> ...` — 链谱模板（`cli.flow.machines`）。
+- `x-kb node <add|edit|rm> ...` — 节点模板（写 **`cli.nodes`**）。root `skills` 配置目前手编（无专用动词）。
+- `x-kb enable` / `x-kb disable` — 路由总闸 `cli.enable`。
 
-> **改哪些场景、凭什么改**（删/禁用死场景、给缺口新增、把固化的宽场景裂开）——本文只讲机制,判断另见 `kb-cli skills get topology-curate`。
+> **改哪些场景、凭什么改**（删/禁用死场景、给缺口新增、把固化的宽场景裂开）——本文只讲机制,判断另见 `x-kb skills get topology-curate`。
 
 ## 备份规则（关键）
 

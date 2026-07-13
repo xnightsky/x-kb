@@ -278,10 +278,10 @@ x-kb chain rm my-flow
 
 ```text
 x-kb chain add x --hops "a,b"
-# → [kb-cli chain add] 需要 --name <名>
+# → [x-kb chain add] 需要 --name <名>
 
 x-kb chain add tech-selection --name x --hops "kb-recall,kb-plan"
-# → [kb-cli chain add] id 已存在: tech-selection
+# → [x-kb chain add] id 已存在: tech-selection
 ```
 
 ### `node add|edit|rm`
@@ -317,7 +317,7 @@ x-kb node rm my-skill
 
 ```bash
 x-kb node rm kb-recall
-# → [kb-cli node rm] 拒绝删除必需节点: kb-recall（会破坏校验）（退出码 1）
+# → [x-kb node rm] 拒绝删除必需节点: kb-recall（会破坏校验）（退出码 1）
 ```
 
 ---
@@ -487,7 +487,7 @@ x-kb attention --json
 
 ```text
 ⚠ KB flow 实例停滞超过 30 分钟，需推进：
-  · nudge-demo/s  提示: kb-cli flow next/amend 推进
+  · nudge-demo/s  提示: x-kb flow next/amend 推进
 ```
 
 `menu` 模式的场景列表同样受 `cli.enable`/场景 `enable` 双重过滤（连同「短路型」类目过滤）。

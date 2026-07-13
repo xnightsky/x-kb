@@ -81,7 +81,7 @@ export function runChainConfigCli(args, opts = {}) {
 
   const [subCmd, id] = args;
   if (!subCmd || !['add', 'edit', 'rm'].includes(subCmd)) {
-    console.error('[kb-cli chain] 未知子命令；可用: add / edit / rm');
+    console.error('[x-kb chain] 未知子命令；可用: add / edit / rm');
     return 1;
   }
 
@@ -89,41 +89,41 @@ export function runChainConfigCli(args, opts = {}) {
   try {
     raw = readFileSync(topologyFile, 'utf-8');
   } catch (e) {
-    console.error(`[kb-cli chain] 读取拓扑文件失败: ${/** @type {Error} */ (e).message}`);
+    console.error(`[x-kb chain] 读取拓扑文件失败: ${/** @type {Error} */ (e).message}`);
     return 1;
   }
 
   const doc = parseDocument(raw);
   const machines = doc.getIn(['cli', 'flow', 'machines']);
   if (!machines || !isSeq(machines)) {
-    console.error('[kb-cli chain] 拓扑文件缺少 cli.flow.machines 序列');
+    console.error('[x-kb chain] 拓扑文件缺少 cli.flow.machines 序列');
     return 1;
   }
 
   if (subCmd === 'add') {
     if (!id) {
-      console.error('[kb-cli chain add] 需要 <id>');
+      console.error('[x-kb chain add] 需要 <id>');
       return 1;
     }
     const name = parseOption(args, '--name');
     const hopsStr = parseOption(args, '--hops');
 
     if (!name) {
-      console.error('[kb-cli chain add] 需要 --name <名>');
+      console.error('[x-kb chain add] 需要 --name <名>');
       return 1;
     }
     if (!hopsStr) {
-      console.error('[kb-cli chain add] 需要 --hops "<hop1,hop2,...>"');
+      console.error('[x-kb chain add] 需要 --hops "<hop1,hop2,...>"');
       return 1;
     }
     const hops = parseHops(hopsStr);
     if (hops.length < 2) {
-      console.error('[kb-cli chain add] --hops 至少需要 2 跳');
+      console.error('[x-kb chain add] --hops 至少需要 2 跳');
       return 1;
     }
 
     if (machines.items.some((node) => node.get('id') === id)) {
-      console.error(`[kb-cli chain add] id 已存在: ${id}`);
+      console.error(`[x-kb chain add] id 已存在: ${id}`);
       return 1;
     }
 
@@ -132,18 +132,18 @@ export function runChainConfigCli(args, opts = {}) {
     machines.add(newMachine);
   } else if (subCmd === 'edit') {
     if (!id) {
-      console.error('[kb-cli chain edit] 需要 <id>');
+      console.error('[x-kb chain edit] 需要 <id>');
       return 1;
     }
     const idx = machines.items.findIndex((node) => node.get('id') === id);
     if (idx < 0) {
-      console.error(`[kb-cli chain edit] id 不存在: ${id}`);
+      console.error(`[x-kb chain edit] id 不存在: ${id}`);
       return 1;
     }
     const name = parseOption(args, '--name');
     const hopsStr = parseOption(args, '--hops');
     if (name === undefined && hopsStr === undefined) {
-      console.error('[kb-cli chain edit] 至少需要 --name / --hops 之一');
+      console.error('[x-kb chain edit] 至少需要 --name / --hops 之一');
       return 1;
     }
     const machineNode = machines.items[idx];
@@ -151,7 +151,7 @@ export function runChainConfigCli(args, opts = {}) {
     if (hopsStr !== undefined) {
       const hops = parseHops(hopsStr);
       if (hops.length < 2) {
-        console.error('[kb-cli chain edit] --hops 至少需要 2 跳');
+        console.error('[x-kb chain edit] --hops 至少需要 2 跳');
         return 1;
       }
       const { initial, states } = hopsToMachineFields(hops);
@@ -160,12 +160,12 @@ export function runChainConfigCli(args, opts = {}) {
     }
   } else if (subCmd === 'rm') {
     if (!id) {
-      console.error('[kb-cli chain rm] 需要 <id>');
+      console.error('[x-kb chain rm] 需要 <id>');
       return 1;
     }
     const idx = machines.items.findIndex((node) => node.get('id') === id);
     if (idx < 0) {
-      console.error(`[kb-cli chain rm] id 不存在: ${id}`);
+      console.error(`[x-kb chain rm] id 不存在: ${id}`);
       return 1;
     }
     machines.items.splice(idx, 1);
@@ -178,7 +178,7 @@ export function runChainConfigCli(args, opts = {}) {
   try {
     topologyData = /** @type {object} */ (parseYaml(candidate));
   } catch (e) {
-    console.error(`[kb-cli chain] 生成的 YAML 解析失败: ${/** @type {Error} */ (e).message}`);
+    console.error(`[x-kb chain] 生成的 YAML 解析失败: ${/** @type {Error} */ (e).message}`);
     return 1;
   }
 
@@ -192,7 +192,7 @@ export function runChainConfigCli(args, opts = {}) {
     // 安全写：非 git 托管时覆盖前自动备份 .bak-<时间戳>。
     writeTopologySafely(topologyFile, candidate);
   } catch (e) {
-    console.error(`[kb-cli chain] 写入拓扑文件失败: ${/** @type {Error} */ (e).message}`);
+    console.error(`[x-kb chain] 写入拓扑文件失败: ${/** @type {Error} */ (e).message}`);
     return 1;
   }
 
@@ -225,12 +225,12 @@ export function runNodeConfigCli(args, opts = {}) {
 
   const [subCmd, id] = args;
   if (!subCmd || !['add', 'edit', 'rm'].includes(subCmd)) {
-    console.error('[kb-cli node] 未知子命令；可用: add / edit / rm');
+    console.error('[x-kb node] 未知子命令；可用: add / edit / rm');
     return 1;
   }
 
   if (!id) {
-    console.error(`[kb-cli node ${subCmd}] 需要 <id>`);
+    console.error(`[x-kb node ${subCmd}] 需要 <id>`);
     return 1;
   }
 
@@ -238,14 +238,14 @@ export function runNodeConfigCli(args, opts = {}) {
   try {
     raw = readFileSync(topologyFile, 'utf-8');
   } catch (e) {
-    console.error(`[kb-cli node] 读取拓扑文件失败: ${/** @type {Error} */ (e).message}`);
+    console.error(`[x-kb node] 读取拓扑文件失败: ${/** @type {Error} */ (e).message}`);
     return 1;
   }
 
   const doc = parseDocument(raw);
   const cli = doc.get('cli');
   if (!cli || !isMap(cli)) {
-    console.error('[kb-cli node] 拓扑文件缺少 cli 映射');
+    console.error('[x-kb node] 拓扑文件缺少 cli 映射');
     return 1;
   }
   // 节点注册表落 cli.nodes；派生文件若尚无 cli.nodes 则就地建空映射（首个节点也能 add）。
@@ -255,23 +255,23 @@ export function runNodeConfigCli(args, opts = {}) {
     nodes = cli.get('nodes');
   }
   if (!isMap(nodes)) {
-    console.error('[kb-cli node] cli.nodes 不是映射');
+    console.error('[x-kb node] cli.nodes 不是映射');
     return 1;
   }
 
   if (subCmd === 'add') {
     if (nodes.has(id)) {
-      console.error(`[kb-cli node add] id 已存在: ${id}`);
+      console.error(`[x-kb node add] id 已存在: ${id}`);
       return 1;
     }
     const kind = parseOption(args, '--kind');
     if (!kind) {
-      console.error('[kb-cli node add] 需要 --kind <skill|prompt|script>');
+      console.error('[x-kb node add] 需要 --kind <skill|prompt|script>');
       return 1;
     }
     const knownKinds = ['skill', 'prompt', 'script'];
     if (!knownKinds.includes(kind)) {
-      console.error(`[kb-cli node add] kind 非法: ${kind}（合法值: ${knownKinds.join(', ')}）`);
+      console.error(`[x-kb node add] kind 非法: ${kind}（合法值: ${knownKinds.join(', ')}）`);
       return 1;
     }
 
@@ -282,7 +282,7 @@ export function runNodeConfigCli(args, opts = {}) {
       const payload = parseOption(args, '--payload');
       const path = parseOption(args, '--path');
       if ((payload === undefined) === (path === undefined)) {
-        console.error('[kb-cli node add] kind:prompt 需 --payload 或 --path 其一（不可同时给）');
+        console.error('[x-kb node add] kind:prompt 需 --payload 或 --path 其一（不可同时给）');
         return 1;
       }
       if (payload !== undefined) entry.payload = payload;
@@ -290,7 +290,7 @@ export function runNodeConfigCli(args, opts = {}) {
     } else if (kind === 'script') {
       const run = parseOption(args, '--run');
       if (!run) {
-        console.error('[kb-cli node add] kind:script 需要 --run "<命令>"');
+        console.error('[x-kb node add] kind:script 需要 --run "<命令>"');
         return 1;
       }
       entry.run = run;
@@ -302,7 +302,7 @@ export function runNodeConfigCli(args, opts = {}) {
     } else if (kind === 'skill') {
       const ref = parseOption(args, '--ref');
       if (!ref) {
-        console.error('[kb-cli node add] kind:skill 需要 --ref <id>');
+        console.error('[x-kb node add] kind:skill 需要 --ref <id>');
         return 1;
       }
       entry.ref = ref;
@@ -311,7 +311,7 @@ export function runNodeConfigCli(args, opts = {}) {
     nodes.set(id, doc.createNode(entry));
   } else if (subCmd === 'edit') {
     if (!nodes.has(id)) {
-      console.error(`[kb-cli node edit] id 不存在: ${id}`);
+      console.error(`[x-kb node edit] id 不存在: ${id}`);
       return 1;
     }
     const kind = parseOption(args, '--kind');
@@ -331,7 +331,7 @@ export function runNodeConfigCli(args, opts = {}) {
       !hasGate &&
       enforce === undefined
     ) {
-      console.error('[kb-cli node edit] 至少需要 --kind / --payload / --path / --run / --ref / --gate / --enforce 之一');
+      console.error('[x-kb node edit] 至少需要 --kind / --payload / --path / --run / --ref / --gate / --enforce 之一');
       return 1;
     }
 
@@ -347,7 +347,7 @@ export function runNodeConfigCli(args, opts = {}) {
     if (enforce !== undefined) node.set('enforce', enforce);
   } else if (subCmd === 'rm') {
     if (!nodes.has(id)) {
-      console.error(`[kb-cli node rm] id 不存在: ${id}`);
+      console.error(`[x-kb node rm] id 不存在: ${id}`);
       return 1;
     }
     /** 必需节点（生产真相源 = .kb-topology.base.yaml 的 cli.nodes 段，不受当前编辑文件影响） */
@@ -355,11 +355,11 @@ export function runNodeConfigCli(args, opts = {}) {
     try {
       baseNodeSet = new Set(getNodeIds(parseTopology(baseTopologyPath)));
     } catch (e) {
-      console.error(`[kb-cli node rm] 读取基础拓扑文件失败: ${/** @type {Error} */ (e).message}`);
+      console.error(`[x-kb node rm] 读取基础拓扑文件失败: ${/** @type {Error} */ (e).message}`);
       return 1;
     }
     if (baseNodeSet.has(id)) {
-      console.error(`[kb-cli node rm] 拒绝删除必需节点: ${id}（会破坏校验）`);
+      console.error(`[x-kb node rm] 拒绝删除必需节点: ${id}（会破坏校验）`);
       return 1;
     }
     nodes.delete(id);
@@ -372,7 +372,7 @@ export function runNodeConfigCli(args, opts = {}) {
   try {
     topologyData = /** @type {object} */ (parseYaml(candidate));
   } catch (e) {
-    console.error(`[kb-cli node] 生成的 YAML 解析失败: ${/** @type {Error} */ (e).message}`);
+    console.error(`[x-kb node] 生成的 YAML 解析失败: ${/** @type {Error} */ (e).message}`);
     return 1;
   }
 
@@ -386,7 +386,7 @@ export function runNodeConfigCli(args, opts = {}) {
     // 安全写：非 git 托管时覆盖前自动备份 .bak-<时间戳>。
     writeTopologySafely(topologyFile, candidate);
   } catch (e) {
-    console.error(`[kb-cli node] 写入拓扑文件失败: ${/** @type {Error} */ (e).message}`);
+    console.error(`[x-kb node] 写入拓扑文件失败: ${/** @type {Error} */ (e).message}`);
     return 1;
   }
 

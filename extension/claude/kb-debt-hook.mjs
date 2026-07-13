@@ -44,7 +44,7 @@
  *   官方硬约束（实读 CC hooks 文档）：additionalContext ≤10,000 字符；必须陈述句不可命令式；
  *   mid-session resume 会 replay 旧文本 → 文案不放会过期的 tick/timestamp、用定性措辞
  *   跨缓存稳健：本脚本随插件复制到 ~/.claude/plugins/cache/，../core 在插件根（extension/）内随之到位；
- *   kb-cli 在插件根外，L2 贴状态 / 催办按 payload.cwd 相对路径定位（hook 跑在仓库里）
+ *   x-kb 在插件根外，L2 贴状态 / 催办按 payload.cwd 相对路径定位（hook 跑在仓库里）
  *
  * @behavior 命中注入
  *   Given 债越阈且过冷却 或 有实例停滞 When 回合末触发 Then stdout 出 hookSpecificOutput.additionalContext（陈述句）、exit 0
@@ -245,7 +245,7 @@ function scanTranscript(path, fromLine) {
   return { volume, lineCount };
 }
 
-/** 渲染 staleness 注入文案：整段套 <x-kb cmd=hook kind=staleness>。L2 贴 kb-cli chains --status 真状态（raw，marker 由外层边界圈住）。 */
+/** 渲染 staleness 注入文案：整段套 <x-kb cmd=hook kind=staleness>。L2 贴 x-kb chains --status 真状态（raw，marker 由外层边界圈住）。 */
 function renderInjection(injection, payload) {
   const budget = MAX_INJECT_CHARS - TAG_OVERHEAD; // 先 clip body 再包 tag，保闭合 tag 不被截
   let body;
@@ -255,13 +255,13 @@ function renderInjection(injection, payload) {
       // 有活跃链路状态 → 把真状态贴到高注意力位
       ? clip(
         '事实：自上次显式同步 KB 路由状态以来，已流过较多与 KB 无关的上下文，路由状态可能已过期。' +
-        '以下是当前 KB 链路目录与活跃实例态（kb-cli chains --status）：\n\n' + digest,
+        '以下是当前 KB 链路目录与活跃实例态（x-kb chains --status）：\n\n' + digest,
         budget,
       )
       // digest 为空（当前无活跃链路）→ 给完整陈述句，不留悬空冒号
       : clip(
         '事实：自上次显式同步 KB 路由状态以来，已流过较多与 KB 无关的上下文，路由状态可能已过期' +
-        '（kb-cli chains --status 当前无输出）。若接下来要依赖仓库的规则/计划/决策/路由，建议先再入 kb-routing 同步当前状态。',
+        '（x-kb chains --status 当前无输出）。若接下来要依赖仓库的规则/计划/决策/路由，建议先再入 kb-routing 同步当前状态。',
         budget,
       );
   } else {

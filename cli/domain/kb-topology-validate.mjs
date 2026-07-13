@@ -3,7 +3,7 @@
  * @file kb-topology-validate.mjs — 拓扑文件扩展校验（schema + 结构约束）
  * @module cli/domain/kb-topology-validate
  *
- * 供 kb-cli validate 与 loadTopology 消费；文档对账留在 kb-check-topology.mjs。
+ * 供 x-kb validate 与 loadTopology 消费；文档对账留在 kb-check-topology.mjs。
  */
 
 import { validateTopologySchema, getVirtualNodes, getRouterId } from '../lib/kb-topology.mjs';
