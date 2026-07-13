@@ -2,11 +2,11 @@
 name: x-kb
 description: >-
   Use when a knowledge need surfaces while working in a repo wired for x-kb
-  (one that has a .kb-topology.yaml): about to recall repo-internal knowledge /
+  (where running `x-kb scenarios` lists scenarios): about to recall repo-internal knowledge /
   docs / design rationale, land a plan / TODO / roadmap entry, verify something
   against external sources (web, a library's API, a GitHub repo deep-read), do
   risk / confidence assessment, a stage summary / retrospective, or a doc health
-  check. Skip in repos that have no x-kb topology.
+  check. Skip only if `x-kb scenarios` errors or the command is absent (do not gate on a repo-root `.kb-topology.yaml` file — the topology may live elsewhere).
 ---
 
 # x-kb
@@ -19,6 +19,8 @@ description: >-
 
 - 列出场景菜单 → 本仓已接 x-kb,继续下一节。
 - 报 `✗ 拓扑文件不存在 …` 或命令不存在 → 本仓**没接** x-kb → **别强用本 skill**,按常规方式干活。
+
+> 判定只认 `x-kb scenarios` 的输出/退出码。**别** `ls .kb-topology.yaml` 判定——消费方的拓扑可能不在仓根（如 `.tmp/.x-kb/.kb-topology.yaml`）,根目录没有该文件**不代表**没接;`which x-kb` 找得到而根目录没 yaml 时更要以 `x-kb scenarios` 为准。
 
 （本 skill 全局安装、在所有仓都可见,故必须靠这一步自我熄火。）
 

@@ -10,7 +10,7 @@ const MAX_MENU_CHARS = 9000; // 压在 additionalContext 10k 硬上限内
 
 /** 消费说明书：菜单自包含，脱离 x-kb Skill 也自明可用（不变量 3）。 */
 const CONSUME_HINT =
-  '如需按仓库编排消费：先 `x-kb skills get core`（用法总纲），再 `x-kb scenario <id>` 展开该场景的 flow / 节点正文。';
+  '本菜单出现即证明本仓已接 x-kb（拓扑可能不在仓根，无需 `ls .kb-topology.yaml` 自检）。消费方式：`x-kb skills get core` 与 `x-kb scenario <id>` 均为终端命令、在 Bash/shell 里执行——前者是用法总纲，后者展开该场景的 flow / 节点正文。';
 
 /**
  * 把 `x-kb scenarios --json` 的场景条目渲染成自包含菜单（陈述句，不可命令式）。
