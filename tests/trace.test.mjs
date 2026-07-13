@@ -1,0 +1,102 @@
+#!/usr/bin/env node
+/**
+ * @file trace.test.mjs — 召回 trace（cli/lib/kb-trace.mjs）纯函数 + 落盘确定性测试
+ * @module tests/trace
+ *
+ * 用法: node tests/trace.test.mjs  （或 pnpm run test:trace）
+ */
+
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, existsSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname, resolve } from 'node:path';
+import { traceRecall, resolveTracePath, TRACE_FILENAME } from '../cli/lib/kb-trace.mjs';
+import { topologyPath } from '../cli/lib/kb-topology.mjs';
+
+let pass = 0, fail = 0;
+const ok = (n) => { pass++; console.log(`OK   ${n}`); };
+const bad = (n, e) => { fail++; console.log(`FAIL ${n}: ${e.message}`); };
+
+/** 读一个 JSONL 文件的所有行为对象数组。 */
+const readLines = (f) => readFileSync(f, 'utf-8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
+
+/** 在临时清空的 env 下跑 fn，跑完恢复（隔离 X_KB_SOURCE/X_KB_EVENT 归因）。 */
+function withEnv(overrides, fn) {
+  const saved = {};
+  for (const k of Object.keys(overrides)) { saved[k] = process.env[k]; if (overrides[k] === undefined) delete process.env[k]; else process.env[k] = overrides[k]; }
+  try { return fn(); }
+  finally { for (const k of Object.keys(saved)) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; } }
+}
+
+// 1. 默认关：trace.enable 缺省 / false → traceRecall no-op，绝不建文件
+try {
+  const dir = mkdtempSync(join(tmpdir(), 'kbtrace-off-'));
+  const file = join(dir, 't.jsonl');
+  traceRecall({ cli: {} }, { verb: 'scenarios', count: 1 });                        // 无 trace 段
+  traceRecall({ cli: { trace: { enable: false, path: file } } }, { verb: 'scenarios' }); // 显式 false
+  traceRecall(null, { verb: 'scenarios' });                                          // null 拓扑
+  assert.equal(existsSync(file), false, '关闭态不应写任何文件');
+  rmSync(dir, { recursive: true, force: true });
+  ok('trace 默认关：enable 缺省/false/null 拓扑均 no-op');
+} catch (e) { bad('trace disabled no-op', e); }
+
+// 2. 开启 → 追加一行 JSONL，含 ts/source/event/verb 等字段；缺 env 时 source=manual
+try {
+  const dir = mkdtempSync(join(tmpdir(), 'kbtrace-on-'));
+  const file = join(dir, 't.jsonl');
+  const topo = { cli: { trace: { enable: true, path: file } } };
+  withEnv({ X_KB_SOURCE: undefined, X_KB_EVENT: undefined }, () => {
+    traceRecall(topo, { verb: 'scenarios', count: 3, ids: ['a', 'b', 'c'] });
+  });
+  const lines = readLines(file);
+  assert.equal(lines.length, 1, '应恰好一行');
+  const rec = lines[0];
+  assert.equal(rec.source, 'manual', '缺 X_KB_SOURCE → manual（主动）');
+  assert.equal(rec.event, null, '缺 X_KB_EVENT → null');
+  assert.equal(rec.verb, 'scenarios');
+  assert.equal(rec.count, 3);
+  assert.deepEqual(rec.ids, ['a', 'b', 'c']);
+  assert.ok(typeof rec.ts === 'string' && rec.ts.includes('T'), 'ts 应为 ISO 字符串');
+  rmSync(dir, { recursive: true, force: true });
+  ok('trace 开启：追加一行、缺 env → source=manual');
+} catch (e) { bad('trace enabled manual', e); }
+
+// 3. 归因：X_KB_SOURCE=hook / X_KB_EVENT=... → source/event 落 hook 归因；多次 append 累加
+try {
+  const dir = mkdtempSync(join(tmpdir(), 'kbtrace-hook-'));
+  const file = join(dir, 't.jsonl');
+  const topo = { cli: { trace: { enable: true, path: file } } };
+  withEnv({ X_KB_SOURCE: 'hook', X_KB_EVENT: 'UserPromptSubmit' }, () => {
+    traceRecall(topo, { verb: 'scenarios', count: 0 });
+    traceRecall(topo, { verb: 'attention', mode: 'gate' });
+  });
+  const lines = readLines(file);
+  assert.equal(lines.length, 2, 'append 累加两行');
+  assert.equal(lines[0].source, 'hook');
+  assert.equal(lines[0].event, 'UserPromptSubmit');
+  assert.equal(lines[1].verb, 'attention');
+  assert.equal(lines[1].mode, 'gate');
+  rmSync(dir, { recursive: true, force: true });
+  ok('trace 归因：X_KB_SOURCE/X_KB_EVENT → hook 被动归因，多次 append 累加');
+} catch (e) { bad('trace hook attribution', e); }
+
+// 4. resolveTracePath：配置 path 原样返回；缺省 = 运行时拓扑文件同目录/recall-trace.jsonl
+try {
+  assert.equal(resolveTracePath({ cli: { trace: { path: '/x/y.jsonl' } } }), '/x/y.jsonl', '配置 path 原样');
+  assert.equal(resolveTracePath({ cli: { trace: { path: '  ' } } }), resolve(dirname(topologyPath), TRACE_FILENAME), '空白 path 退回缺省');
+  assert.equal(resolveTracePath({ cli: {} }), resolve(dirname(topologyPath), TRACE_FILENAME), '缺省贴拓扑文件同目录');
+  assert.equal(resolveTracePath(null), resolve(dirname(topologyPath), TRACE_FILENAME), 'null 拓扑退回缺省');
+  ok('resolveTracePath：配置优先，缺省贴运行时拓扑文件同目录');
+} catch (e) { bad('resolveTracePath', e); }
+
+// 5. best-effort：落盘失败（path 指向一个目录 → EISDIR）绝不抛，不影响主流程
+try {
+  const dir = mkdtempSync(join(tmpdir(), 'kbtrace-err-'));
+  // path 指向已存在的目录本身 → appendFileSync EISDIR，应被 traceRecall 吞掉
+  assert.doesNotThrow(() => traceRecall({ cli: { trace: { enable: true, path: dir } } }, { verb: 'scenarios' }));
+  rmSync(dir, { recursive: true, force: true });
+  ok('trace 落盘失败（EISDIR）best-effort 吞错、绝不抛');
+} catch (e) { bad('trace best-effort no throw', e); }
+
+console.log(`\ntrace test: ${pass} ok, ${fail} failed`);
+process.exit(fail > 0 ? 1 : 0);

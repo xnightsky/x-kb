@@ -1508,5 +1508,73 @@ try {
   } catch (e) { bad(testName, e); }
 }
 
+// 49) trace-on/off round-trip：runToggleCli 参数化 keyPath 写运行时 cli.trace.enable，且经 extends 存活
+{
+  const testName = 'trace-on/off round-trip writes cli.trace.enable (+ extends survival)';
+  try {
+    const opts = { keyPath: ['cli', 'trace', 'enable'], label: 'KB 召回 trace' };
+    // (a) 整份 base 拷贝
+    const dir = mkdtempSync(join(tmpdir(), 'kbtrace-toggle-' + Date.now() + '-'));
+    const topo = join(dir, 'test-topology.yaml');
+    writeFileSync(topo, readFileSync(baseTopologyPath, 'utf-8'), 'utf-8');
+    assert.equal(runToggleCli(true, { ...opts, topologyPath: topo }), 0, 'trace-on 应返回 0');
+    assert.equal(parseTopology(topo).cli.trace.enable, true, 'trace-on 后 cli.trace.enable 应为 true');
+    assert.equal(runToggleCli(false, { ...opts, topologyPath: topo }), 0, 'trace-off 应返回 0');
+    assert.equal(parseTopology(topo).cli.trace.enable, false, 'trace-off 后应为 false');
+
+    // (b) extends 运行时文件（消费方官方形态）：展开后 cli.trace.enable 反映（mergeCli 存活回归）
+    const baseCopy = join(dir, 'base.yaml');
+    const runtime = join(dir, 'runtime.yaml');
+    writeFileSync(baseCopy, readFileSync(baseTopologyPath, 'utf-8'), 'utf-8');
+    writeFileSync(runtime, 'extends: ./base.yaml\nversion: 2\nskills: {}\ncli:\n  flow:\n    machines: []\n  scenarios: []\n', 'utf-8');
+    assert.equal(runToggleCli(true, { ...opts, topologyPath: runtime }), 0, 'trace-on extends 运行时应返回 0');
+    assert.equal(parseTopology(runtime).cli.trace.enable, true, 'extends 展开后 cli.trace.enable 应反映 true（mergeCli 存活）');
+
+    rmSync(dir, { recursive: true, force: true });
+    ok(testName);
+  } catch (e) { bad(testName, e); }
+}
+
+// 50) E2E：x-kb scenarios 子进程 → trace 追加，主动(manual) vs 被动(hook) 归因清晰可分；关闭态不写
+{
+  const testName = 'recall trace E2E: manual vs hook source attribution + disabled no-op';
+  try {
+    // 运行时 .kb-topology.yaml：extends 绝对 base + 开 trace，落盘到显式 path
+    const dir = mkdtempSync(join(tmpdir(), 'kbtrace-e2e-' + Date.now() + '-'));
+    const tracefile = join(dir, 'recall-trace.jsonl');
+    const cfg = join(dir, '.kb-topology.yaml');
+    const yaml = `extends: ${JSON.stringify(baseTopologyPath)}\nversion: 2\nskills: {}\ncli:\n  flow:\n    machines: []\n  scenarios: []\n  trace:\n    enable: true\n    path: ${JSON.stringify(tracefile)}\n`;
+    writeFileSync(cfg, yaml, 'utf-8');
+
+    // 主动调用：无 X_KB_SOURCE → manual
+    const rManual = spawnSync(process.execPath, [cli, 'scenarios', '--json'], { encoding: 'utf-8', env: { ...process.env, X_KB_DIR: dir } });
+    assert.equal(rManual.status, 0, rManual.stdout + rManual.stderr);
+    let lines = readFileSync(tracefile, 'utf-8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
+    assert.equal(lines.length, 1, '主动召回应追加一行');
+    assert.equal(lines[0].source, 'manual', '无 X_KB_SOURCE → manual（主动）');
+    assert.equal(lines[0].verb, 'scenarios');
+
+    // 被动调用：hook 子进程模拟（X_KB_SOURCE=hook + X_KB_EVENT）→ hook
+    const rHook = spawnSync(process.execPath, [cli, 'scenarios', '--json'], { encoding: 'utf-8', env: { ...process.env, X_KB_DIR: dir, X_KB_SOURCE: 'hook', X_KB_EVENT: 'UserPromptSubmit' } });
+    assert.equal(rHook.status, 0, rHook.stdout + rHook.stderr);
+    lines = readFileSync(tracefile, 'utf-8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
+    assert.equal(lines.length, 2, '被动召回应再追加一行');
+    assert.equal(lines[1].source, 'hook', 'X_KB_SOURCE=hook → hook（被动）');
+    assert.equal(lines[1].event, 'UserPromptSubmit', 'X_KB_EVENT 落 event 字段');
+
+    // 关闭态：另起一份 trace.enable 缺省的运行时 → 召回不写任何 trace 文件
+    const dir2 = mkdtempSync(join(tmpdir(), 'kbtrace-e2e-off-' + Date.now() + '-'));
+    const cfg2 = join(dir2, '.kb-topology.yaml');
+    writeFileSync(cfg2, `extends: ${JSON.stringify(baseTopologyPath)}\nversion: 2\nskills: {}\ncli:\n  flow:\n    machines: []\n  scenarios: []\n`, 'utf-8');
+    const rOff = spawnSync(process.execPath, [cli, 'scenarios', '--json'], { encoding: 'utf-8', env: { ...process.env, X_KB_DIR: dir2 } });
+    assert.equal(rOff.status, 0, rOff.stdout + rOff.stderr);
+    assert.equal(existsSync(join(dir2, 'recall-trace.jsonl')), false, '默认关：不应生成 recall-trace.jsonl');
+
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir2, { recursive: true, force: true });
+    ok(testName);
+  } catch (e) { bad(testName, e); }
+}
+
 console.log(`\ncli test: ${pass} ok, ${fail} failed`);
 process.exit(fail > 0 ? 1 : 0);

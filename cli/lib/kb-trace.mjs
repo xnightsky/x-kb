@@ -1,0 +1,63 @@
+#!/usr/bin/env node
+/**
+ * @file kb-trace.mjs — 召回 trace（可选、默认关的观测留痕）
+ * @module cli/lib/kb-trace
+ *
+ * 目的：把每次「召回」（scenarios/scenario/attention）追加成一行 JSONL，明确标注来源
+ *   source: hook（被动，hook 子进程触发）| manual（主动，AI/人直接调 CLI），
+ * 方便事后 `tail` 回看：hook 触发了几次、每次 surface 了什么、主动 vs 被动各多少。
+ *
+ * 默认关（cli.trace.enable 缺省即 false）；开启后落盘位置：
+ *   cli.trace.path（loader 已展开 ${REPO_ROOT}/${X_KB_HOME} 插值）优先，
+ *   否则缺省贴运行时拓扑文件同目录的 recall-trace.jsonl（消费方 X_KB_DIR=.tmp/.x-kb → 落 .tmp/.x-kb/）。
+ *
+ * 来源归因走 env：hook 适配器 spawn 子进程时置 X_KB_SOURCE=hook / X_KB_EVENT=<CC事件名>；
+ *   AI 的 Bash 工具直接调 CLI 时无此 env → 记为 manual。hook 子进程临时、env 不泄漏给别的调用。
+ *
+ * 落盘全程 best-effort：任何异常都吞掉、绝不抛（仿 kb-flow.writeSyncMarker / kb-debt-hook.logInjection）——
+ * 观测失败绝不能影响召回本身。
+ */
+
+import { appendFileSync, mkdirSync } from 'node:fs';
+import { resolve, dirname } from 'node:path';
+import { isTraceEnabled, topologyPath } from './kb-topology.mjs';
+
+/** 缺省 trace 文件名（落在运行时拓扑文件同目录）。 */
+export const TRACE_FILENAME = 'recall-trace.jsonl';
+
+/**
+ * 解析 trace 落盘绝对路径。
+ * cli.trace.path（loader 已插值）优先；否则缺省 = 运行时拓扑文件同目录/recall-trace.jsonl。
+ *
+ * @param {object|null} topology
+ * @returns {string}
+ */
+export function resolveTracePath(topology) {
+  const configured = topology?.cli?.trace?.path;
+  if (typeof configured === 'string' && configured.trim() !== '') return configured;
+  return resolve(dirname(topologyPath), TRACE_FILENAME);
+}
+
+/**
+ * 追加一条召回 trace（JSONL 一行）。未开启则 no-op；任何异常都吞掉、绝不抛。
+ *
+ * @param {object|null} topology - 已加载的拓扑（读 cli.trace.enable / path）
+ * @param {object} entry - 事件字段（如 {verb, count, ids} / {verb, id, matched, hops} / {verb, mode}）
+ * @returns {void}
+ */
+export function traceRecall(topology, entry) {
+  try {
+    if (!isTraceEnabled(topology)) return;               // 默认关：未显式开启即静默
+    const record = {
+      ts: new Date().toISOString(),
+      source: process.env.X_KB_SOURCE || 'manual',       // hook 子进程置 hook；缺省 manual（主动）
+      event: process.env.X_KB_EVENT || null,             // hook 事件名（SessionStart/UserPromptSubmit/PreToolUse/Stop）；manual 为 null
+      session: process.env.KB_FLOW_SESSION || process.env.CLAUDE_CODE_SESSION_ID || null,
+      repo: process.cwd(),
+      ...entry,
+    };
+    const file = resolveTracePath(topology);
+    mkdirSync(dirname(file), { recursive: true });        // 缺省 .tmp/.x-kb/ 可能尚不存在
+    appendFileSync(file, JSON.stringify(record) + '\n');  // append 不覆盖，天然可 tail
+  } catch { /* 观测失败绝不影响召回主流程 */ }
+}

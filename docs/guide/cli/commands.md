@@ -8,7 +8,7 @@
 用 `x-kb --help`（或 `node cli/kb-cli.mjs --help`）随时看可用动词：
 
 ```text
-用法: x-kb <validate|flow|chains|chain|scenarios|scenario|run-node|enable|disable> [options]
+用法: x-kb <validate|flow|chains|chain|scenarios|scenario|run-node|enable|disable|trace-on|trace-off> [options]
 
   validate   拓扑 schema + 结构约束（无环/跳数/成员/闸门）
   flow       链路状态机（多实例：--as/--on）
@@ -21,6 +21,8 @@
   attention   hook 载荷决策入口：空闲→场景菜单 / 有实例僵住→催办 pump（只读，不写 sync）
   enable     开启 KB 路由总闸（写运行时 cli.enable:true）
   disable    关闭 KB 路由总闸（cli.enable:false → 不再召回场景）
+  trace-on   开启召回 trace（写 cli.trace.enable:true；召回追加 JSONL，区分 hook/manual）
+  trace-off  关闭召回 trace（cli.trace.enable:false → 默认态，不再留痕）
 ```
 
 未知子命令会非零退出并打印同样的可用动词列表；本文下面逐个过一遍。
@@ -504,6 +506,45 @@ x-kb attention --json
 ```
 
 配套 Claude slash 命令：`/kb-on`（跑 `enable`）、`/kb-off`（跑 `disable`），各自把 CLI 输出原样回报给用户（`.claude/commands/kb-on.md`/`kb-off.md`）。pi 侧 slash 暂未提供（follow-up）。
+
+---
+
+## `trace-on` / `trace-off` — 召回 trace（`cli.trace`）
+
+召回 trace 是**默认关**的观测留痕：开启后每次召回（`scenarios` / `scenario` / `attention`）向一个 JSONL 文件**追加一行**，标注这次召回是 **`hook`（被动·hook 子进程触发）** 还是 **`manual`（主动·AI/人直接调 CLI）**，方便事后 `tail` 回看：hook 触发了几次、每次 surface 了什么、主动 vs 被动各多少。
+
+配置形态（运行时 `.kb-topology.yaml` 的 `cli` 段）：
+
+```yaml
+cli:
+  trace:
+    enable: false        # 默认关（缺省即 false）；trace-on/off 改写此键
+    path: <可选>         # 缺省 = 运行时拓扑文件同目录/recall-trace.jsonl；可用 ${REPO_ROOT}/${X_KB_HOME} 插值
+```
+
+```bash
+x-kb trace-on
+# → ✓ KB 召回 trace已启用（cli.trace.enable: true）→ <topologyPath>
+
+x-kb trace-off
+# → ✓ KB 召回 trace已禁用（cli.trace.enable: false）→ <topologyPath>
+```
+
+落盘位置：`cli.trace.path`（loader 已展开 `${REPO_ROOT}`/`${X_KB_HOME}` 插值）优先，否则缺省贴运行时拓扑文件同目录的 `recall-trace.jsonl`。消费方把 `X_KB_DIR` 指向 `.tmp/.x-kb`（运行时拓扑目录）时，trace 缺省即落 `.tmp/.x-kb/recall-trace.jsonl`。
+
+来源归因走环境变量：**hook 适配器 spawn 召回 CLI 子进程时置 `X_KB_SOURCE=hook` + `X_KB_EVENT=<CC 事件名>`**（`SessionStart`/`UserPromptSubmit`/`PreToolUse`/`Stop`）；AI 的 Bash 工具**直接调** CLI 时无此 env → 记为 `manual`。hook 子进程临时、env 不泄漏给别的调用，故两者天然可分。
+
+trace 条目样例（一行一条 JSONL）：
+
+```json
+{"ts":"2026-07-13T..","source":"manual","event":null,"session":"<sid>","repo":"<cwd>","verb":"scenarios","count":13,"ids":["implement-feature","fix-bug",...]}
+{"ts":"2026-07-13T..","source":"hook","event":"UserPromptSubmit","session":"<sid>","repo":"<cwd>","verb":"scenarios","count":13,"ids":[...]}
+{"ts":"2026-07-13T..","source":"hook","event":"PreToolUse","session":"<sid>","repo":"<cwd>","verb":"attention","mode":"menu","count":13}
+```
+
+与 `enable`/`disable` 同为**幂等文档级写**（`yaml.parseDocument` 定点改 `cli.trace.enable`、安全写+备份、展开 `extends` 后重校验、失败回滚），只改运行时文件、不动 base 真相源。落盘全程 best-effort：观测失败绝不影响召回本身。**注意与 `cli.enable` 无关**——总闸关时召回本身静默，trace 只在召回实际发生时才有条目。
+
+配套 Claude slash 命令：`/kb-trace-on`、`/kb-trace-off`（`.claude/commands/kb-trace-on.md`/`kb-trace-off.md`）。与 debt 子系统的注入日志（`KB_DEBT_LOG`/`inject.log`，记的是「路由债再同步注入」）互不相关：那是注入债日志，这是召回 trace。
 
 ---
 
