@@ -10,6 +10,7 @@
 import { loadTopology, getRouterId, isKbEnabled, getEnabledScenarios } from '../lib/kb-topology.mjs';
 import { resolveChainTemplate } from '../domain/kb-topology-resolve.mjs';
 import { wrapTag } from '../lib/kb-format.mjs';
+import { traceRecall } from '../lib/kb-trace.mjs';
 
 /** 非短路型（13 路由场景）过滤：菜单/详情只关心可路由场景，短路型走 L0 短路面另计。
  * 先经 getEnabledScenarios 剔除 per-scenario enable:false 的场景。
@@ -40,11 +41,13 @@ export function runScenariosCli(args, opts = {}) {
 
   // 总闸：cli.enable:false 时零场景召回（human 无输出；json 打印空数组）。
   if (!isKbEnabled(loaded.data)) {
+    traceRecall(loaded.data, { verb: 'scenarios', disabled: true });
     if (wantJson) console.log(JSON.stringify([], null, 2));
     return 0;
   }
 
   const scenarios = getRoutedScenarios(loaded.data);
+  traceRecall(loaded.data, { verb: 'scenarios', count: scenarios.length, ids: scenarios.map((s) => s.id) });
 
   if (wantJson) {
     console.log(JSON.stringify(scenarios.map((s) => ({ id: s.id, label: s.label })), null, 2));
@@ -87,6 +90,7 @@ export function runScenarioCli(args, opts = {}) {
 
   // 总闸：cli.enable:false 时单场景定位不可用。
   if (!isKbEnabled(topology)) {
+    traceRecall(topology, { verb: 'scenario', disabled: true });
     if (wantJson) {
       console.log(JSON.stringify({ ok: false, disabled: true }, null, 2));
     } else {
@@ -100,6 +104,7 @@ export function runScenarioCli(args, opts = {}) {
   const scenario = scenarios.find((s) => s.id === scenarioId);
 
   if (!scenario) {
+    traceRecall(topology, { verb: 'scenario', id: scenarioId ?? null, matched: false });
     const ids = scenarios.map((s) => s.id);
     if (wantJson) {
       console.log(JSON.stringify({ ok: false, error: `未找到场景: ${scenarioId}`, available_ids: ids }, null, 2));
@@ -121,6 +126,8 @@ export function runScenarioCli(args, opts = {}) {
     const mode = kind === 'script' ? '执行' : '披露';
     return { id: nodeId, kind, mode };
   });
+
+  traceRecall(topology, { verb: 'scenario', id: scenario.id, matched: true, hops: chainInfo.length });
 
   if (wantJson) {
     console.log(JSON.stringify({

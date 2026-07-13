@@ -41,7 +41,7 @@ const wantJson = format === 'json';
 const filteredRest = parsedFormat.rest;
 
 if (!cmd || cmd === '--help' || cmd === '-h') {
-  console.log(`用法: x-kb <validate|flow|chains|chain|scenarios|scenario|run-node|enable|disable> [options]
+  console.log(`用法: x-kb <validate|flow|chains|chain|scenarios|scenario|run-node|enable|disable|trace-on|trace-off> [options]
 
   validate   拓扑 schema + 结构约束（无环/跳数/成员/闸门）
   flow       链路状态机（多实例：--as/--on）
@@ -54,7 +54,9 @@ if (!cmd || cmd === '--help' || cmd === '-h') {
   attention   hook 载荷决策入口：空闲→场景菜单 / 有实例僵住→催办 pump（只读，不写 sync）
   skills     kb-cli 自说明书召回（list / get <topic>；怎么用 kb-cli，只读）
   enable     开启 KB 路由总闸（写运行时 cli.enable:true）
-  disable    关闭 KB 路由总闸（cli.enable:false → 不再召回场景）`);
+  disable    关闭 KB 路由总闸（cli.enable:false → 不再召回场景）
+  trace-on   开启召回 trace（写 cli.trace.enable:true；召回追加 JSONL 留痕，区分 hook/manual）
+  trace-off  关闭召回 trace（cli.trace.enable:false → 默认态，不再留痕）`);
   process.exit(0);
 }
 
@@ -126,5 +128,11 @@ if (cmd === 'enable' || cmd === 'disable') {
   process.exit(runToggleCli(cmd === 'enable', {}));
 }
 
-console.error(`[kb-cli] 未知子命令: ${cmd}；可用: validate / flow / chains / chain / node / scenarios / scenario / run-node / attention / skills / enable / disable`);
+if (cmd === 'trace-on' || cmd === 'trace-off') {
+  // 观测配置变更不是召回动作，不写 sync 标记（避免污染 hook 的债归零信号）。
+  const { runToggleCli } = await import('./commands/kb-topology-toggle.mjs');
+  process.exit(runToggleCli(cmd === 'trace-on', { keyPath: ['cli', 'trace', 'enable'], label: 'KB 召回 trace' }));
+}
+
+console.error(`[kb-cli] 未知子命令: ${cmd}；可用: validate / flow / chains / chain / node / scenarios / scenario / run-node / attention / skills / enable / disable / trace-on / trace-off`);
 process.exit(1);

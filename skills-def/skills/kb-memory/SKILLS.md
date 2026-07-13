@@ -1,6 +1,6 @@
 ---
 name: kb-memory
-description: "读/写/校准项目教训：薄索引常驻、全文按需召回；陈旧/矛盾检测由 CLI 驱动模式执行，不可用时 Agent 侧近似。标准入口是经 kb-routing 调度；AI 自主直调属于例外，必须在调用宣告里自带触发信号。"
+description: "读/写/校准项目教训：薄索引常驻、全文按需召回；陈旧/矛盾检测由 CLI 驱动模式执行，不可用时 Agent 侧近似。标准入口是经 kb-routing 调度；AI 自主直调属于例外。"
 sub_modes: [recall, capture, calibrate]
 default_depth: L1
 max_cascade_depth: 2
@@ -16,16 +16,6 @@ max_cascade_depth: 2
 
 - 薄索引常驻：`INDEX.md` 保存所有教训的标题与钩子，供快速判断存在性。
 - 全文按需：`lessons/<slug>.md` 保存教训全文，只有命中召回条件时才读取具体内容。
-
-## Invocation Announcement（调用宣告 · 第一动作）
-
-> 触发链路宣告由 kb-routing 维护（强提示词机制见其 SKILLS.md）；本 skill 进入后第一动作输出**一行调用宣告**——在读任何文件、跑任何检测之前（零读取，慢召回必须在宣告之后）。AI 自主直调（未经路由）时在宣告里自带信号语境即可，同样合法。子代理/无人值守同样适用，最终输出开头必须带宣告行。
-
-```text
-**[kb-memory]** recall · L1 · 信号"这坑" → ①读 INDEX.md ②扫描 lessons/<slug>.md ③输出教训摘要+陈旧/矛盾标记
-```
-
-格式：`**[kb-memory]** 子模式 · 深度 · 命中信号 → 接下来按序做哪几步`；L0/L1 或 `ceremony: minimal` 时步骤可省。
 
 ## When to Use
 
@@ -67,7 +57,6 @@ max_cascade_depth: 2
 
 ## Workflow
 
-0. **调用宣告（必做第一步，零读取）**：按 Invocation Announcement 段输出一行调用宣告；未宣告不得执行后续任何步骤。
 1. **定位索引**：读 `${memory}/INDEX.md`，判断是否存在相关教训。
 2. **子模式执行**：
    - **recall**：按关键词匹配 INDEX 条目，命中后读对应 `${memory}/lessons/<slug>.md`；默认启用陈旧/矛盾自动检测（相当于 `auto-detect`），可被调用方上下文覆盖为 `manual` 关闭。
@@ -109,7 +98,3 @@ max_cascade_depth: 2
 - 破坏性校准必须走人批闸门，禁止自动删除或重写旧教训。
 - 不替代全局 MEMORY.md 中关于用户语言偏好等个人设置；只迁移项目级踩坑与约束。
 - 写入文件前检查 slug 冲突；捕获失败时回滚并报告。
-
----
-
-⚠️ **现在的第一动作**：先输出 `**[kb-memory]**` 一行调用宣告，然后才允许调用第一个工具。

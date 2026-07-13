@@ -29,6 +29,15 @@ skills:
 cli:
   enable: true
 
+  # 召回 trace（可选·默认关）：开启后每次召回（scenarios/scenario/attention）追加一行 JSONL，
+  # 每条标注 source: hook（被动·hook 触发）| manual（主动·AI/人直接调），方便事后 tail 看效果。
+  # 一键开关：`x-kb trace-on` / `x-kb trace-off`（改写下面的 cli.trace.enable）。
+  trace:
+    enable: false                                     # 默认关；置 true 或跑 x-kb trace-on 即开启
+    # path 缺省 = 运行时拓扑文件同目录/recall-trace.jsonl（消费方 X_KB_DIR=.tmp/.x-kb → 落 .tmp/.x-kb/）。
+    # 可用内置变量跨仓指定（load 时插值、写回保留字面）：
+    path: ${REPO_ROOT}/.tmp/.x-kb/recall-trace.jsonl
+
   flow:
     machines:
       - id: doc-health-check

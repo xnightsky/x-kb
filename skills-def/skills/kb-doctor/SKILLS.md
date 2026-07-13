@@ -1,6 +1,6 @@
 ---
 name: kb-doctor
-description: "DIAGNOSE KB health — cover the deterministic check surface (consistency, routing structure, topology reconciliation, dead-path drift) plus Agent-side semantic diagnosis; deterministic checks run in CLI-driven mode when the caller provides an executor, degrading to Agent-side approximation otherwise. Grade findings by risk (low=auto-fix via dedicated tool if exists, mid=dispatch kb-curate scan, high=verbal advice only), and forward actionable findings to the right handler. Normal entry is kb-routing or a **[kb-doctor]** manual request — go there FIRST if no chain is announced this turn; direct invocation is the exception and must carry its own announcement. Do NOT use for cleaning docs (kb-curate executes), writing plans (kb-plan), or external research (route via kb-routing to external source skills)."
+description: "DIAGNOSE KB health — cover the deterministic check surface (consistency, routing structure, topology reconciliation, dead-path drift) plus Agent-side semantic diagnosis; deterministic checks run in CLI-driven mode when the caller provides an executor, degrading to Agent-side approximation otherwise. Grade findings by risk (low=auto-fix via dedicated tool if exists, mid=dispatch kb-curate scan, high=verbal advice only), and forward actionable findings to the right handler. Normal entry is kb-routing or a **[kb-doctor]** manual request — go there FIRST if no chain is announced this turn; direct invocation is the exception. Do NOT use for cleaning docs (kb-curate executes), writing plans (kb-plan), or external research (route via kb-routing to external source skills)."
 sub_modes: [fast-check, deep-check, followup]
 ---
 
@@ -11,16 +11,6 @@ sub_modes: [fast-check, deep-check, followup]
 KB 体系的诊断与警示者。**只诊断、分级、转交，不动文档内容**——确定性检查覆盖四个面（一致性=链接/status/superseded、路由结构、拓扑对账、死路径漂移），语义级判断走 Agent 侧深诊断清单，处置按风险分级表分发（低=有专用工具时可自动修，中=联动 kb-curate scan，高=口头建议人批）。
 
 警示载体：Agent 在诊断过程中以 `**[kb-doctor]**` 头输出问题摘要——警示头是统一口径（kb-recall 的冲突播报同用此头）。
-
-## Invocation Announcement（调用宣告 · 第一动作）
-
-> 触发链路宣告由 kb-routing 维护（强提示词机制见其 SKILLS.md）；本 skill 进入后第一动作输出**一行调用宣告**——在触发任何检查之前。AI 自主直调时在宣告里自带信号语境即可。
-
-```text
-**[kb-doctor]** deep-check · 按需过确定性检查面: consistency → routing → topology → drift → Agent 侧深诊断
-```
-
-格式：`**[kb-doctor]** 子模式 · 接下来按序做哪几步`。
 
 ## When to Use
 
@@ -87,7 +77,3 @@ C2 状态倒挂 / C3 废弃未标是「后置可达性 GC 压缩电路」的核�
 ## Verification Protocol
 
 验收协议见子代理重放协议（subagent-replay-protocol）。
-
----
-
-⚠️ **现在的第一动作**：先输出 `**[kb-doctor]**` 一行调用宣告，然后才允许触发第一个检查。

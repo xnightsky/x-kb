@@ -27,6 +27,11 @@ export function isKbEnabled(topology) {
   return topology?.cli?.enable !== false;
 }
 
+/** 召回 trace 是否启用（观测开关；cli.trace.enable 默认 false，仅显式 true 开启——与总闸默认相反）。 */
+export function isTraceEnabled(topology) {
+  return topology?.cli?.trace?.enable === true;
+}
+
 /** 启用中的场景（per-scenario enable 默认 true，仅显式 false 剔除）。 */
 export function getEnabledScenarios(topology) {
   return (topology?.cli?.scenarios ?? []).filter((s) => s?.enable !== false);
@@ -201,6 +206,15 @@ export function validateTopologySchema(data) {
   const cli = /** @type {Record<string, any>} */ (root.cli ?? {});
   if ('enable' in cli && typeof cli.enable !== 'boolean') {
     errors.push('cli.enable 必须是布尔');
+  }
+  if ('trace' in cli) {
+    const trace = cli.trace;
+    if (!trace || typeof trace !== 'object' || Array.isArray(trace)) {
+      errors.push('cli.trace 必须是对象');
+    } else {
+      if ('enable' in trace && typeof trace.enable !== 'boolean') errors.push('cli.trace.enable 必须是布尔');
+      if ('path' in trace && typeof trace.path !== 'string') errors.push('cli.trace.path 必须是字符串');
+    }
   }
   if (!cli.router) errors.push('cli.router 必填');
   if (!cli.flow || !Array.isArray(cli.flow.machines)) {

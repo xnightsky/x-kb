@@ -1,6 +1,6 @@
 ---
 name: kb-ext-notion
-description: "External KB source — personal/project Notion knowledge via ntn CLI (Notion CLI, Beta). COMMITTED DEFAULT DISABLED; only usable when cli:ntn probes OK on PATH AND explicitly enabled. Entry: EVEN a clear single-source signal goes through kb-routing FIRST — single-source is a dispatch verdict, not a bypass ticket; kb-routing announces the chain (single-hop or multi-source) then dispatches here; direct invocation is the exception and must carry its own announcement. Do NOT use for public-web knowledge (kb-websearch)."
+description: "External KB source — personal/project Notion knowledge via ntn CLI (Notion CLI, Beta). COMMITTED DEFAULT DISABLED; only usable when cli:ntn probes OK on PATH AND explicitly enabled. Entry: EVEN a clear single-source signal goes through kb-routing FIRST — single-source is a dispatch verdict, not a bypass ticket; kb-routing announces the chain (single-hop or multi-source) then dispatches here; direct invocation is the exception. Do NOT use for public-web knowledge (kb-websearch)."
 ---
 
 # KB Ext: Notion（外部源 · 个人/项目 Notion 知识，默认关闭）
@@ -10,10 +10,6 @@ description: "External KB source — personal/project Notion knowledge via ntn C
 ## 可用性
 
 **提交默认 `enabled:false`**（个人工作流源，不是所有人都用）；probe=cli:ntn：PATH 探测（`ntn --version`），kb-doctor 可代探（会话态探测）。
-
-## 调用宣告（第一动作）
-
-`**[kb-ext-notion]** 信号"查我 Notion 里的 X" → ①探测 ntn ②检索页面 ③产出摘要+S2`
 
 ## 配方
 

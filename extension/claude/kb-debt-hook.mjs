@@ -74,6 +74,9 @@ const MAX_INJECT_CHARS = 9000;                 // 压在 additionalContext 10k �
 // 但「没有真东西要注入」时静默透传、零 stdout 附加，不向模型推任何 KB 提示。机制完整保留可复活：
 // 置 KB_DEBT_EMIT=1 即恢复按债注入（测试用它验证底层数学仍完好）。
 const EMIT_STALENESS = process.env.KB_DEBT_EMIT === '1';
+// 本次 hook 事件名——spawn 召回 CLI 子进程时随 env 下发，给 CLI 侧 trace 打「被动/hook 归因」。
+// 模块级而非层层传参：两个 spawn 助手（runKbCliJson / runChainsStatus）都要读，且只在 main 内一次性置值。
+let HOOK_EVENT = null;
 
 /** 主流程：恒 exit 0，任何异常静默吞掉。 @returns {void} */
 function main() {
@@ -81,6 +84,7 @@ function main() {
     const payload = readStdinJson();            // CC 回合末喂的 stdin JSON：{session_id, transcript_path, cwd, ...}
     if (!payload) return done();                // 无 stdin / 坏 JSON → 静默 exit 0（健壮性：永不阻塞会话）
     const eventName = payload.hook_event_name || 'Stop';
+    HOOK_EVENT = eventName;                      // 供 spawn 助手给召回 CLI 子进程打 X_KB_SOURCE=hook / X_KB_EVENT
 
     if (eventName === 'SessionStart' || eventName === 'UserPromptSubmit') {
       const menu = runKbCliJson(payload.cwd, ['scenarios', '--json'], payload.session_id);
@@ -299,9 +303,22 @@ function runChainsStatus(cwd) {
       if (existsSync(p)) { cli = p; break; }
     }
     if (!cli) return '';                       // 找不到 CLI（非本仓/路径变动）→ 空摘要，调用方自会降级文案
-    const r = spawnSync(process.execPath, [cli, 'chains', '--status'], { cwd: base, encoding: 'utf-8', timeout: 8000, env: process.env }); // 8s 超时兜底，绝不卡回合
+    const r = spawnSync(process.execPath, [cli, 'chains', '--status'], { cwd: base, encoding: 'utf-8', timeout: 8000, env: hookSpawnEnv() }); // 8s 超时兜底，绝不卡回合
     return (r.stdout || '').trim();
   } catch { return ''; }                       // 任何 spawn 异常 → 空摘要（不抛）
+}
+
+/**
+ * 构造 spawn 召回 CLI 子进程的 env：在继承 process.env 之上加「被动/hook 归因」标记，
+ * 供 CLI 侧 kb-trace 把该次召回记为 source=hook（缺此标记的直接调用即 manual/主动）。
+ * @param {string} [sessionId] - 传入则一并置 KB_FLOW_SESSION（定位对应 flow 实例）。
+ * @returns {NodeJS.ProcessEnv}
+ */
+function hookSpawnEnv(sessionId) {
+  const env = { ...process.env, X_KB_SOURCE: 'hook' };
+  if (HOOK_EVENT) env.X_KB_EVENT = HOOK_EVENT;
+  if (sessionId) env.KB_FLOW_SESSION = sessionId;
+  return env;
 }
 
 /**
@@ -315,7 +332,7 @@ function runChainsStatus(cwd) {
 function runKbCliJson(cwd, args, sessionId) {
   try {
     const base = cwd || process.cwd();
-    const env = sessionId ? { ...process.env, KB_FLOW_SESSION: sessionId } : process.env;
+    const env = hookSpawnEnv(sessionId);
     const override = process.env.KB_CLI_PATH;
     if (override) {
       if (!existsSync(override)) return null;
