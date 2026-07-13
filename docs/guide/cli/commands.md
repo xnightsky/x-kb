@@ -62,7 +62,7 @@ x-kb validate --json
 | `kb-routing/references/generated-topology-micro.mmd.md` | 微观成员协作网（router 分发扇出 + 人批闸门） |
 | `kb-routing/references/generated-chains.mmd.md` | 链谱 hop 序列 |
 
-写盘目录由 `topology.cli.render.output_dir` 指定（生产值 `skills-def/kb-routing/references`），相对仓库根拼接。
+写盘目录由 `topology.cli.render.output_dir` 指定（生产值 `skills-def/skills/kb-routing/references`），相对仓库根拼接。
 
 ```bash
 x-kb render            # 写盘（无 --stdout 时的默认目标）
@@ -73,7 +73,7 @@ x-kb render --strict   # 目标目录缺失导致有生成物被跳过时，视�
 `--stdout` 真实输出片段（对生产 `.kb-topology.base.yaml`）：
 
 ~~~text
---- skills-def/kb-routing/references/generated-topology-macro.mmd.md ---
+--- skills-def/skills/kb-routing/references/generated-topology-macro.mmd.md ---
 <!-- GENERATED — 勿手改 -->
 <!-- 真相源: .kb-topology.base.yaml · 再生: x-kb render -->
 
@@ -221,7 +221,7 @@ x-kb flow start --chain not-a-real-id --as x
 # → [kb-flow] 未知链谱: not-a-real-id（退出码 1）
 ```
 
-同名实例重复启动、`--on` 歧义（多实例未指定）等错误信息见源码 `cli/domain/kb-flow.mjs`；完整命令表与再入环语义见 [`kb-routing/references/routing-topology-and-chains.md`](../../../skills-def/kb-routing/references/routing-topology-and-chains.md)。
+同名实例重复启动、`--on` 歧义（多实例未指定）等错误信息见源码 `cli/domain/kb-flow.mjs`；完整命令表与再入环语义见 [`kb-routing/references/routing-topology-and-chains.md`](../../../skills-def/skills/kb-routing/references/routing-topology-and-chains.md)。
 
 ---
 
@@ -305,7 +305,7 @@ x-kb chain add tech-selection --name x --hops "kb-recall,kb-plan"
 # → [kb-cli chain add] id 已存在: tech-selection
 ```
 
-> **已知行为**：本仓库自身跑 `chain add/edit/rm` 时，落盘成功后会看到 4 行 `⚠ 跳过写入 skills-def/kb-routing/references/generated-*.mmd.md（目录不存在）` + `[kb-cli chain] 生成物未同步（目录缺失）`——`.kb-topology.yaml` 本体确已正确写入（可用 `x-kb validate`/`x-kb chains` 确认），只是本次调用没有同步 Mermaid 生成物。想要生成物同步，额外单独跑一次 `x-kb render`。
+> **已知行为**：本仓库自身跑 `chain add/edit/rm` 时，落盘成功后会看到 4 行 `⚠ 跳过写入 skills-def/skills/kb-routing/references/generated-*.mmd.md（目录不存在）` + `[kb-cli chain] 生成物未同步（目录缺失）`——`.kb-topology.yaml` 本体确已正确写入（可用 `x-kb validate`/`x-kb chains` 确认），只是本次调用没有同步 Mermaid 生成物。想要生成物同步，额外单独跑一次 `x-kb render`。
 
 ### `node add|edit|rm`
 

@@ -4,7 +4,7 @@
  * @module cli/commands/kb-topology-skills
  *
  * `kb-cli skills` 教 AI/用户「怎么用 kb-cli 本身」，只读、确定性。数据源是顶层
- * `skills-data/<topic>/SKILLS.md`（与 `skills-def/` 的 kb-* 领域 skill 物理分开）。
+ * `skills-data/<topic>/SKILLS.md`（与 `skills-def/skills/` 的 kb-* 领域 skill 物理分开）。
  *   - list：扫 skills-data/*，输出 id + frontmatter.description。
  *   - get <topic>：吐该主题 SKILLS.md 正文。
  * 不做 Fuse 模糊 recall（模糊 = CLI 替 AI 做语义选择，违背确定性哲学）；get 按精确 id。

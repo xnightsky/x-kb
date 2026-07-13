@@ -42,7 +42,7 @@ x-kb validate
 ```bash
 # 3. 重新生成 Mermaid 生成物（拓扑 / 链谱）
 x-kb render
-# 产物写入 skills-def/kb-routing/references/generated-*.mmd.md，勿手改
+# 产物写入 skills-def/skills/kb-routing/references/generated-*.mmd.md，勿手改
 ```
 
 ## 端到端 worked example：跑通一条链

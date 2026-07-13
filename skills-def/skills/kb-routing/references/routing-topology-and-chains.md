@@ -1,6 +1,6 @@
 # kb-routing 拓扑 · kb-flow 操作 · 参考链谱（按需加载附录）
 
-> 本文是 `skills-def/kb-routing/SKILLS.md` 的**按需加载附录**：三层任务拓扑 + kb-flow 多跳操作 + 5 条通用链谱。
+> 本文是 `skills-def/skills/kb-routing/SKILLS.md` 的**按需加载附录**：三层任务拓扑 + kb-flow 多跳操作 + 5 条通用链谱。
 > 2026-06-25（issue #7 ④「KB 减脂」）从 routing 常驻正文移出——routing 正文保留**决策表 + L0 短路 + 一行宣告规则**即可完成路由；排链 / 再入 / 多跳 / 维护环需要细节时来读这里。
 > 这些多为「KB 如何编排自己」的元文档，对单次路由判断边际帮助小，故不常驻、按需加载。
 

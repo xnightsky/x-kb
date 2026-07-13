@@ -5,7 +5,7 @@
 # 同时验证解析基准：probe-*.md 用 yamlDir 同级相对路径，命中即证明基准=队列文件目录，
 # 从而 first-touch 的 ../../../AGENTS.md（同基准上跳三级到仓根）也成立。
 version: 1
-source_ref: ../skills-def/kb-routing/SKILLS.md
+source_ref: ../skills-def/skills/kb-routing/SKILLS.md
 fallback_answer: 探针未命中
 context:
   repo:

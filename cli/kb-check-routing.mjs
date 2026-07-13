@@ -29,13 +29,13 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const kbRoot = resolve(__dirname, '..');                 // 仓库根 (x-kb)
 
 /**
- * 约定发现：skills-def/ 下含 SKILLS.md 的目录即一个 skill（oh-my-zsh 式约定发现，零硬编码）。
+ * 约定发现：skills-def/skills/ 下含 SKILLS.md 的目录即一个 skill（oh-my-zsh 式约定发现，零硬编码）。
  *
  * @behavior
  *   Given skillsRoot 下若干子目录；When 某子目录含 SKILLS.md 文件；
  *   Then 该目录名计入结果，按字母序排列；否则跳过。
  *
- * @param {string} skillsRoot - skills-def/ 的绝对路径。
+ * @param {string} skillsRoot - skills-def/skills/ 的绝对路径。
  * @returns {string[]} skill 目录名列表（按字母序）。
  */
 export function discoverSkillDirs(skillsRoot) {
@@ -109,7 +109,7 @@ if (isMain) runCheckRoutingCli();
 
 /** check-routing CLI 主流程（A/B/C 三组静态检查，错误数决定退出码）。 @returns {void} */
 function runCheckRoutingCli() {
-const SKILLS = discoverSkillDirs(join(kbRoot, 'skills-def'));
+const SKILLS = discoverSkillDirs(join(kbRoot, 'skills-def', 'skills'));
 
 let errors = 0, checks = 0;
 /** 记一项通过：累加 checks 并打印 ✓。 @param {string} m - 描述。 @returns {void} */
@@ -120,7 +120,7 @@ const fail = (m) => { checks++; errors++; failPrint(m); };
 // 载入三个 skill 定义
 const defs = {};
 for (const s of SKILLS) {
-  const content = readFileSync(join(kbRoot, 'skills-def', s, 'SKILLS.md'), 'utf-8');
+  const content = readFileSync(join(kbRoot, 'skills-def', 'skills', s, 'SKILLS.md'), 'utf-8');
   defs[s] = { content, subModes: parseSubModes(content), triggers: parseTriggerTokens(content) };
 }
 const globalSubModes = new Set(Object.values(defs).flatMap(d => d.subModes));
@@ -130,7 +130,7 @@ const globalSubModes = new Set(Object.values(defs).flatMap(d => d.subModes));
 // answer_mode.eq=none 是「L0 短路/不触发」对照项，不计入子模式覆盖。
 const coverage = {};
 for (const s of SKILLS) {
-  const dir = join(kbRoot, 'skills-def', s, '.recall');
+  const dir = join(kbRoot, 'skills-def', 'skills', s, '.recall');
   let files;
   try { files = readdirSync(dir).filter(f => f.endsWith('.yaml')); } catch { continue; }
   for (const f of files) {

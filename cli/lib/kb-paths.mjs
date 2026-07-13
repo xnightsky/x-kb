@@ -38,6 +38,6 @@ export const DEFAULT_PATHS = {
   research: 'docs/research',
   roadmap: 'docs/roadmap',
   guides: 'docs/guides',
-  skills: 'skills-def',
+  skills: 'skills-def/skills',
   memory: 'kb-memory', // boundary-allow: 路径默认值（memory 目录约定名，非 skill 引用）
 };

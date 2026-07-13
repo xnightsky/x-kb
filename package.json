@@ -20,6 +20,7 @@
     "test:calibration": "node tests/calibration.test.mjs",
     "flow": "node cli/kb-cli.mjs flow",
     "cli": "node cli/kb-cli.mjs",
+    "skills:install": "node scripts/install-skills.mjs",
     "setup:extension": "claude plugin marketplace add ./extension --scope project && claude plugin install kb@x-kb --scope project && pi install ./extension -l",
     "check:routing": "node cli/kb-check-routing.mjs",
     "check:consistency": "node cli/kb-check-consistency.mjs",

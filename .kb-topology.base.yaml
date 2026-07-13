@@ -8,7 +8,7 @@
 # skills.<id>.gates 下沉形式承载）、cli（确定性编排数据：router / render / flow / scenarios）。
 # 派生文件（如 .kb-topology.example.yaml）另可出现根级 extends，本文件不得含 extends。
 #
-# 成员节点形态：以相对 `path` 读 skills-def/<id>/SKILLS.md 提示词（kind:prompt），
+# 成员节点形态：以相对 `path` 读 skills-def/skills/<id>/SKILLS.md 提示词（kind:prompt），
 #   不依赖 KB 安装/harness 激活；提示词正文承载职责/IO/约束维度/进入信号，
 #   本文件只保留调度对账所需的 sub_modes。
 #
@@ -20,7 +20,7 @@ version: 2
 skills:
   kb-recall:
     kind: prompt
-    path: skills-def/kb-recall/SKILLS.md
+    path: skills-def/skills/kb-recall/SKILLS.md
     sub_modes:
       - boundary-sense
       - confidence-check
@@ -29,7 +29,7 @@ skills:
 
   kb-plan:
     kind: prompt
-    path: skills-def/kb-plan/SKILLS.md
+    path: skills-def/skills/kb-plan/SKILLS.md
     sub_modes:
       - plan-write
       - roadmap
@@ -38,23 +38,23 @@ skills:
 
   kb-websearch:
     kind: prompt
-    path: skills-def/kb-websearch/SKILLS.md
+    path: skills-def/skills/kb-websearch/SKILLS.md
 
   kb-ext-deepwiki:
     kind: prompt
-    path: skills-def/kb-ext-deepwiki/SKILLS.md
+    path: skills-def/skills/kb-ext-deepwiki/SKILLS.md
 
   kb-ext-context7:
     kind: prompt
-    path: skills-def/kb-ext-context7/SKILLS.md
+    path: skills-def/skills/kb-ext-context7/SKILLS.md
 
   kb-ext-notion:
     kind: prompt
-    path: skills-def/kb-ext-notion/SKILLS.md
+    path: skills-def/skills/kb-ext-notion/SKILLS.md
 
   kb-curate:
     kind: prompt
-    path: skills-def/kb-curate/SKILLS.md
+    path: skills-def/skills/kb-curate/SKILLS.md
     sub_modes:
       - scan
       - propose
@@ -69,7 +69,7 @@ skills:
 
   kb-doctor:
     kind: prompt
-    path: skills-def/kb-doctor/SKILLS.md
+    path: skills-def/skills/kb-doctor/SKILLS.md
     sub_modes:
       - fast-check
       - deep-check
@@ -77,7 +77,7 @@ skills:
 
   kb-memory:
     kind: prompt
-    path: skills-def/kb-memory/SKILLS.md
+    path: skills-def/skills/kb-memory/SKILLS.md
     sub_modes:
       - recall
       - capture
@@ -93,7 +93,7 @@ cli:
 
   # 渲染生成物写盘目录（相对 kb 包根）；被 extends 派生文件继承。
   render:
-    output_dir: skills-def/kb-routing/references
+    output_dir: skills-def/skills/kb-routing/references
 
   flow:
     machines:

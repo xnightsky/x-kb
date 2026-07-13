@@ -4,7 +4,7 @@
  * @module cli/commands/render
  *
  * 从拓扑文件加载拓扑，校验通过后渲染为 Mermaid 生成物，
- * 默认写入 skills-def/kb-routing/references/，--stdout 时只打印不写入。
+ * 默认写入 skills-def/skills/kb-routing/references/，--stdout 时只打印不写入。
  */
 
 import { loadTopology, baseTopologyPath } from '../lib/kb-topology.mjs';

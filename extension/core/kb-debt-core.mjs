@@ -130,7 +130,7 @@ export const KB_MARKER_RE = /\*\*\[kb-[a-z-]+\]\*\*/;
 /** 命令是否在跑 kb-resolve。 @param {string} cmd @returns {boolean} */
 export const isKbDoctorCommand = (cmd) => /kb-resolve\.mjs/.test(String(cmd || ''));
 /** 路径是否在读某个 kb-* skill。 @param {string} p @returns {boolean} */
-export const isKbSkillPath = (p) => /skills-def[/\\\\]kb-[a-z-]+/.test(String(p || ''));
+export const isKbSkillPath = (p) => /skills-def[/\\\\](?:skills[/\\\\])?kb-[a-z-]+/.test(String(p || ''));
 
 /**
  * @typedef {Object} KbDebtInjection

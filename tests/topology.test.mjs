@@ -218,7 +218,7 @@ try {
   const topology = parseTopology(baseTopologyPath);
   const readme = readFileSync(join(kbRoot, 'README.md'), 'utf-8');
   const chainsDoc = readFileSync(
-    join(kbRoot, 'skills-def', 'kb-routing', 'references', 'routing-topology-and-chains.md'),
+    join(kbRoot, 'skills-def', 'skills', 'kb-routing', 'references', 'routing-topology-and-chains.md'),
     'utf-8',
   );
   const issues = reconcileTopology(topology, {
@@ -239,7 +239,7 @@ try {
   delete broken.skills['kb-memory'];
   const issues = reconcileTopology(broken, {
     readme: readFileSync(join(kbRoot, 'README.md'), 'utf-8'),
-    chainsDoc: readFileSync(join(kbRoot, 'skills-def', 'kb-routing', 'references', 'routing-topology-and-chains.md'), 'utf-8'),
+    chainsDoc: readFileSync(join(kbRoot, 'skills-def', 'skills', 'kb-routing', 'references', 'routing-topology-and-chains.md'), 'utf-8'),
     skillSubModes: loadSkillSubModes(topology),
   });
   // 成员表已随薄壳化从 SKILL.md 退役，reconcileTopology 不再对 SKILL 成员表；
@@ -260,7 +260,7 @@ try {
   assert.notEqual(fakeReadme, readme, 'fakeReadme 应被修改');
   const issues = reconcileTopology(topology, {
     readme: fakeReadme,
-    chainsDoc: readFileSync(join(kbRoot, 'skills-def', 'kb-routing', 'references', 'routing-topology-and-chains.md'), 'utf-8'),
+    chainsDoc: readFileSync(join(kbRoot, 'skills-def', 'skills', 'kb-routing', 'references', 'routing-topology-and-chains.md'), 'utf-8'),
     skillSubModes: loadSkillSubModes(topology),
   });
   assert.ok(issues.some((i) => i.includes('kb-fake-plan')));

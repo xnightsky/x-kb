@@ -106,7 +106,7 @@ export function loadSkillSubModes(topology) {
   /** @type {Record<string, string[]>} */
   const out = {};
   for (const id of getMemberIds(topology)) {
-    const path = join(kbRoot, 'skills-def', id, 'SKILLS.md');
+    const path = join(kbRoot, 'skills-def', 'skills', id, 'SKILLS.md');
     if (!existsSync(path)) continue;
     const content = readFileSync(path, 'utf-8');
     const m = content.match(/^sub_modes:\s*\[([^\]]*)\]/m);

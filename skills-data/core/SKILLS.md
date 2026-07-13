@@ -28,9 +28,9 @@ description: 怎么用 kb-cli——动词全集 / 路由消费模型 / skills-de
 
 ## 路由消费模型（kb-* 领域 skill 怎么被用）
 
-- `kb-cli skills` 召回的是**「怎么用 CLI」**，与 `skills-def/` 下的 kb-* 领域 prompt skill（`kb-plan`/`kb-recall`/…）**无关**。
+- `kb-cli skills` 召回的是**「怎么用 CLI」**，与 `skills-def/skills/` 下的 kb-* 领域 prompt skill（`kb-plan`/`kb-recall`/…）**无关**。
 - kb-* 领域 skill 经 **路由** 消费：任何涉及仓库知识的操作默认先经 `kb-routing` 调度（路由判断 + 触发链路宣告 + 分发），再落到具体成员 skill。
-- 编排链里 `[prompt · 披露]` 的节点，正文按约定在 **`skills-def/<id>/SKILLS.md`**——`scenario <id>` 披露节点 id，AI 据 id 直接读该路径正文并照做。
+- 编排链里 `[prompt · 披露]` 的节点，正文按约定在 **`skills-def/skills/<id>/SKILLS.md`**——`scenario <id>` 披露节点 id，AI 据 id 直接读该路径正文并照做。
 - `[script · 执行]` 的节点由 `run-node <id>` 跑。
 
 ## 典型入口

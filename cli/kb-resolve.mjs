@@ -11,7 +11,7 @@
  *
  * @example
  *   node cli/kb-resolve.mjs plans   # → docs/plans
- *   node cli/kb-resolve.mjs skills  # → skills-def
+ *   node cli/kb-resolve.mjs skills  # → skills-def/skills
  */
 
 import { existsSync } from 'node:fs';

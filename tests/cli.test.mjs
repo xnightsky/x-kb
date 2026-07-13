@@ -163,7 +163,7 @@ try {
 
 // 7. 手改生成物 → check 报错（随后还原）
 try {
-  const rel = 'skills-def/kb-routing/references/generated-topology-macro.mmd.md';
+  const rel = 'skills-def/skills/kb-routing/references/generated-topology-macro.mmd.md';
   const abs = join(kbRoot, rel);
   const original = readFileSync(abs, 'utf-8');
   writeFileSync(abs, original + '\n<!-- tampered -->\n', 'utf-8');
@@ -190,7 +190,7 @@ try {
 // 8b. writeArtifacts 缺目录优雅降级：不 throw，warn 后 skip，不写文件
 try {
   const dir = mkdtempSync(join(tmpdir(), 'kbartifacts-' + Date.now() + '-'));
-  const missingRel = 'skills-def/kb-routing/references/generated-topology-macro.mmd.md';
+  const missingRel = 'skills-def/skills/kb-routing/references/generated-topology-macro.mmd.md';
   const warnLines = [];
   const origWarn = console.warn;
   console.warn = (...a) => warnLines.push(a.join(' '));
@@ -224,7 +224,7 @@ try {
   const topo = parseTopology(baseTopologyPath);
   const issues = reconcileTopology(topo, {
     readme: readFileSync(join(kbRoot, 'README.md'), 'utf-8'),
-    chainsDoc: readFileSync(join(kbRoot, 'skills-def', 'kb-routing', 'references', 'routing-topology-and-chains.md'), 'utf-8'),
+    chainsDoc: readFileSync(join(kbRoot, 'skills-def', 'skills', 'kb-routing', 'references', 'routing-topology-and-chains.md'), 'utf-8'),
     skillSubModes: loadSkillSubModes(topo),
   });
   assert.deepEqual(issues, [], issues.join('\n'));
@@ -419,12 +419,12 @@ try {
   const tempKbRoot = join(dir, 'kb-root');
   writeFileSync(topo, readFileSync(baseTopologyPath, 'utf-8'), 'utf-8');
   // writeArtifacts 缺目录优雅降级、不再自动 mkdir：round-trip 需预先模拟「skill 已安装」的目录树。
-  mkdirSync(join(tempKbRoot, 'skills-def', 'kb-routing', 'references'), { recursive: true });
+  mkdirSync(join(tempKbRoot, 'skills-def', 'skills', 'kb-routing', 'references'), { recursive: true });
   const code = runChainConfigCli(['add', 'test-chain', '--name', '测试链', '--hops', 'kb-recall,kb-plan'], { topologyPath: topo, kbRoot: tempKbRoot });
   assert.equal(code, 0);
   const updated = parseTopology(topo);
   assert.ok(updated.cli.flow.machines.some((c) => c.id === 'test-chain'));
-  const chainsArtifact = join(tempKbRoot, 'skills-def', 'kb-routing', 'references', 'generated-chains.mmd.md');
+  const chainsArtifact = join(tempKbRoot, 'skills-def', 'skills', 'kb-routing', 'references', 'generated-chains.mmd.md');
   assert.ok(existsSync(chainsArtifact), '应生成链谱 Mermaid');
   assert.match(readFileSync(chainsArtifact, 'utf-8'), /GENERATED/);
   ok('add round-trip');
@@ -481,7 +481,7 @@ try {
   const topo = join(dir, 'test-topology.yaml');
   const tempKbRoot = join(dir, 'kb-root');
   writeFileSync(topo, readFileSync(baseTopologyPath, 'utf-8'), 'utf-8');
-  mkdirSync(join(tempKbRoot, 'skills-def', 'kb-routing', 'references'), { recursive: true });
+  mkdirSync(join(tempKbRoot, 'skills-def', 'skills', 'kb-routing', 'references'), { recursive: true });
   const code = runChainConfigCli(
     ['add', 'dup-flow', '--name', '重复演示', '--hops', 'kb-recall,kb-plan,kb-recall'],
     { topologyPath: topo, kbRoot: tempKbRoot },
@@ -1568,7 +1568,7 @@ try {
 // 45) discoverSkillDirs 约定发现：skills-def/ 下含 SKILLS.md 的目录，纠正旧 SKILLS 硬编码数组的漂移
 try {
   const { discoverSkillDirs } = await import('../cli/kb-check-routing.mjs');
-  const dirs = discoverSkillDirs(join(kbRoot, 'skills-def'));
+  const dirs = discoverSkillDirs(join(kbRoot, 'skills-def', 'skills'));
   assert.ok(dirs.includes('kb-ext-deepwiki'));  // 旧 SKILLS 数组遗漏的
   assert.ok(dirs.includes('kb-routing'));
   ok(`discoverSkillDirs 约定发现 ${dirs.length} 个 skill 目录`);

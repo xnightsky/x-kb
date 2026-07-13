@@ -70,12 +70,12 @@
 ```
 
 > **对账(单真相源保证)**:`x-kb` 的 `kb-check-topology` 把 `.kb-topology.base.yaml` ↔ 三处镜像(**本 README 场景速查表** / 成员 `SKILLS.md` 子模式 / 生成链谱图)单向对齐;镜像只跟随真相源,不各自维护。
-> **拓扑视图产物**:`x-kb render` 导出的 Mermaid 生成物(`generated-topology-*.mmd.md`)与 `x-kb chains` 运行时目录在 [`skills-def/kb-routing/references/`](skills-def/kb-routing/references/)。
+> **拓扑视图产物**:`x-kb render` 导出的 Mermaid 生成物(`generated-topology-*.mmd.md`)与 `x-kb chains` 运行时目录在 [`skills-def/skills/kb-routing/references/`](skills-def/skills/kb-routing/references/)。
 
 **约束维度各不相同**(别套错):
 `kb-recall` 用**深度协议**(读几个文件,L0–L4);外部源 skills 用**信源等级**(S0–S4)+ **E0–E3 档位**(动几个源);`kb-plan` 用**存储策略**(临时 or 规范归档);`kb-curate` 用**审批闸门**(scan 只读 / propose 只写提案 / execute 必须人批)。深度分层是 recall 专属。
 
-> **kb-curate 不在上图主流转内**:文档园丁(清理/合并/去冗余),人工触发或 kb-doctor 警示联动只读 scan(`curate_initiation` 档位);propose 仍人发起、execute 必须人批。详见 [`skills-def/kb-curate/SKILLS.md`](skills-def/kb-curate/SKILLS.md)。
+> **kb-curate 不在上图主流转内**:文档园丁(清理/合并/去冗余),人工触发或 kb-doctor 警示联动只读 scan(`curate_initiation` 档位);propose 仍人发起、execute 必须人批。详见 [`skills-def/skills/kb-curate/SKILLS.md`](skills-def/skills/kb-curate/SKILLS.md)。
 
 ---
 
@@ -98,7 +98,7 @@
 
 ## 路由决策图:该用哪个?
 
-> 本图与速查表是 kb-routing 决策表的展开图示;判据真相源在 [`skills-def/kb-routing/SKILLS.md`](skills-def/kb-routing/SKILLS.md)。
+> 本图与速查表是 kb-routing 决策表的展开图示;判据真相源在 [`skills-def/skills/kb-routing/SKILLS.md`](skills-def/skills/kb-routing/SKILLS.md)。
 
 ```
                           收到一个意图
@@ -252,7 +252,7 @@ node cli/kb-resolve.mjs plans
 | `research` | `docs/research` | 调研文档 |
 | `roadmap` | `docs/roadmap` | 路线图 |
 | `guides` | `docs/guides` | 指南文档 |
-| `skills` | `skills-def` | Skill 源码 |
+| `skills` | `skills-def/skills` | 领域 kb-* skill 源码 |
 | `memory` | `kb-memory` | 项目教训目录 |
 
 > ⚠️ **关键区分**:这些变量指向的是 kb skill **运行时操作的“项目级”知识目录**(plan 往 `docs/plans/` 写项目计划、recall 从 `docs/research/` 读项目状态),是模块**作用于**的对象。
@@ -315,7 +315,7 @@ pnpm -F @skill/kb run test:debt-pi          # Pi adapter(extension/pi)确定性
 **[2] 行为判分（recall-eval `.recall/` 队列）** — 路由/召回决策用 `decision` 具名字段裁决（`knockout` 否决 + 双极累加）。两层落位：`kb/.recall/`（联动:first-touch/routing）+ `kb-<member>/.recall/queue.yaml`（各成员子模式）。schema 校验无 token；`--live` 真调模型（花 token，provider 配置走 `~/.recall-replay.env.yaml`）。
 
 ```yaml
-# skills-def/kb-recall/.recall/queue.yaml 片段
+# skills-def/skills/kb-recall/.recall/queue.yaml 片段
 expected:
   must_include: ["局部规则", "模块摘要"]        # 软关键词桶
   decision:
@@ -351,19 +351,24 @@ x-kb/                                    # 仓库根（package.json bin: x-kb �
 │                                        #   运行时实体 .kb-topology.yaml 每机一份、gitignored（X_KB_DIR 可改目录）
 ├── package.json                         # bin / scripts（check 聚合清单的真相源）
 │
-├── skills-def/                          # kb-* 领域 prompt skill（经路由消费，纯 Markdown，不含运行时代码）
-│   ├── kb-routing/SKILLS.md             # 默认入口:多级决策树+再入环+强提示词+handoff
-│   ├── kb-recall/SKILLS.md              # 内部知识召回(只读)               子模式 ×4
-│   ├── kb-plan/SKILLS.md                # 执行计划 / 路线图写入              子模式 ×4
-│   ├── kb-websearch/SKILLS.md           # KB 层 web 检索(标准能力+KB 感知)
-│   ├── kb-ext-{deepwiki,context7,notion}/  # 薄皮扩展源(需安装;源↔skill 一比一,协议在 docs/;提交默认关闭)
-│   ├── kb-curate/SKILLS.md              # 文档园丁(清理/合并,人批后写)       子模式 ×3
-│   ├── kb-doctor/SKILLS.md              # 诊断与风险分级警示(调独立检查脚本)   子模式 ×3
-│   ├── kb-memory/SKILLS.md              # 项目教训目录(出厂空模板)
-│   └── kb-<member>/.recall/queue.yaml   # 各成员独立子模式判分(recall/plan/websearch/doctor/curate/memory)
+├── skills-def/                          # skill 源码：两组，不同安装方式（各见 INSTALL.md）
+│   ├── cli/                             # 消费侧入口 skill：装宿主·描述触发·跨仓可见（SKILLS.md 源→SKILL.md 产物）
+│   │   ├── x-kb/SKILLS.md               # 触发+指路:跑 `x-kb skills get core` 照做;未接 x-kb 的仓自熄火
+│   │   └── INSTALL.md                   # 方式 A:`pnpm run skills:install` → ~/.claude/skills + ~/.agents/skills
+│   └── skills/                          # kb-* 领域 prompt skill（经路由就地消费，不装宿主，纯 Markdown）
+│       ├── kb-routing/SKILLS.md         # 默认入口:多级决策树+再入环+强提示词+handoff
+│       ├── kb-recall/SKILLS.md          # 内部知识召回(只读)               子模式 ×4
+│       ├── kb-plan/SKILLS.md            # 执行计划 / 路线图写入              子模式 ×4
+│       ├── kb-websearch/SKILLS.md       # KB 层 web 检索(标准能力+KB 感知)
+│       ├── kb-ext-{deepwiki,context7,notion}/  # 薄皮扩展源(需安装;源↔skill 一比一,协议在 docs/;提交默认关闭)
+│       ├── kb-curate/SKILLS.md          # 文档园丁(清理/合并,人批后写)       子模式 ×3
+│       ├── kb-doctor/SKILLS.md          # 诊断与风险分级警示(调独立检查脚本)   子模式 ×3
+│       ├── kb-memory/SKILLS.md          # 项目教训目录(出厂空模板)
+│       ├── kb-<member>/.recall/queue.yaml   # 各成员独立子模式判分(recall/plan/websearch/doctor/curate/memory)
+│       └── INSTALL.md                   # 方式 B:就地消费(路由披露锚点)，无独立安装步骤
 │
 ├── skills-data/                         # x-kb skills 自说明书（怎么用 CLI，加主题=丢一个目录、零改码）
-│   ├── core/SKILLS.md                   # 动词全集 / 路由消费模型 / skills-def 约定
+│   ├── core/SKILLS.md                   # 动词全集 / 路由消费模型 / skills-def/skills 约定
 │   └── topology/SKILLS.md               # .kb-topology.yaml 维护 + 安全写备份规则
 │
 ├── cli/                                 # 确定性执行器（不内建 skill 语义，由 kb-check-boundary 守卫）
