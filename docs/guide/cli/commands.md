@@ -27,6 +27,24 @@
 
 ---
 
+## 输出形态 `--format raw|json|tag`（披露/get verb 通用）
+
+`scenarios` / `scenario` / `chains` / `skills` 四个披露 verb 共享一条统一输出形态轴：
+
+- `raw`（默认）——人类可读文本，**无兼容承诺**（格式可随时微调，勿机器解析）。
+- `json`——结构化输出；`--json` 是 `--format json` 的**别名**（永久保留）。
+- `tag`——薄边界包裹 `<x-kb cmd="…" id="…" kind="…" v="1">…</x-kb>`，`body` 即对应 `raw` 文本，只是外面套一层机器可定位的边界；供消费方 / hook 把 x-kb 的输出从上下文里干净切出。`kind` 取值：`menu`（scenarios / skills list）、`disclose`（scenario / skills get）、`steer`（scenario `--print`）、`catalog` / `status`（chains / chains `--status`）。
+
+约束：
+
+- `--json` 与 `--format` 不可同用（冲突报错，退出码 1）。
+- `--format tag` 仅披露 verb 支持；非披露 verb（`validate` / `flow` / `attention` / `run-node` / `chain` / `node` / `enable` / `disable`）遇 `--format tag` 显式报错退出，不静默忽略。
+- `attention` 是机器决策通道，本就 JSON-only，无 `raw`/`tag`。
+
+> `tag` = 边界，≠ 可解析。想要**里面**也结构化，用 `--format json`（同轴另一值），别指望 tag 把 `chains` 的空格分隔列变整齐。
+
+---
+
 ## `validate` — 拓扑校验
 
 检查拓扑的 schema + 结构约束：无环、machines 三态互斥、成员存在、`route_to` 引用完整、闸门声明合法、`cli.enable`/场景 `enable` 类型等。
