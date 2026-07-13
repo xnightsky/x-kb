@@ -118,14 +118,18 @@ export function wrapTag({ cmd, id, kind, body, v = '1' }) {
 
 ## 6. 迁移与分阶段
 
-**阶段一（本次开发）**：加 `--format raw|json|tag`；`--json`→别名；默认 `raw`（**零行为变化**）；为 4 个披露动词实现 `tag`。含 §3.2 兼容锁测试。
+**阶段一（已交付）**：加 `--format raw|json|tag`；`--json`→别名；默认 `raw`（**零行为变化**）；为 4 个披露动词实现 `tag`。含 §3.2 兼容锁测试。
 
-**阶段二（hook 接入）**：模型面 x-kb 文本有**两个生产者**——(1) CLI 直出（人/agent 跑 `x-kb scenario --print`）；(2) `kb-debt-hook.mjs` 从 `--json` 自己拼 `additionalContext` 注入。要统一边界，**两者都得吐同一个 `<x-kb>` 信封**：
-- hook 把它注入的 `additionalContext` 包进 `<x-kb kind="menu|status|…">`。
-- 债务记账改为**检测/剥除整块 `<x-kb>…</x-kb>`**，而非数 `**[kb-*]**`；退掉/改造 `stripMarkers`。
-- 先证明 hook 吃 tag 可靠，**再**进阶段三。
+**阶段二（已交付）——给 hook 注入套 `<x-kb>` 归属边界。**
+> 前提更正：原以为阶段二要「退 `stripMarkers` 修 81 处假归零碰撞 bug」。实读代码后确认**那个 bug 早已根治**——CC hook 同步信号已是 `.sync` 文件 mtime 制（`detectSyncMarker`）、不扫 transcript 文本；pi 侧是 role-scoped（只扫 assistant message 的 `**[kb-*]**`、不扫 toolResult 文件内容，`debt-pi.test.mjs` 守之）。所以阶段二**不碰计数**，真正做的是**归属边界**：
+- CC hook（`kb-debt-hook.mjs` + `kb-hook-events.mjs`）三处模型面注入各套一层 `<x-kb cmd="hook" kind="menu|staleness|nudge">`。
+- pi（`pi/index.mjs`）的 `context` 注入套 `<system-reminder><x-kb cmd="pi" kind="staleness">…</x-kb></system-reminder>`。
+- 共享 `wrapTag` 落 `extension/core/kb-tag.mjs`（打包时 extension 不带 `cli/`，无法 import，故留一份副本，格式以 `cli/lib/kb-format.mjs` 为准）。
+- 内嵌 `chains --status` digest 改回 **raw**（其 `**[kb-*]**` 由外层 `<x-kb>` 圈住）；残留的 `stripMarkers` **删除**（本就不参与计数）。
+- 单层包裹、不嵌套；先 clip body 再包 tag，保闭合 tag 不被截。
 
-**阶段三（切默认）**：`DEFAULT_FORMAT` 由 `raw` 改 `tag`（一行）；扫一遍文档/消费方。
+**阶段三（切全局默认）——作废。**
+> 本意是「AI 操作时默认 tag、人不用改」。但**全局把 `DEFAULT_FORMAT` 翻成 `tag` 会连人手敲 CLI 也一起 tag**，违背原意；且「按 `CLAUDE_CODE` 自动探测」会打断在 Claude Code 里跑的 `pnpm run check`（`raw` 回归锁当场翻车）。结论：**人类默认永远 `raw`，不加 env、不搞探测**；「AI 面默认 tag」由 hook 一层**显式**表达（阶段二已落）——覆盖面就到 hook，agent 在 Bash 直跑 x-kb 想要 tag 自己加 `--format tag`。`DEFAULT_FORMAT` 保持 `raw` 不动。
 
 ## 7. 非目标（tag 不解决什么 —— 重要）
 
