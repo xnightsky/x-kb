@@ -66,10 +66,12 @@ import {
   buildPreToolDecision,
   isFlowNextCommand,
 } from './kb-hook-events.mjs';
+import { wrapTag } from '../core/kb-tag.mjs';
 
 const DEBUG = !!process.env.KB_DEBT_DEBUG;     // 置任意值 → 把内部决策/异常打到 stderr（不影响 stdout 注入契约）
 const STATE_TTL_MS = 24 * 60 * 60 * 1000;      // 24h 未改动即惰性淘汰（仿 kb-flow）
 const MAX_INJECT_CHARS = 9000;                 // 压在 additionalContext 10k 硬上限内
+const TAG_OVERHEAD = 64;                        // <x-kb …>\n … \n</x-kb> 标签脚手架预留：先 clip body 再包，保闭合 tag 不被截
 // kb-debt 的 staleness 提醒默认静默（路由本身照常活）→ 默认不再自造 staleness 注入：钩子照常挂载、吃 stdin、记账（arm/累加/归零照跑），
 // 但「没有真东西要注入」时静默透传、零 stdout 附加，不向模型推任何 KB 提示。机制完整保留可复活：
 // 置 KB_DEBT_EMIT=1 即恢复按债注入（测试用它验证底层数学仍完好）。
@@ -243,47 +245,46 @@ function scanTranscript(path, fromLine) {
   return { volume, lineCount };
 }
 
-/** 渲染 staleness 注入文案：L1=定性提醒（无过期值）；L2=贴 kb-cli chains --status 真状态（去字面 marker 防自反馈、压在 10k 内）。 */
+/** 渲染 staleness 注入文案：整段套 <x-kb cmd=hook kind=staleness>。L2 贴 kb-cli chains --status 真状态（raw，marker 由外层边界圈住）。 */
 function renderInjection(injection, payload) {
+  const budget = MAX_INJECT_CHARS - TAG_OVERHEAD; // 先 clip body 再包 tag，保闭合 tag 不被截
+  let body;
   if (injection.level >= 2) {                  // L2 = 升级档：不只提醒，还把当前链路状态贴到高注意力位
-    const digest = stripMarkers(runChainsStatus(payload.cwd)); // 跑 kb-cli chains --status 取活跃实例态并 strip 字面 marker（防注入回显被下回合误判）
-    if (digest) {
+    const digest = runChainsStatus(payload.cwd); // raw：整段已被外层 <x-kb> 圈住，不再 stripMarkers
+    body = digest
       // 有活跃链路状态 → 把真状态贴到高注意力位
-      return clip(
+      ? clip(
         '事实：自上次显式同步 KB 路由状态以来，已流过较多与 KB 无关的上下文，路由状态可能已过期。' +
         '以下是当前 KB 链路目录与活跃实例态（kb-cli chains --status）：\n\n' + digest,
-        MAX_INJECT_CHARS,
+        budget,
+      )
+      // digest 为空（当前无活跃链路）→ 给完整陈述句，不留悬空冒号
+      : clip(
+        '事实：自上次显式同步 KB 路由状态以来，已流过较多与 KB 无关的上下文，路由状态可能已过期' +
+        '（kb-cli chains --status 当前无输出）。若接下来要依赖仓库的规则/计划/决策/路由，建议先再入 kb-routing 同步当前状态。',
+        budget,
       );
-    }
-    // digest 为空（当前无活跃链路）→ 给完整陈述句，不留悬空冒号
-    return clip(
-      '事实：自上次显式同步 KB 路由状态以来，已流过较多与 KB 无关的上下文，路由状态可能已过期' +
-      '（kb-cli chains --status 当前无输出）。若接下来要依赖仓库的规则/计划/决策/路由，建议先再入 kb-routing 同步当前状态。',
-      MAX_INJECT_CHARS,
+  } else {
+    body = clip(
+      '事实：自上次显式同步 KB 路由状态以来，已流过较多与 KB 无关的上下文，路由状态可能已过期。' +
+      '若接下来要依赖仓库的规则/计划/决策/路由，建议先再入 kb-routing 同步当前状态。',
+      budget,
     );
   }
-  return clip(
-    '事实：自上次显式同步 KB 路由状态以来，已流过较多与 KB 无关的上下文，路由状态可能已过期。' +
-    '若接下来要依赖仓库的规则/计划/决策/路由，建议先再入 kb-routing 同步当前状态。',
-    MAX_INJECT_CHARS,
-  );
+  return wrapTag({ cmd: 'hook', kind: 'staleness', body });
 }
 
-/** 渲染催办文案：有 chains --status 输出则附后，否则只给陈述句。 */
+/** 渲染催办文案：整段套 <x-kb cmd=hook kind=nudge>；有 chains --status 输出则附后（raw）。 */
 function renderNudge(stalled, payload) {
+  const budget = MAX_INJECT_CHARS - TAG_OVERHEAD;
   const names = stalled.join(', ');
-  const digest = stripMarkers(runChainsStatus(payload.cwd));
+  const digest = runChainsStatus(payload.cwd); // raw：被外层 <x-kb> 圈住
   const base =
     `事实：KB 链路实例 ${names} 已连续多个回合停在同一节点未推进（可能断链）。` +
     '可运行 node skills-def/kb/cli/kb-cli.mjs flow status 查看并 pump（next/amend），或 abort 清链。';
-  if (digest) {
-    return clip(base + '\n\n' + digest, MAX_INJECT_CHARS);
-  }
-  return clip(base, MAX_INJECT_CHARS);
+  const body = clip(digest ? base + '\n\n' + digest : base, budget);
+  return wrapTag({ cmd: 'hook', kind: 'nudge', body });
 }
-
-/** 去掉文本里的字面 **[kb-*]** marker（注入回显不该被下一回合误判为模型的新鲜同步）。 @param {string} s @returns {string} */
-const stripMarkers = (s) => String(s || '').replace(/\*\*\[(kb-[a-z-]+)\]\*\*/g, '[$1]');
 
 /**
  * 按 payload.cwd 定位 kb-cli.mjs 并跑 `chains --status` 取活跃链路状态。

@@ -112,14 +112,17 @@ try {
 
   // 3. marker 不动 + 体量增量 → L1 → L2（L2 文案含 chains --status 相关内容或降级陈述）
   usr(toolResult(big(1500)));
-  assert.match(ctxOf(runHook()), /建议先再入 kb-routing/, 'marker 不动、漂移 → 注入 L1');
+  const l1ctx = ctxOf(runHook());
+  assert.match(l1ctx, /建议先再入 kb-routing/, 'marker 不动、漂移 → 注入 L1');
+  assert.match(l1ctx, /^<x-kb cmd="hook" kind="staleness" v="1">\n/, 'L1 注入被 <x-kb> 包裹');
+  assert.match(l1ctx, /\n<\/x-kb>$/, 'L1 闭合正确');
 
   usr(toolResult(big(1500)));
   const r4 = runHook();
   const ctx4 = ctxOf(r4);
   assert.match(ctx4, /kb-cli chains --status/, '升级 L2 → 文案含 chains --status 相关信息');
-  assert.doesNotMatch(ctx4, /\*\*\[kb-/, 'L2 文案 **[kb-*]** 已 strip（防自反馈误归零）');
-  assert.doesNotMatch(ctx4, /：\s*$/, 'L2 无悬空冒号');
+  assert.match(ctx4, /^<x-kb cmd="hook" kind="staleness" v="1">\n/, 'L2 注入被 <x-kb> 包裹');
+  assert.match(ctx4, /\n<\/x-kb>$/, 'L2 闭合正确');
   assert.equal(readSt().reminderLevel, 2, 'reminderLevel 升到 2');
 
   // 4. 用 utimesSync 把 marker mtime 改到新时间 → re-arm 归零
