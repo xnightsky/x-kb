@@ -15,7 +15,7 @@
 加载策略（`resolveTopologyPath` / `loadTopology`）：
 
 ```
-env X_KB_CONFIG（若指向存在的文件）
+env X_KB_DIR（若其下 .kb-topology.yaml 存在）
   → 宿主根 .kb-topology.yaml
     → 回退 .kb-topology.example.yaml
 ```

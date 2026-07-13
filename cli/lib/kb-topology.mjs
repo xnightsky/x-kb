@@ -6,7 +6,7 @@
  * 作为 topology 的唯一解析入口：其余消费方（doctor / check / 测试）共享此模块，不重复实现解析。
  * Phase 1 只做加载 + schema 校验；resolve/render/flow 属 Phase 2。
  *
- * 加载策略：env `X_KB_CONFIG`（存在则）覆盖 → 宿主根 `.kb-topology.yaml`（运行时实体）
+ * 加载策略：env `X_KB_DIR`（其下 `.kb-topology.yaml` 存在则）覆盖 → 宿主根 `.kb-topology.yaml`（运行时实体）
  * → 回退 `.kb-topology.example.yaml`（提交模板）。
  */
 
@@ -51,22 +51,27 @@ export function getVirtualNodes(topology) {
   return nodes;
 }
 
+/** 运行时拓扑实体文件名（config 目录内的固定入口；未来可在同目录追加更多配置文件）。 */
+export const TOPOLOGY_FILENAME = '.kb-topology.yaml';
+
 /**
- * 调用方上下文覆盖：env `X_KB_CONFIG` 指定运行时拓扑文件位置（相对路径按宿主根解析）。
- * 返回覆盖的绝对路径；未设置返回 null。属通用 caller-context 覆盖（AGENTS.md 允许「外侧覆盖」），
- * 只承载「文件在哪」，不含任何宿主专属语义。参照 x-basalt 的 `X_BASALT_DIR`。
+ * 调用方上下文覆盖：env `X_KB_DIR` 指定运行时配置**目录**（相对路径按宿主根解析），
+ * 拓扑实体取该目录下的 `.kb-topology.yaml`。返回覆盖的绝对文件路径；未设置返回 null。
+ * 属通用 caller-context 覆盖（AGENTS.md 允许「外侧覆盖」），只承载「配置在哪」，不含任何宿主专属语义。
+ * 目录语义（而非单文件）便于将来在同目录内放置更多配置/更新。参照 x-basalt 的 `X_BASALT_DIR`。
  *
  * @param {string} [root=repoRoot]
  * @returns {string|null}
  */
 export function envTopologyOverride(root = repoRoot) {
-  const override = process.env.X_KB_CONFIG;
-  if (!override || override.trim() === '') return null;
-  return isAbsolute(override) ? override : resolve(root, override);
+  const dir = process.env.X_KB_DIR;
+  if (!dir || dir.trim() === '') return null;
+  const absDir = isAbsolute(dir) ? dir : resolve(root, dir);
+  return join(absDir, TOPOLOGY_FILENAME);
 }
 
-/** `.kb-topology.yaml`（运行时实体，gitignored）绝对路径；env `X_KB_CONFIG` 覆盖优先（写动词的默认落盘目标）。 */
-export const topologyPath = envTopologyOverride() ?? resolve(repoRoot, '.kb-topology.yaml');
+/** `.kb-topology.yaml`（运行时实体，gitignored）绝对路径；env `X_KB_DIR` 覆盖优先（写动词的默认落盘目标）。 */
+export const topologyPath = envTopologyOverride() ?? resolve(repoRoot, TOPOLOGY_FILENAME);
 
 /** `.kb-topology.example.yaml`（提交模板，消费方可 copy 为 topologyPath 后扩展） */
 export const exampleTopologyPath = resolve(repoRoot, '.kb-topology.example.yaml');
@@ -301,11 +306,11 @@ export function validateTopologySchema(data) {
  */
 export function resolveTopologyPath(start = process.cwd()) {
   const root = findRepoRoot(start);
-  // env 覆盖优先，但仅当目标存在才采用：全局 $PROFILE 里的 X_KB_CONFIG 会对所有仓库生效，
-  // 存在性守卫让没有该实体的仓库自然回退到自身根 `.kb-topology.yaml` / example（防外部 env 污染）。
+  // env 覆盖优先，但仅当目标存在才采用：全局 $PROFILE 里的 X_KB_DIR 会对所有仓库生效，
+  // 存在性守卫让该目录下无实体的仓库自然回退到自身根 `.kb-topology.yaml` / example（防外部 env 污染）。
   const override = envTopologyOverride(root);
   if (override && existsSync(override)) return override;
-  const livePath = join(root, '.kb-topology.yaml');
+  const livePath = join(root, TOPOLOGY_FILENAME);
   if (existsSync(livePath)) return livePath;
   return join(root, '.kb-topology.example.yaml');
 }

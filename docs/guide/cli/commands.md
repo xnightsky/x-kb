@@ -274,7 +274,7 @@ small_known_change  小范围已知改动
 
 ## `chain` / `node` — 配置链谱与节点模板
 
-`chain`/`node` 动词族直接修改运行时拓扑文件（`.kb-topology.yaml`，或 `X_KB_CONFIG` 指定的文件），并在落盘前自动 `validate` + 自动 `render`。**失败时不会写文件**（内存中编辑 → 转字符串 → 双重校验通过才落盘）。
+`chain`/`node` 动词族直接修改运行时拓扑文件（`.kb-topology.yaml`，或 `X_KB_DIR` 指定目录下的同名文件），并在落盘前自动 `validate` + 自动 `render`。**失败时不会写文件**（内存中编辑 → 转字符串 → 双重校验通过才落盘）。
 
 ### `chain add|edit|rm`
 

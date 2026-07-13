@@ -19,7 +19,7 @@ import { validateTopologyExtended } from '../domain/kb-topology-validate.mjs';
  */
 export function runValidateCli(args, opts = {}) {
   const wantJson = opts.wantJson ?? false;
-  // 回落到实际解析路径（X_KB_CONFIG → .kb-topology.yaml → example），
+  // 回落到实际解析路径（X_KB_DIR → .kb-topology.yaml → example），
   // 否则不显式传 --topology 时成功文案会打印 "(undefined)"。
   const topologyPath = opts.topologyPath ?? resolveTopologyPath();
   const loaded = loadTopology(topologyPath);

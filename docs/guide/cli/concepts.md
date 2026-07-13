@@ -22,7 +22,7 @@
 .kb-topology.yaml           ← 运行时实体（gitignored），消费方 copy example 后按需扩展
 ```
 
-加载优先级（`resolveTopologyPath`）：env `X_KB_CONFIG` 指定的文件（若存在）→ `.kb-topology.yaml` → 回退 `.kb-topology.example.yaml`。写动词（`chain`/`node`/`enable`/`disable`）默认落盘目标同样遵循这个优先级（见 `topologyPath` 常量）。`extends` 在 schema 校验**之前**展开，派生文件因此可以只写增量，不必复述强制段。
+加载优先级（`resolveTopologyPath`）：env `X_KB_DIR` 指定目录下的 `.kb-topology.yaml`（若存在）→ 宿主根 `.kb-topology.yaml` → 回退 `.kb-topology.example.yaml`。写动词（`chain`/`node`/`enable`/`disable`）默认落盘目标同样遵循这个优先级（见 `topologyPath` 常量）。`extends` 在 schema 校验**之前**展开，派生文件因此可以只写增量，不必复述强制段。
 
 ## `flow.machines`：一个 statechart 原语统一链/树/图
 
