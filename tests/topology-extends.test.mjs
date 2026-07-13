@@ -114,6 +114,22 @@ try {
   ok('cli.enable 经 extends 合并存活/覆盖/省略');
 } catch (e) { bad('cli enable merge preservation', e); }
 
+// 6d. cli.trace（召回观测开关）经 extends 合并存活——同 cli.enable 教训：mergeCli 须显式保留，
+// 否则消费方运行时文件只写 trace.enable:true 会被静默清除、trace-on/off 对其失效。
+try {
+  const baseNoTrace = { version: 2, skills: {}, cli: { router: 'r', flow: { machines: [] }, scenarios: [] } };
+  const d1 = mergeTopology(baseNoTrace, { cli: { trace: { enable: true } } });
+  assert.equal(d1.data.cli.trace.enable, true, '派生 cli.trace.enable:true 经合并存活');
+  // 子段浅合并：派生只写 enable，仍继承 base 的 path
+  const baseWithPath = { version: 2, skills: {}, cli: { router: 'r', trace: { path: '/base/t.jsonl' }, flow: { machines: [] }, scenarios: [] } };
+  const d2 = mergeTopology(baseWithPath, { cli: { trace: { enable: true } } });
+  assert.equal(d2.data.cli.trace.enable, true, '派生 enable 覆盖');
+  assert.equal(d2.data.cli.trace.path, '/base/t.jsonl', '未被派生覆盖的 base trace.path 保留（子段浅合并）');
+  const d3 = mergeTopology(baseNoTrace, { cli: { router: 'r2' } });
+  assert.equal('trace' in d3.data.cli, false, '两侧皆无 trace 时不平白加键（默认关）');
+  ok('cli.trace 经 extends 合并存活/子段浅合并/省略');
+} catch (e) { bad('cli trace merge preservation', e); }
+
 // 7. cli.scenarios 同 id → 整项替换
 try {
   const base = {

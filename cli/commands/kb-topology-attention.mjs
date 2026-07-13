@@ -18,6 +18,7 @@
 import { listActiveInstances } from '../domain/kb-flow.mjs';
 import { loadTopology, isKbEnabled, getEnabledScenarios } from '../lib/kb-topology.mjs';
 import { runScenariosCli } from './kb-topology-scenarios.mjs';
+import { traceRecall } from '../lib/kb-trace.mjs';
 
 /**
  * CLI 侧 mtime 代理停滞阈值。
@@ -42,6 +43,7 @@ export function runAttentionCli(args, opts = {}) {
   // 总闸：cli.enable:false 时零场景召回（human 无输出；json 显式标注 disabled）。
   // topology 为 null（拓扑加载失败）时 isKbEnabled(null) 恒真，不误短路——只有显式 enable:false 才短路。
   if (!isKbEnabled(topology)) {
+    traceRecall(topology, { verb: 'attention', mode: 'disabled' });
     if (wantJson) console.log(JSON.stringify({ mode: 'disabled' }));
     return 0;
   }
@@ -62,6 +64,7 @@ export function runAttentionCli(args, opts = {}) {
   // 2) 当前节点是未通过的 hook gate → gate 模式（优先于 nudge/menu）
   if (blocked) {
     const current = blocked.state.chain[blocked.state.cursor];
+    traceRecall(topology, { verb: 'attention', mode: 'gate', instance: blocked.name, node: current.node });
     if (wantJson) {
       console.log(JSON.stringify({
         mode: 'gate',
@@ -79,6 +82,7 @@ export function runAttentionCli(args, opts = {}) {
 
   // 3) 存在「僵住」实例 → nudge 模式
   if (stalled.length > 0) {
+    traceRecall(topology, { verb: 'attention', mode: 'nudge', count: stalled.length });
     if (wantJson) {
       console.log(JSON.stringify({
         mode: 'nudge',
@@ -100,11 +104,14 @@ export function runAttentionCli(args, opts = {}) {
   // 4) 空闲 → menu 模式（复用 scenarios 菜单构造；菜单只关心可路由场景，过滤短路型）
   if (wantJson) {
     const scenarios = getEnabledScenarios(topology).filter((s) => s.category !== '短路型');
+    traceRecall(topology, { verb: 'attention', mode: 'menu', count: scenarios.length });
     console.log(JSON.stringify({
       mode: 'menu',
       menu: scenarios.map((s) => ({ id: s.id, label: s.label })),
     }));
   } else {
+    // human 分支委托 runScenariosCli，其内部已埋 scenarios trace，此处不重复记 attention menu
+
     // 非 JSON 直接委托 scenarios CLI 输出，复用其 id+label 格式
     return runScenariosCli([], opts);
   }

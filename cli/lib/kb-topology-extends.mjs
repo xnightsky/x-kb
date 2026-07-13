@@ -139,6 +139,11 @@ function mergeCli(base = {}, derived = {}) {
   // 两侧皆无则省略该键（默认启用），保持既有 deepEqual 断言不被平白加键破坏。
   const enable = derived.enable ?? base.enable;
   if (enable !== undefined) merged.enable = enable;
+  // cli.trace（召回观测开关）同理须经 extends 存活：子段浅合并，
+  // 消费方运行时文件只写 trace.enable:true 也能继承 base 的 trace.path；两侧皆无则省略该键（默认关）。
+  if (base.trace !== undefined || derived.trace !== undefined) {
+    merged.trace = { ...base.trace, ...derived.trace };
+  }
   return merged;
 }
 

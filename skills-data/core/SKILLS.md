@@ -21,6 +21,7 @@ description: 怎么用 kb-cli——动词全集 / 路由消费模型 / skills-de
 | `run-node <id>` | 执行 **script 类** 节点（跑 shell、记 gate 凭据） | 否 |
 | `attention [--json]` | hook 载荷决策：空闲→菜单 / 僵住→催办 / gate 未过→提示 | 否 |
 | `enable` / `disable` | 开/关 KB 路由总闸（`cli.enable`） | **是** |
+| `trace-on` / `trace-off` | 开/关召回 trace（`cli.trace.enable`；召回追加 JSONL，区分 hook/manual） | **是** |
 | `skills <list\|get <topic>>` | 本自说明书召回（怎么用 kb-cli） | 否 |
 
 > 写 `.kb-topology.yaml` 的动词都走统一安全写，非 git 托管时覆盖前自动备份——详见 `kb-cli skills get topology`。

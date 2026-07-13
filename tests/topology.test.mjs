@@ -19,6 +19,7 @@ import {
   baseTopologyPath,
   exampleTopologyPath,
   isKbEnabled,
+  isTraceEnabled,
   getEnabledScenarios,
 } from '../cli/lib/kb-topology.mjs';
 import { parse as parseYamlRaw } from 'yaml';
@@ -1186,6 +1187,47 @@ try {
   assert.ok(enabledIds.includes('doc-health-check'), 'getEnabledScenarios 应保留 doc-health-check');
   ok('example.yaml 真实演示：cli.enable + per-scenario enable 对真实数据生效');
 } catch (e) { bad('example.yaml enable demo', e); }
+
+// N+52. isTraceEnabled：观测开关判据——缺省/absent/显式 false → false，仅显式 true → true（与总闸默认相反）
+try {
+  assert.equal(isTraceEnabled({ cli: {} }), false, 'cli.trace 缺省应视为关闭');
+  assert.equal(isTraceEnabled({ cli: { trace: {} } }), false, 'trace.enable 缺省应视为关闭');
+  assert.equal(isTraceEnabled({ cli: { trace: { enable: false } } }), false);
+  assert.equal(isTraceEnabled({ cli: { trace: { enable: true } } }), true);
+  assert.equal(isTraceEnabled(null), false, 'null 拓扑不误开');
+  ok('isTraceEnabled 默认关，仅显式 true 开启');
+} catch (e) { bad('isTraceEnabled', e); }
+
+// N+53. schema 负例：cli.trace 非对象报错
+try {
+  const errors = validateTopologySchema({
+    version: 2, skills: {},
+    cli: { router: 'router', trace: 'on', flow: { machines: [] }, scenarios: [] },
+  });
+  assert.ok(errors.some((e) => e.includes('cli.trace 必须是对象')), errors.join('; '));
+  ok('validateTopologySchema cli.trace 非对象报错');
+} catch (e) { bad('schema cli.trace non-object', e); }
+
+// N+54. schema 负例：cli.trace.enable 非布尔 / cli.trace.path 非字符串报错
+try {
+  const errors = validateTopologySchema({
+    version: 2, skills: {},
+    cli: { router: 'router', trace: { enable: 'yes', path: 123 }, flow: { machines: [] }, scenarios: [] },
+  });
+  assert.ok(errors.some((e) => e.includes('cli.trace.enable 必须是布尔')), errors.join('; '));
+  assert.ok(errors.some((e) => e.includes('cli.trace.path 必须是字符串')), errors.join('; '));
+  ok('validateTopologySchema cli.trace.enable/path 类型校验');
+} catch (e) { bad('schema cli.trace field types', e); }
+
+// N+55. schema 正例：合法 cli.trace{enable:true,path:'...'} → 0 错误
+try {
+  const errors = validateTopologySchema({
+    version: 2, skills: {},
+    cli: { router: 'router', trace: { enable: true, path: '/tmp/recall-trace.jsonl' }, flow: { machines: [] }, scenarios: [] },
+  });
+  assert.ok(!errors.some((e) => e.includes('cli.trace')), errors.join('; '));
+  ok('validateTopologySchema 合法 cli.trace 通过');
+} catch (e) { bad('schema cli.trace valid', e); }
 
 console.log(`\ntopology test: ${pass} ok, ${fail} failed`);
 process.exit(fail > 0 ? 1 : 0);
