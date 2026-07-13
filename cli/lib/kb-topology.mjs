@@ -15,6 +15,7 @@ import { resolve, join, dirname, isAbsolute } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { findRepoRoot, repoRoot } from './kb-paths.mjs';
 import { expandExtends } from './kb-topology-extends.mjs';
+import { buildVarMap, interpolateVars } from './kb-topology-vars.mjs';
 
 /** @param {object} topology @returns {string} 调度器节点 id */
 export function getRouterId(topology) {
@@ -349,9 +350,23 @@ export function loadTopology(filePath) {
       malformed: true,
     };
   }
+  // 变量插值须在 extends 展开之前：`extends` 路径本身可含 ${X_KB_HOME}（跨仓引 base），
+  // 且无 extends 的运行时文件其 path:/run: 里的 ${REPO_ROOT} 也要在此就地解析。
+  // 变量为 run-global 常量，故顶层文件在此替换、各 base 在 expandExtends 内替换，覆盖全部。
+  const vars = buildVarMap();
+  try {
+    data = interpolateVars(data, vars);
+  } catch (e) {
+    return {
+      ok: false,
+      data: null,
+      errors: [`拓扑变量插值失败: ${/** @type {Error} */ (e).message}`],
+      malformed: true,
+    };
+  }
   // extends 展开须在 schema 校验之前：派生文件可只写 extends + 扩展，展开后才满足强制段
   try {
-    data = expandExtends(data, dirname(activePath));
+    data = expandExtends(data, dirname(activePath), 0, new Set(), vars);
   } catch (e) {
     return {
       ok: false,

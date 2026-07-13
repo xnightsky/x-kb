@@ -8,6 +8,7 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { parse as parseYaml } from 'yaml';
+import { buildVarMap, interpolateVars } from './kb-topology-vars.mjs';
 
 const MAX_EXTENDS_DEPTH = 5;
 
@@ -172,13 +173,18 @@ export function mergeTopology(base, derived) {
  * 环检测按继承路径分支隔离（每个 base 传入 seen 的副本）：允许 diamond（多 base 共享同一祖先），
  * 仍能拦截真正的自引用/回环。
  *
- * @param {object} data - 已 parseYaml 的对象
+ * 变量插值（`${X_KB_HOME}`/`${REPO_ROOT}`）：入参 `data` 假定调用方（loadTopology）已插值；
+ * 本函数只对**自己读入的每个 base** 在 parseYaml 后就地插值（其 `extends` 路径亦可含变量）。
+ * `vars` 缺省取 `buildVarMap()`，便于本函数独立调用时内置变量仍可用。
+ *
+ * @param {object} data - 已 parseYaml（且已插值）的对象
  * @param {string} baseDir - data 所在目录（用于解析相对 extends 路径）
  * @param {number} [depth]
  * @param {Set<string>} [seen] - 当前继承路径上已访问的 base 绝对路径（环检测）
+ * @param {Record<string, string>} [vars] - 变量表；缺省取内置 run-global 常量
  * @returns {object} 展开后的完整 topology
  */
-export function expandExtends(data, baseDir, depth = 0, seen = new Set()) {
+export function expandExtends(data, baseDir, depth = 0, seen = new Set(), vars = buildVarMap()) {
   if (!data || typeof data !== 'object' || data.extends === undefined) return data;
   if (depth >= MAX_EXTENDS_DEPTH) {
     throw new Error(`extends 继承深度超过上限 ${MAX_EXTENDS_DEPTH}`);
@@ -196,8 +202,8 @@ export function expandExtends(data, baseDir, depth = 0, seen = new Set()) {
     if (!existsSync(basePath)) throw new Error(`extends base 文件不存在：${basePath}`);
     const branchSeen = new Set(seen);
     branchSeen.add(basePath);
-    const baseRaw = parseYaml(readFileSync(basePath, 'utf-8'));
-    const baseExpanded = expandExtends(baseRaw, dirname(basePath), depth + 1, branchSeen);
+    const baseRaw = interpolateVars(parseYaml(readFileSync(basePath, 'utf-8')), vars);
+    const baseExpanded = expandExtends(baseRaw, dirname(basePath), depth + 1, branchSeen, vars);
     if (accumulated === null) {
       accumulated = baseExpanded;
     } else {
