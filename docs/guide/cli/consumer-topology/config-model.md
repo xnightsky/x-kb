@@ -19,7 +19,7 @@ cli:                    # 增量几乎都落 cli：节点注册表 + flow + 场�
     # ...
 ```
 
-合并后的完整根级仍是 `version` / `skills` / `cli` 三段（`version` 从 base 继承，无需复述；见 `cli/lib/kb-topology-extends.mjs` `mergeTopology`，第 184–199 行，末态 `data` 组装第 193–197 行）。但**消费方的增量几乎只写 `extends` + `cli`**（`cli.nodes` / `flow` / `scenarios` / `enable`）：业务节点、填实的抽象槽、自定义节点全归 `cli.nodes` 节点注册表；根级 `skills` 是 kb-\* skill 的**配置层**（`sub_modes` / `gates` / `entry_signals` 等，不遵守 node 规范），消费方不改 kb-\* 配置时**整段省略**——base 已把 9 个 kb-\* 的配置给全（真实的 consumer 运行时文件就没有根级 `skills`）。只有当你要覆盖某个 kb-\* skill 的配置时，才在增量里补一段根级 `skills`。
+合并后的完整根级仍是 `version` / `skills` / `cli` 三段（`version` 从 base 继承，无需复述；见 `cli/lib/kb-topology-extends.mjs` `mergeTopology`，第 184–199 行，末态 `data` 组装第 193–197 行）。但**消费方的增量几乎只写 `extends` + `cli`**（`cli.nodes` / `flow` / `scenarios` / `enable`）：业务节点、填实的抽象槽、自定义节点全归 `cli.nodes` 节点注册表；根级 `skills` 是 kb-\* skill 的**配置层**（`sub_modes` / `gates` / `entry_signals` 等，不遵守 node 规范），消费方不改 kb-\* 配置时**整段省略**——base 已把 9 个 kb-\* 的配置给全。只有当你要覆盖某个 kb-\* skill 的配置时，才在增量里补一段根级 `skills`。
 
 ## `X_KB_DIR`：把运行时文件搬出仓外
 
