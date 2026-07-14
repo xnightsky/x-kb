@@ -1,0 +1,120 @@
+# Claude Code 接入
+
+Claude Code 是 x-kb 当前提供原生适配的宿主之一。项目级插件负责在会话开始时投递场景菜单、在标准 flow 推进点执行物理硬闸，并在回合结束时检查路由债与停滞实例。
+
+## 能力与边界
+
+| 能力 | Claude Code 适配状态 |
+|---|---|
+| 候选场景菜单 | `SessionStart` 注入一次 |
+| flow 物理硬闸 | `PreToolUse(Bash)` 拦截未过闸的标准 `x-kb flow next` |
+| 路由债提醒 | `Stop` 检查；默认仅记账，`KB_DEBT_EMIT=1` 才输出 staleness 提醒 |
+| flow 停滞催办 | `Stop` 检查；默认开启，`KB_FLOW_NUDGE=0` 可关闭 |
+| 宿主命令 | 当前插件随包仅提供 `/kb:routing-status` |
+
+插件不会替 AI 选择场景。菜单到达后，仍由 AI 按任务语义选择，再运行 `x-kb scenario <id> --print` 展开编排链。
+
+## 前置条件
+
+先完成公共 [`setup.md`](../setup.md)：
+
+1. `x-kb --help` 可运行。
+2. 目标仓已有运行时 `.kb-topology.yaml`。
+3. `x-kb validate` 通过。
+4. `x-kb enable` 已开启路由总闸。
+
+还需要本机已安装 `claude` CLI。
+
+## 安装项目级插件
+
+`--scope project` 绑定**执行命令时所在的目录**。先记住 x-kb 源码位置，再进入需要启用插件的目标仓：
+
+```bash
+# 在 x-kb 源码目录记录绝对路径
+cd /path/to/x-kb
+XKB=$(pwd)
+
+# 进入要接入 x-kb 的仓库
+cd /path/to/target-repo
+claude plugin marketplace add "$XKB/extension" --scope project
+claude plugin install kb@x-kb --scope project
+```
+
+只有在目标仓就是 x-kb 源仓时，`./extension` 才指向正确位置；其他仓一律使用 `$XKB/extension` 或等价绝对路径。插件安装态写入该仓的 `.claude/settings.json`，属于每台机的项目级状态，不应提交到仓库。
+
+## 运行时行为
+
+### SessionStart：菜单只注入一次
+
+新会话开始时，插件运行 `x-kb scenarios --json`，把启用中的轻量场景菜单作为上下文注入。当前没有提示提交事件，因此不会在每次用户发言时重复注入。
+
+总闸关闭或没有可用场景时，菜单为空，插件静默退出。
+
+### PreToolUse(Bash)：flow 硬闸
+
+运行 Bash 前，插件只检查一种危险推进：当前 flow 位于尚未通过的 `gate:true + enforce:hook` 节点，同时命令准备执行标准 `x-kb flow next`。
+
+命中时，插件拒绝推进并提示先运行：
+
+```bash
+x-kb run-node <node> --on <instance>
+```
+
+其他诊断、修复和普通 Bash 命令不受影响。没有活跃 flow 时该 hook 静默。
+
+### Stop：路由债与停滞催办
+
+每次回合结束时，插件执行两类检查：
+
+- 路由债：默认只记账；设置 `KB_DEBT_EMIT=1` 后，超过阈值才注入 staleness 提醒。
+- flow 停滞：同一实例连续多个 Stop 检查点没有推进时，提示继续推进、修订或中止；设置 `KB_FLOW_NUDGE=0` 可关闭。
+
+## 宿主命令
+
+当前项目级插件随包提供：
+
+```text
+/kb:routing-status
+```
+
+它读取当前活跃 flow 并报告实例状态。开关与 trace 命令当前未随插件打包，请直接运行 CLI：
+
+```bash
+x-kb enable
+x-kb disable
+x-kb trace-on
+x-kb trace-off
+```
+
+## 验证
+
+1. 在目标仓运行 `x-kb validate`，确认运行时拓扑有效。
+2. 运行 `x-kb enable`，确保场景菜单未被总闸关闭。
+3. 在目标仓启动一个新的 Claude Code 会话；`SessionStart` 只在新会话时触发。
+4. 在会话中运行 `/kb:routing-status`，无活跃实例时应报告当前无活跃 KB 链路。
+5. 需要审计召回来源时，先运行 `x-kb trace-on`，再启动新会话；SessionStart 触发的召回应记为 `source=hook`。
+
+## 升级
+
+Claude Code 按 `extension/.claude-plugin/plugin.json` 的 `version` 缓存插件源码。同一版本号下修改 extension 源码不会刷新缓存，因此升级必须先 bump 版本，再重装：
+
+```bash
+# 先在 x-kb 源码中更新 plugin.json 的 version
+cd /path/to/target-repo
+claude plugin marketplace update x-kb
+claude plugin uninstall kb@x-kb --scope project
+claude plugin install kb@x-kb --scope project
+```
+
+运行中的会话最后执行 `/reload-plugins`，或直接新开会话。`/reload-plugins` 只重读已经安装的新缓存，不能代替 bump 版本和重装。
+
+## 卸载
+
+在当初安装插件的目标仓执行：
+
+```bash
+claude plugin uninstall kb@x-kb --scope project
+claude plugin marketplace remove x-kb --scope project
+```
+
+卸载插件不会删除 x-kb CLI 或运行时 `.kb-topology.yaml`。
