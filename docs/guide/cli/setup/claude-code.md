@@ -1,18 +1,18 @@
 # Claude Code 接入
 
-Claude Code 是 x-kb 当前提供原生适配的宿主之一。项目级插件负责在会话开始时投递场景菜单、在标准 flow 推进点执行物理硬闸，并在回合结束时检查路由债与停滞实例。
+Claude Code 是 x-kb 当前提供原生适配的宿主之一。项目级插件负责在会话开始时投递 CLI 当前 core + 场景 bootstrap、在标准 flow 推进点执行物理硬闸，并在回合结束时检查路由债与停滞实例。
 
 ## 能力与边界
 
 | 能力 | Claude Code 适配状态 |
 |---|---|
-| 候选场景菜单 | `SessionStart` 注入一次 |
+| 启动 bootstrap | `SessionStart` 注入一次；core 失败时 menu-only 降级 |
 | flow 物理硬闸 | `PreToolUse(Bash)` 拦截未过闸的标准 `x-kb flow next` |
 | 路由债提醒 | `Stop` 检查；默认仅记账，`KB_DEBT_EMIT=1` 才输出 staleness 提醒 |
 | flow 停滞催办 | `Stop` 检查；默认开启，`KB_FLOW_NUDGE=0` 可关闭 |
 | 宿主命令 | 当前插件随包仅提供 `/kb:routing-status` |
 
-插件不会替 AI 选择场景。菜单到达后，仍由 AI 按任务语义选择，再运行 `x-kb scenario <id> --json` 并原样执行返回的 `next_action`。
+插件不会替 AI 选择场景。完整 bootstrap 到达后，由 AI 按任务语义选择，第一条主动 x-kb 命令直接运行 `x-kb scenario <id> --json`，再原样执行返回的 `next_action`。
 
 ## 前置条件
 
@@ -44,11 +44,11 @@ claude plugin install kb@x-kb --scope project
 
 ## 运行时行为
 
-### SessionStart：菜单只注入一次
+### SessionStart：bootstrap 只注入一次
 
-新会话开始时，插件运行 `x-kb scenarios --json`，把启用中的轻量场景菜单作为上下文注入。当前没有提示提交事件，因此不会在每次用户发言时重复注入。
+新会话开始时，插件依次运行 `x-kb skills get core --json` 与 `x-kb scenarios --json`，把 CLI 当前协议和启用中的场景组成共享 bootstrap 注入。当前没有提示提交事件，因此不会在每次用户发言时重复注入。
 
-总闸关闭或没有可用场景时，菜单为空，插件静默退出。
+core 失败但场景可用时投递 menu-only 降级；总闸关闭、场景为空或两次读取都失败时静默退出。
 
 ### PreToolUse(Bash)：flow 硬闸
 
@@ -89,7 +89,7 @@ x-kb trace-off
 ## 验证
 
 1. 在目标仓运行 `x-kb validate`，确认运行时拓扑有效。
-2. 运行 `x-kb enable`，确保场景菜单未被总闸关闭。
+2. 运行 `x-kb enable`，确保场景 bootstrap 未被总闸关闭。
 3. 在目标仓启动一个新的 Claude Code 会话；`SessionStart` 只在新会话时触发。
 4. 在会话中运行 `/kb:routing-status`，无活跃实例时应报告当前无活跃 KB 链路。
 5. 需要审计召回来源时，先运行 `x-kb trace-on`，再启动新会话；SessionStart 触发的召回应记为 `source=hook`。

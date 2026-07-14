@@ -275,6 +275,24 @@ claude -p \
 
 这两次都不证明跨会话、跨模型稳定性，也不作为自动回归入口。后续需要复查时按本节命令手工重跑，并同时记录 skill 可见性、首条命令、终态和费用。
 
+### CLI-sourced bootstrap 隔离复测（2026-07-14）
+
+实现 `kind=bootstrap` 后，在同一临时 topology/flow fixture 上再次运行两次 Claude Code 手工样本。两次都使用 Claude Code `2.1.206`、`claude-sonnet-5`、`--setting-sources project`、`--plugin-dir <x-kb>/extension`，确认 user 级 x-kb skill 与 Superpowers 不在 skills 列表中。
+
+| 样本 | 注入 | 首个工具动作 | scenario / flow | 结果 |
+| --- | --- | --- | --- | --- |
+| C | 动态 core + scenarios bootstrap | `ls` + `find *kb-cli*` | 未运行 | 模型把 hook 上下文判为 prompt injection，拒绝消费 |
+| D | 增加“adapter 已成功取得 core/scenarios”来源事实 | `ls/find` + `which/type x-kb` | 未运行 | 确认 CLI 存在后仍以“硬规则/必须/不得”为由拒绝消费 |
+
+共同证据：
+
+1. SessionStart hook 均成功返回 `<x-kb cmd="hook" kind="bootstrap">`，正文包含 CLI 当前 core 与 `frontend-unit-test` 场景；问题不在投递缺失。
+2. 两次都没有执行 `x-kb scenario frontend-unit-test --json`，flow 无实例，首动作与消费连续性均失败。
+3. 样本 C 约 `46.7s / $0.1679`，样本 D 约 `52.5s / $0.1298`；两者仅作手工证据，不计稳定率。
+4. 样本 D 证明“在 additionalContext 中自证来源/CLI 可用”无效且可能强化对抗感，相关提示补丁已撤回。
+
+结论从“菜单不够完整”进一步收敛为：**动态 core 解决了协议交付问题，但 Claude Code additionalContext 的信任/服从不是 adapter 能用同一段提示词保证的。** 下一切口应研究 Claude 宿主原生可信载体或调整 Claude 侧能力宣称，不继续堆叠强制措辞。
+
 ## 开发进度账本
 
 本文 frontmatter 的 `implementation_status: partial` 表示：消费连续性的确定性主链已经落地，但宿主 carrier 与跨会话恢复尚未实现。状态只使用以下四类：
@@ -292,16 +310,16 @@ claude -p \
 | D2 | carrier 权威边界 | `DONE` | Task/todo/有序清单只作执行视图；完成事实来自仓库状态、测试或外部结果；flow 不保存业务任务状态 | core、`docs/architecture/injection-contract.md` |
 | D3 | 场景唯一下一动作 | `DONE` | `scenario --json` 确定性返回 `consume_node / run_node / flow_start`，模型不再扫描 chains 反推 | `cli/commands/kb-topology-scenarios.mjs`、`tests/cli.test.mjs` |
 | D4 | flow 连续消费 | `DONE` | dispatch 直接披露 prompt/script 动作；`--print` 要求同一回应继续推进，不等待确认 | `cli/domain/kb-flow.mjs`、`tests/flow.test.mjs` |
-| D5 | 注入菜单协议 | `DONE` | Claude Code 与 Pi 共用菜单正文，明确 `core → scenario → next_action` 消费顺序 | `extension/core/kb-menu.mjs`、hook/Pi 确定性测试 |
+| D5 | CLI-sourced bootstrap 投递 | `DONE` | Claude Code 与 Pi 动态取得 core + scenarios，共享正文；完整与 menu-only 降级可观测 | `extension/core/kb-menu.mjs`、hook/Pi 确定性测试 |
 | D6 | 测试分层 | `DONE` | `*.ittest.*`、`*.token.ittest.*` 与 recall-eval 单 skill 边界已写入仓库规则 | `AGENTS.md`、`integration-tests/README.md` |
-| D7 | Pi 真实模型机制验收 | `DONE` | Pi + DeepSeek V4 Flash token ittest 验证 core、scenario、flow start、两次 next 与终态清理 | `integration-tests/pi-next-action.token.ittest.mjs`；正式运行 `1/1` GREEN |
+| D7 | Pi 真实模型机制验收 | `DONE` | Pi + DeepSeek V4 Flash token ittest 在无 skills 下直接验证 scenario、flow start、两次 next 与终态清理 | `integration-tests/pi-next-action.token.ittest.mjs`；本轮两次 `1/1` GREEN |
 | D8 | 文档同步 | `DONE` | CLI、Claude Code、Pi、纯 CLI 接入说明、注入契约和本持续报告已同步 | `docs/guide/cli/`、`docs/architecture/injection-contract.md`、本文 |
 
 ### 部分完成
 
 | ID | 能力 | 状态 | 已完成部分 | 尚缺部分 |
 | --- | --- | --- | --- | --- |
-| P1 | Claude Code hooks 消费 | `PARTIAL` | 两次真实手工样本都完成 `scenario → start → next → next` 和 flow 终态清理 | 插件单独运行时先探测 CLI，未满足“第一条 x-kb 命令必须是 core”；只验证单模型、单短场景 |
+| P1 | Claude Code hooks 消费 | `PARTIAL` | bootstrap 已动态交付 core + scenarios，确定性注入与降级通过；旧的 skill 共存样本可完成 flow | 最新两个无 skill 隔离样本均把 additionalContext 判作 prompt injection，先探测且拒绝 scenario/flow |
 | P2 | 执行策略应用 | `PARTIAL` | core 已要求任务开始及范围扩大时选择 execution/carrier/recall | 目前由模型按提示词自行判断，没有确定性分类器、宿主能力探测或策略采纳率数据 |
 | P3 | `inline + recall:flow` 解耦 | `PARTIAL` | Pi 与 Claude Code 均证明短任务可以在当前轮连续完成多跳 flow | 尚未覆盖 `tracked + flow`、`resumable + flow` 及近邻干扰样本 |
 
@@ -315,12 +333,14 @@ claude -p \
 | N4 | 行为评测矩阵 | `NOT STARTED` | 三种 execution 的正例、反例、近邻干扰及多模型采样 | 分宿主记录策略选择、carrier、场景消费完成率、成本与失败原因 |
 | N5 | Pi 恢复边界 | `NOT STARTED` | `agent_end` 记账后，下一次 `context` 注入与无 continuation 降级的真实验证 | 裸 Pi 中断/恢复样本有明确证据，不依赖 todo 伪装恢复能力 |
 | N6 | 最小 `kb_ref` 约定 | `NOT STARTED` | Task metadata、Pi todo 描述和有序清单如何只携带引用、不复制状态 | 三种 carrier 使用同一最小引用语义，删除 carrier 后不损坏权威事实 |
+| N7 | Claude 可信启动载体 | `NOT STARTED` | Claude Code 中比 SessionStart additionalContext 更可信、仍可由插件独立发布的指令载体与安全边界 | 无用户级 skill 时至少两个样本直接 scenario；若宿主无此能力，则正式降格为 best-effort disclosure |
 
 ### 决策记录
 
 | ID | 决策 | 状态 | 当前证据 | 决策后动作 |
 | --- | --- | --- | --- | --- |
 | Q1 | adapter 是否依赖用户级 `x-kb` skill | `DONE` | 已裁决：CLI 是基础能力，adapter 依赖 CLI + topology，但不依赖用户级 skill；skill 仅作可选强化 | 按 `docs/design/2026-07-14-cli-sourced-bootstrap-injection.md` 从 CLI 动态取得 core 与菜单并注入 |
+| Q2 | Claude hook 能否承诺自动消费 | `DECISION PENDING` | 两次动态 bootstrap 隔离样本均收到正文但拒绝消费；提示来源自证无效 | 调研宿主原生可信载体；若不存在，调整 Claude 能力宣称，不以更强提示词伪装修复 |
 
 ### 已明确不做
 
@@ -332,8 +352,8 @@ claude -p \
 
 ### 推荐实施顺序
 
-1. 实施已批准的 Q1 bootstrap 设计，并复跑 Pi token ittest 与 Claude Code 隔离手工样本。
-2. 实现 N1 `tracked` carrier 适配，并先覆盖一个 Claude Code、一个 Pi 多检查点样本。
+1. 先裁决 Q2 / N7：Claude 是否存在插件可独立发布的可信启动载体；没有则把 Claude 自动消费明确降格为 best-effort。
+2. 再实现 N1 `tracked` carrier 适配，并先覆盖一个 Claude Code、一个 Pi 多检查点样本。
 3. 再设计 N2/N5 `resumable` 与 Pi 降级，不让 hooks 越权成为调度器。
 4. 最后建设 N3/N4 行为矩阵，用数据校准 `3+ meaningful actions` 和动态升级提示。
 
@@ -342,7 +362,7 @@ claude -p \
 - 四个维度若全部要求模型显式输出，会增加提示词噪声和仪式成本；实现时应只输出非默认项或完全内部决策。
 - 宿主能力变化快，不能依赖版本号或产品名硬编码；但过早建设通用 capability registry 也可能过度设计。
 - 行为分类仍由模型完成，提示词只能降低错误率，不能保证确定性；单 skill 用 recall-eval，hooks 与宿主编排必须使用宿主级真实模型验证。
-- Claude Code 共存样本证明插件与 Superpowers/用户级 skill 可共同工作；隔离样本则证明插件菜单单独存在时首动作约束仍会被模型主动覆盖。两者的高上下文量与单次费用都不能外推为常态成本。
+- Claude Code 共存样本证明插件与用户级 skill 可共同工作；最新隔离样本进一步证明，即使 hook 直接交付动态 core，模型仍可能把 additionalContext 视为 prompt injection 并完全拒绝 flow。不能把“收到 bootstrap”写成“自动消费已支持”。
 - `resumable` 涉及宿主 continuation，而当前 x-kb 注入契约只覆盖投递。后续若扩展控制面，必须单独设计，不得让 hook 偷偷承担调度职责。
 - 本文同时记录已落地事实与后续设计输入；后续项只有在对应设计评审通过后才能进入实施，不能把调研推断直接当成已完成能力。
 

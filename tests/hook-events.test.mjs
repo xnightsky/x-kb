@@ -5,6 +5,7 @@ import {
   buildContextOutput,
   buildPreToolDecision,
   isFlowNextCommand,
+  renderBootstrap,
   renderScenarioMenu,
 } from '../extension/claude/kb-hook-events.mjs';
 import { wrapTag } from '../extension/core/kb-tag.mjs';
@@ -29,6 +30,7 @@ try {
     { id: 'write-plan', label: '用户要求写计划' },
     { id: 'fix-bug', label: '用户报告 bug' },
   ];
+  const core = { id: 'core', description: 'CLI usage', body: '# 怎么用 x-kb\n\n权威协议正文。' };
   const text = renderScenarioMenu(menu);
   assert.match(text, /候选场景/);
   assert.match(text, /write-plan: 用户要求写计划/, '渲染读 label 字段（非 signal）');
@@ -38,14 +40,35 @@ try {
   assert.match(text, /scenario <id> --json.*next_action/s, 'scenario 直接返回唯一下一动作');
   assert.match(text, /命中.*不等于.*消费/, '菜单命中不是消费完成信号');
   assert.match(text, /强制启动规则.*skills get core.*任务相关仓库读取/s, 'core 位于启动规则之后、任务读取之前');
-  const expected = wrapTag({ cmd: 'hook', kind: 'menu', body: text });
-  const session = buildContextOutput('SessionStart', menu);
+  const bootstrap = renderBootstrap({ core, menu });
+  assert.match(bootstrap, /^# 怎么用 x-kb/);
+  assert.match(bootstrap, /write-plan: 用户要求写计划/);
+  assert.match(bootstrap, /core 已由当前 adapter 从 x-kb CLI 披露/);
+  assert.match(bootstrap, /下一条主动 x-kb 命令.*x-kb scenario <id> --json/s);
+  assert.match(bootstrap, /原样执行.*next_action.*明确完成/s);
+  assert.doesNotMatch(bootstrap, /x-kb skills get core/);
+  assert.equal(renderBootstrap({ core: null, menu }), null, 'core 坏输入不伪装完整 bootstrap');
+  assert.equal(renderBootstrap({ core, menu: [] }), null, '空菜单不产生 bootstrap');
+  assert.equal(renderBootstrap({ core: { body: 'x'.repeat(9000) }, menu }), null, 'core 固定内容超预算时降级');
+
+  const largeMenu = Array.from({ length: 200 }, (_, i) => ({ id: `scenario-${i}`, label: '长标签'.repeat(20) }));
+  const clipped = renderBootstrap({ core, menu: largeMenu });
+  assert.ok(clipped.length <= 9000, `bootstrap 长度 ${clipped.length} 应不超过 9000`);
+  assert.match(clipped, /scenario-0:/, '预算内保留靠前场景');
+  assert.doesNotMatch(clipped, /scenario-199:/, '按完整条目裁剪场景');
+  assert.match(clipped, /原样执行.*next_action.*明确完成/s, '裁剪后仍保留 transition hint');
+
+  const expected = wrapTag({ cmd: 'hook', kind: 'bootstrap', body: bootstrap });
+  const session = buildContextOutput('SessionStart', { core, menu });
   assert.equal(session.hookSpecificOutput.hookEventName, 'SessionStart');
   assert.equal(session.hookSpecificOutput.additionalContext, expected);
-  const prompt = buildContextOutput('UserPromptSubmit', menu);
+  const prompt = buildContextOutput('UserPromptSubmit', { core, menu });
   assert.equal(prompt.hookSpecificOutput.hookEventName, 'UserPromptSubmit');
   assert.equal(prompt.hookSpecificOutput.additionalContext, expected);
-  ok('菜单渲染读 label + 自包含 + 事件专属 additionalContext');
+  const degraded = buildContextOutput('SessionStart', { core: null, menu });
+  assert.match(degraded.hookSpecificOutput.additionalContext, /^<x-kb cmd="hook" kind="menu" v="1">/);
+  assert.equal(buildContextOutput('SessionStart', { core, menu: [] }), null);
+  ok('共享 bootstrap 预算 + menu 降级 + 事件专属 additionalContext');
 } catch (e) { bad('context output', e); }
 
 try {

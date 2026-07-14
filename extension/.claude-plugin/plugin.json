@@ -1,7 +1,7 @@
 {
   "name": "kb",
   "description": "x-kb 的 Claude Code 插件：提供候选场景注入、标准 flow-next hook gate、/kb:* 命令与 Stop 路由债/停滞提醒。AI/调用方负责选择；CLI 只做确定性计算。",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "author": { "name": "x-kb" },
   "hooks": "./claude/hooks/hooks.json",
   "commands": "./claude/commands/"

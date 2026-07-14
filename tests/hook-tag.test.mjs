@@ -15,13 +15,22 @@ test('wrapTag 属性转义', () => {
   assert.match(wrapTag({ cmd: 'pi', id: 'a<b', kind: 'staleness', body: 'y' }), /id="a&lt;b"/);
 });
 
-// ---- CC 菜单注入包裹 ----
-test('buildContextOutput 菜单被 <x-kb cmd=hook kind=menu> 包裹', () => {
+// ---- CC bootstrap / menu 降级注入包裹 ----
+test('buildContextOutput 完整载荷被 <x-kb cmd=hook kind=bootstrap> 包裹', () => {
   const menu = [{ id: 'fix-bug', label: '用户报告 bug' }];
-  const out = buildContextOutput('SessionStart', menu).hookSpecificOutput.additionalContext;
-  assert.match(out, /^<x-kb cmd="hook" kind="menu" v="1">\n/);
+  const core = { id: 'core', body: '# 怎么用 x-kb\n\n协议正文。' };
+  const out = buildContextOutput('SessionStart', { core, menu }).hookSpecificOutput.additionalContext;
+  assert.match(out, /^<x-kb cmd="hook" kind="bootstrap" v="1">\n/);
   assert.match(out, /\n<\/x-kb>$/);
+  assert.match(out, /协议正文/);
   assert.match(out, /fix-bug/);
+});
+
+test('buildContextOutput core 失败时保留 kind=menu 降级', () => {
+  const menu = [{ id: 'fix-bug', label: '用户报告 bug' }];
+  const out = buildContextOutput('SessionStart', { core: null, menu }).hookSpecificOutput.additionalContext;
+  assert.match(out, /^<x-kb cmd="hook" kind="menu" v="1">\n/);
+  assert.match(out, /skills get core/);
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

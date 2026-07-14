@@ -1,6 +1,6 @@
 # x-kb extension —— 候选场景注入、flow 硬闸与路由债提醒
 
-一项给开发 Agent 使用的宿主扩展。Claude Code 侧提供三类互补能力：会话/提示提交时注入候选场景菜单、在标准 flow 推进点执行 hook gate、回合末检查路由债与停滞实例。AI/调用方仍负责场景选择；CLI 只做确定性计算。Pi 侧继续提供既有路由债提醒。
+一项给开发 Agent 使用的宿主扩展。Claude Code 侧在会话开始时注入 CLI 当前 core + 候选场景 bootstrap、在标准 flow 推进点执行 hook gate、回合末检查路由债与停滞实例。Pi 侧用首个 context 投递同一 bootstrap，并继续提供既有路由债提醒。AI/调用方仍负责场景选择；CLI 只做确定性计算。
 
 > 不是 chat-server 端用户的运行时特性，**不接 chat-server**。设计与真测见 `../docs/design/2026-06-16-kb-routing-hook-resync-injection.md`。
 
@@ -12,7 +12,7 @@ extension/
 ├── claude/                 # Claude Code adapter = 项目级插件（菜单事件 + PreToolUse + Stop）
 │   ├── .claude-plugin/plugin.json + ../.claude-plugin/marketplace.json
 │   ├── commands/routing-status.md  # /kb:routing-status（plugin.json 的 commands 字段指到这）
-│   ├── hooks/hooks.json    # SessionStart / UserPromptSubmit / PreToolUse(Bash) / Stop
+│   ├── hooks/hooks.json    # SessionStart / PreToolUse(Bash) / Stop
 │   ├── kb-hook-events.mjs  # 菜单与 deny 决策纯函数
 │   └── kb-debt-hook.mjs    # 进程外 adapter：按 hook_event_name 分发
 ├── pi/index.mjs            # pi CLI adapter = Pi extension（进程内：agent_end 检查点 + context 注入 + appendEntry 持久化）
@@ -66,11 +66,11 @@ pi -p -e extension/pi/index.mjs "你的提示词"
 
 你照常在 harness 里干活，本件在后台累加「路由债」，到点把再同步提醒注入模型。要点：
 
-1. **候选菜单**：会话开始注一份候选场景菜单（会话级、只一次，同 skills list）——CC 侧走 `SessionStart`，pi 侧走首个 `context`（进程内）；从外侧 topology 读 `id + label`，载荷**自包含**（内联「先 `x-kb skills get core`，再 `x-kb scenario <id> --json` 并执行 `next_action`」消费说明书）。菜单只供 AI/调用方选择，不由 CLI 自动路由。契约见 [`docs/architecture/injection-contract.md`](../docs/architecture/injection-contract.md)。
+1. **启动 bootstrap**：会话开始注一份 CLI 当前 core + 候选场景（会话级、只一次）——CC 侧走 `SessionStart`，Pi 侧走首个 `context`；adapter 分别读取 `skills get core --json` 与 `scenarios --json`，共享正文渲染。完整路径下模型直接运行 `x-kb scenario <id> --json` 并执行 `next_action`；core 失败时才退为 `kind=menu`。场景仍由 AI/调用方选择，不由 CLI 自动路由。契约见 [`docs/architecture/injection-contract.md`](../docs/architecture/injection-contract.md)。
 2. **flow 硬闸**：当前节点为 `gate:true + enforce:hook` 时，先运行 `x-kb run-node <node> --on <instance>`。成功后凭据写入当前 flow 节点；未通过时 `PreToolUse(Bash)` deny 标准 `x-kb flow next`。
 3. **有限阻断**：硬闸不拦诊断、修复、重跑 gate、`flow status`、`flow abort` 或其他业务工具，避免全局锁死。它保护标准 flow 推进，不承诺抵御恶意篡改状态文件。
 4. **路由债提醒**：Stop 侧先 arm，再按上下文体量累加；达到阈值或实例停滞时注入陈述句提醒。
-5. **降级**：CLI/topology 不可用或输出损坏时，菜单与硬闸静默退化；skill 仍按自身协议独立工作。
+5. **降级**：core 失败但场景可用时投递 menu-only；场景失败时启动注入静默。任何失败不破坏宿主，skill 仍按自身协议独立工作。
 
 ### 观测与调参（环境变量）
 
@@ -97,7 +97,7 @@ pi -p -e extension/pi/index.mjs "你的提示词"
 | 变量 | 作用 |
 |---|---|
 | `X_KB_SOURCE=hook` | 标记这次召回由 hook 子进程触发（被动）；直接调 CLI 无此 env → 记为 `manual`（主动） |
-| `X_KB_EVENT=<CC事件名>` | 触发的 CC 事件（`SessionStart`/`UserPromptSubmit`/`PreToolUse`/`Stop`），落 trace 的 `event` 字段 |
+| `X_KB_EVENT=<CC事件名>` | 触发的 CC 事件（`SessionStart`/`PreToolUse`/`Stop`），落 trace 的 `event` 字段 |
 
 trace 文件缺省落运行时拓扑文件同目录的 `recall-trace.jsonl`（消费方 `X_KB_DIR=.tmp/.x-kb` → `.tmp/.x-kb/recall-trace.jsonl`），或由 `cli.trace.path` 指定。
 
@@ -106,7 +106,7 @@ trace 文件缺省落运行时拓扑文件同目录的 `recall-trace.jsonl`（�
 | | Claude Code | pi CLI |
 |---|---|---|
 | 形态 | 进程外子进程 hook | 进程内 extension |
-| 检查点 | `SessionStart` / `UserPromptSubmit` / `PreToolUse(Bash)` / `Stop` | `agent_end`（每次回应末；**不是** turn_end，那个每 LLM 往返都 fire 太细） |
+| 检查点 | `SessionStart` / `PreToolUse(Bash)` / `Stop` | 首个 `context` + `agent_end`（每次回应末；**不是** turn_end） |
 | 信号来源 | 解析 `transcript_path`（jsonl，按 role/type） | in-memory messages（pi 的 `toolCall`/`toolResult` 形态） |
 | 状态 | 落盘 `<tmpdir>/kb-debt/<session>.json` | `pi.appendEntry` 持久化 + `session_start` 重建 |
 | 注入 | stdout `additionalContext`（CC 包成 system-reminder） | `context` 事件改 messages 数组塞 `<system-reminder>` |

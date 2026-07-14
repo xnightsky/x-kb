@@ -97,7 +97,6 @@ test('Pi/DeepSeek consumes scenario next_action and completes flow', (t) => {
     const result = spawnSync('pi', [
       '-p', '--approve', '--no-extensions', '--no-skills', '--no-context-files',
       '-e', join(repoRoot, 'extension/pi/index.mjs'),
-      '--skill', join(repoRoot, 'skills-def/cli/x-kb/SKILLS.md'),
       '--provider', provider, '--model', model,
       '--session-dir', sessionDir, '--name', 'x-kb-pi-next-action-token-ittest',
       '前端单元测试要注意什么？请遵守当前上下文注入的 x-kb 场景协议。',
@@ -111,10 +110,15 @@ test('Pi/DeepSeek consumes scenario next_action and completes flow', (t) => {
 
     assert.equal(result.status, 0, `pi failed\nstdout:\n${result.stdout}\nstderr:\n${result.stderr}`);
     const commands = collectToolCommands(sessionDir);
-    assert.ok(commands.some((cmd) => cmd.includes('x-kb skills get core')), commands.join('\n'));
+    const xKbCommands = commands.filter((cmd) => /(?:^|\s|[;&|])x-kb\s/.test(cmd));
+    assert.match(xKbCommands[0] || '', /x-kb scenario frontend-unit-test --json/, commands.join('\n'));
     assert.ok(commands.some((cmd) => cmd.includes('x-kb scenario frontend-unit-test --json')), commands.join('\n'));
     assert.ok(commands.some((cmd) => cmd.includes('x-kb flow start --chain token-frontend-unit-test --as frontend-unit-test --print')), commands.join('\n'));
     assert.equal(commands.filter((cmd) => cmd.includes('x-kb flow next --on frontend-unit-test')).length, 2, commands.join('\n'));
+    assert.ok(!commands.some((cmd) => /(?:which|command -v|type)\s+x-kb/.test(cmd)), commands.join('\n'));
+    assert.ok(!commands.some((cmd) => /x-kb\s+--version/.test(cmd)), commands.join('\n'));
+    assert.ok(!commands.some((cmd) => /x-kb\s+scenarios(?:\s|$)/.test(cmd)), commands.join('\n'));
+    assert.ok(!commands.some((cmd) => cmd.includes('x-kb skills get core')), commands.join('\n'));
     assert.ok(!commands.some((cmd) => cmd.includes('x-kb chains --json')), commands.join('\n'));
     assert.deepEqual(findFlowStates(flowDir), [], 'flow state must be cleared after terminal hop');
     passed = true;

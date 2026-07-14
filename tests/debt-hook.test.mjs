@@ -34,10 +34,14 @@ const fakeCli = join(workDir, 'fake-kb-cli.mjs');
 writeFileSync(fakeCli, `
 const command = process.argv[2];
 if (command === 'scenarios') {
+  if (process.env.FAKE_SCENARIOS_FAIL === '1') process.exit(1);
   console.log(JSON.stringify([
     { id: 'write-plan', label: '用户要求写计划' },
     { id: 'fix-bug', label: '用户报告 bug' },
   ]));
+} else if (command === 'skills' && process.argv[3] === 'get' && process.argv[4] === 'core') {
+  if (process.env.FAKE_CORE_FAIL === '1') process.exit(1);
+  console.log(JSON.stringify({ id: 'core', description: 'CLI usage', body: '# 怎么用 x-kb\\n\\nCLI 当前权威协议。' }));
 } else if (command === 'attention') {
   const mode = process.env.FAKE_ATTENTION_MODE || 'menu';
   if (mode === 'gate' && process.env.KB_FLOW_SESSION === 'event-session') console.log(JSON.stringify({ mode: 'gate', instance: 'main', node: 'health-check', passed: false }));
@@ -174,12 +178,19 @@ try {
 try {
   const session = runEvent('SessionStart', { source: 'startup' });
   assert.equal(session.hookSpecificOutput.hookEventName, 'SessionStart');
+  assert.match(session.hookSpecificOutput.additionalContext, /^<x-kb cmd="hook" kind="bootstrap" v="1">/);
+  assert.match(session.hookSpecificOutput.additionalContext, /CLI 当前权威协议/);
   assert.match(session.hookSpecificOutput.additionalContext, /write-plan/);
-  assert.match(session.hookSpecificOutput.additionalContext, /skills get core/, '菜单自包含消费说明书');
+  assert.doesNotMatch(session.hookSpecificOutput.additionalContext, /x-kb skills get core/, '完整 bootstrap 不要求模型重复取 core');
+  const degraded = runEvent('SessionStart', {}, { FAKE_CORE_FAIL: '1' });
+  assert.match(degraded.hookSpecificOutput.additionalContext, /^<x-kb cmd="hook" kind="menu" v="1">/);
+  assert.match(degraded.hookSpecificOutput.additionalContext, /skills get core/, 'core 失败时明确 menu-only 降级');
+  assert.equal(runEvent('SessionStart', {}, { FAKE_SCENARIOS_FAIL: '1' }), null, 'scenarios 失败时静默');
+  assert.equal(runEvent('SessionStart', {}, { FAKE_CORE_FAIL: '1', FAKE_SCENARIOS_FAIL: '1' }), null, 'core/scenarios 双失败时静默');
   // 菜单=会话级一份（同 skills list）：UserPromptSubmit 不再重注（会话开始已注过）
   assert.equal(runEvent('UserPromptSubmit', { prompt: '继续' }), null, 'UserPromptSubmit 不再重注场景菜单');
-  ok('SessionStart 注入候选场景菜单；UserPromptSubmit 不重注');
-} catch (e) { bad('menu event injection', e); }
+  ok('SessionStart 注入 bootstrap + 降级矩阵；UserPromptSubmit 不重注');
+} catch (e) { bad('bootstrap event injection', e); }
 
 try {
   const denied = runEvent('PreToolUse', {

@@ -1,5 +1,6 @@
 ---
-status: proposed
+status: approved
+implementation_status: partial
 date: 2026-07-14
 scope: Claude Code 与 Pi adapter 在会话开始时从 x-kb CLI 取得 core 与场景菜单，形成不依赖用户级 skill 的 bootstrap 注入
 related:
@@ -28,6 +29,18 @@ x-kb scenarios --json
 
 根因不是 CLI 不可用，也不是 adapter 无法注入，而是菜单只告诉模型“去取得协议”，没有直接交付当前协议。用户级 `x-kb` skill 可强化行为，但将它设为硬依赖会违反 hooks 不依赖 skill 的既有边界。
 
+## grill-me 校准
+
+本设计按 [mattpocock/skills 的 `grill-me`](https://github.com/mattpocock/skills/blob/main/skills/productivity/grill-me/SKILL.md) 与其委托的 [`grilling`](https://github.com/mattpocock/skills/blob/main/skills/productivity/grilling/SKILL.md) 做过决策树复核。该方法要求环境事实由 agent 自查、产品决策逐项确认、依赖关系逐枝收敛后再实施。
+
+已收敛的关键分支：
+
+1. 权威边界：adapter 依赖 CLI + topology，不依赖用户级 skill；用户级 skill 只作可选强化。
+2. 正常路径：adapter 直接交付 core 与场景菜单，模型第一条主动 x-kb 命令从 `scenario` 开始。
+3. 失败路径：core/scenarios 单边失败、双失败和超预算分别进入明确降级，不把 menu-only 伪装成完整 bootstrap。
+4. 宿主一致性：Claude Code 与 Pi 共享正文渲染，只允许外层 `cmd` 与宿主事件载体不同。
+5. 范围边界：本切口只修复启动消费连续性，不引入 Task/todo 权威状态，也不实现 resumable 业务检查点。
+
 ## 层级契约
 
 | 层级 | 职责 | 必需依赖 | 不拥有的内容 |
@@ -37,6 +50,22 @@ x-kb scenarios --json
 | 用户级 `x-kb` skill | 帮助模型主动发现和理解 CLI | CLI | 运行时必需状态、宿主适配职责 |
 
 “adapter 独立”只表示不依赖用户级 skill；不表示 adapter 可以脱离 CLI 或 topology 工作。
+
+```mermaid
+flowchart LR
+    T["topology\n场景与 flow 真相"] --> CLI["x-kb CLI\n确定性运行时入口"]
+    CLI -->|"skills get core --json"| C["core JSON"]
+    CLI -->|"scenarios --json"| M["scenario menu JSON"]
+    C --> R["shared renderBootstrap\n唯一正文渲染"]
+    M --> R
+    R --> CC["Claude Code adapter\nSessionStart"]
+    R --> PI["Pi adapter\nfirst context"]
+    CC --> MODEL["模型上下文\nkind=bootstrap"]
+    PI --> MODEL
+    SKILL["用户级 x-kb skill\n可选行为强化"] -. "非运行前置" .-> MODEL
+```
+
+图中的实线是运行时必需依赖；虚线表示用户级 skill 可以强化主动发现，但 adapter 在它缺席时仍能交付完整协议。
 
 ## 备选方案
 
@@ -75,7 +104,7 @@ Claude Code 通过 `SessionStart.additionalContext` 投递；Pi 在首个 `conte
 将当前 `renderScenarioMenu(menu)` 演进为可组合的 bootstrap 渲染：
 
 ```text
-renderBootstrap({ core, menu }) -> string
+renderBootstrap({ core, menu }) -> string | null
 ```
 
 输入只接受 CLI 结构化结果；纯函数不读文件、不启动进程。输出包含：
@@ -93,7 +122,7 @@ renderBootstrap({ core, menu }) -> string
 
 ### Pi adapter
 
-复用 `resolveKbCli`，新增结构化只读调用 helper，分别获取 core 和 scenarios。继续沿用 `menuInjected` 的会话一次语义，但变量和日志应改为 bootstrap 口径。
+复用 `resolveKbCli`，新增结构化只读调用 helper，分别获取 core 和 scenarios。沿用会话一次语义，但变量和日志改为 bootstrap 口径。
 
 ## 载荷与截断
 
@@ -121,6 +150,19 @@ renderBootstrap({ core, menu }) -> string
 | 失败 | 成功 | 注入现有 menu-only 降级提示，要求模型主动运行 `skills get core`；标记为降级，不宣称首动作可靠 |
 | 失败 | 失败 | 静默，不破坏宿主 loop |
 
+```mermaid
+flowchart TD
+    A["会话首次注入事件"] --> B{"core 可用且未超预算？"}
+    B -->|是| C{"scenarios 有合法条目？"}
+    B -->|否| D{"scenarios 有合法条目？"}
+    C -->|是| E["kind=bootstrap\ncore + menu + transition"]
+    C -->|否| F["静默\n不注入残缺 bootstrap"]
+    D -->|是| G["kind=menu\n明确降级，模型主动取 core"]
+    D -->|否| F
+    E --> H["第一条主动命令\nscenario id --json"]
+    G --> I["不宣称首动作可靠"]
+```
+
 降级只保障可用性，不把失败伪装成完整支持。debug 模式应区分 `core unavailable`、`scenarios unavailable` 与 `payload over budget`。
 
 ## 测试设计
@@ -146,6 +188,20 @@ renderBootstrap({ core, menu }) -> string
 5. core 更新后无需修改 adapter 静态文本。
 6. 任一 CLI 调用或渲染失败都不破坏宿主 loop。
 7. `pnpm run check` 与 Pi token ittest 通过；Claude Code 隔离手工样本记录到持续报告。
+
+## 2026-07-14 实施结果
+
+| 验收面 | 结果 | 证据 |
+| --- | --- | --- |
+| 共享渲染、预算、降级、tag 闭合 | 通过 | `hook-events`、`hook-tag` |
+| Claude/Pi adapter 正文一致 | 通过 | `debt-pi` 逐字正文对比 |
+| Claude SessionStart / Pi first context 取得 core + scenarios | 通过 | `debt-hook`、`debt-pi` |
+| Pi 无用户级 skill 的首动作与 flow | 通过，两次真实 DeepSeek V4 Flash 样本 | `pi-next-action.token.ittest.mjs` |
+| Claude 无用户级 skill 的首动作与 flow | **失败，两次隔离样本均拒绝消费** | 持续报告的 Claude bootstrap 复测 |
+
+Claude Code 2.1.206 / `claude-sonnet-5` 确实收到 `kind=bootstrap`，但仍先执行 `ls/find/which/type` 探测，并把 additionalContext 中的“硬规则 / 必须 / 不得”判作 prompt injection，拒绝运行 scenario。一次最小来源声明补强复测仍失败，已撤回该无效文案。
+
+因此本设计的**投递机制已落地**，但“Claude 插件单独即可驱动自动消费”的行为验收未完成。后续不能继续靠自证来源或强化祈使句堆提示词；需要单独调研 Claude Code 的宿主原生可信指令载体，或明确把 Claude hook bootstrap 降格为 best-effort disclosure。该裁决不影响 CLI 权威边界，也不把用户级 skill 重新变成运行前置。
 
 ## 非目标
 

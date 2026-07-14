@@ -1,19 +1,19 @@
 # Pi 接入
 
-Pi 是 x-kb 当前提供原生适配的宿主之一。它通过进程内 extension 事件投递场景菜单、累计路由债，并提供一组交互态命令。
+Pi 是 x-kb 当前提供原生适配的宿主之一。它通过进程内 extension 事件投递 CLI 当前 core + 场景 bootstrap、累计路由债，并提供一组交互态命令。
 
 ## 能力与边界
 
 | 能力 | Pi 适配状态 |
 |---|---|
-| 候选场景菜单 | 会话首次 `context` 注入一次 |
+| 启动 bootstrap | 会话首次 `context` 注入一次；core 失败时 menu-only 降级 |
 | 路由债检查 | 每次用户回应结束的 `agent_end` |
 | 路由债提醒 | 达到阈值后，在下一次 `context` 注入 |
 | flow 物理硬闸 | 当前不支持 |
 | flow 停滞催办 | 当前不支持 |
 | 宿主命令 | 交互态提供 status/on/off/trace |
 
-Pi adapter 不是 Claude Code 的进程外 hook。两者共享菜单与路由债核心，但事件模型和能力边界不同。Pi 0.80.6 会自动发现用户级 `~/.agents/skills`；菜单仍保持自包含，因为 skill 可见不保证模型会主动加载。
+Pi adapter 不是 Claude Code 的进程外 hook。两者共享 bootstrap 正文渲染与路由债核心，但事件模型和能力边界不同。Pi 0.80.6 会自动发现用户级 `~/.agents/skills`；adapter 不依赖该 skill，而是直接从 CLI 取得 core。
 
 ## 前置条件
 
@@ -42,11 +42,11 @@ pi install "$XKB/extension" -l
 
 ## 运行时行为
 
-### context：首次菜单注入
+### context：首次 bootstrap 注入
 
-每个 Pi 会话的首次 `context` 事件读取 `x-kb scenarios`，把轻量场景菜单注入给模型。菜单明确要求选定后运行 `x-kb scenario <id> --json` 并执行 `next_action`。闭包标记保证同一会话只注入一次；新进程或恢复会话重新加载 extension 时会再次建立会话级上下文。
+每个 Pi 会话的首次 `context` 事件依次读取 `x-kb skills get core --json` 与 `x-kb scenarios --json`，把共享 bootstrap 注入给模型。完整路径下，模型直接运行 `x-kb scenario <id> --json` 并执行 `next_action`。闭包标记保证同一会话只尝试一次；新进程或恢复会话重新加载 extension 时会再次建立会话级上下文。
 
-总闸关闭、CLI 不可用或菜单为空时，adapter 静默继续，不中断会话。
+core 失败但场景可用时投递 menu-only 降级；总闸关闭、场景为空或 CLI 不可用时，adapter 静默继续，不中断会话。
 
 ### agent_end：路由债累计
 
@@ -79,7 +79,7 @@ Pi 当前没有 CC 的 `PreToolUse(Bash)` 物理硬闸，也没有 flow 停滞�
 1. 在目标仓运行 `x-kb validate` 与 `x-kb enable`。
 2. 启动一个新的交互 Pi 会话，运行 `/kb-status`；无实例时应报告当前会话没有活跃 flow。
 3. 运行 `/kb-off` 后执行 `x-kb scenarios`，应无场景输出；再运行 `/kb-on` 恢复。
-4. 需要审计菜单注入时，运行 `/kb-trace-on` 后新开会话；首次 context 触发的召回应记为 `source=hook`、`event=context`。
+4. 需要审计 bootstrap 注入时，运行 `/kb-trace-on` 后新开会话；首次 context 触发的 core/scenarios 召回应记为 `source=hook`、`event=context`。
 
 ## 升级
 

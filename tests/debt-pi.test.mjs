@@ -16,6 +16,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildContextOutput } from '../extension/claude/kb-hook-events.mjs';
 
 // 低阈值 + 隔离日志（在 import 扩展前设好 env，扩展运行时读取）
 const workDir = mkdtempSync(join(tmpdir(), 'kbdebt-pi-'));
@@ -23,6 +24,7 @@ process.env.KB_DEBT_THRESHOLDS = '500,1500';
 process.env.KB_DEBT_LOG = join(workDir, 'pi-inject.log');
 delete process.env.KB_DEBT_DEBUG;
 process.env.KB_MENU_SCENARIOS = '[]'; // 默认关菜单注入（空场景→null）：staleness 测试不受菜单干扰；菜单测试内临时置真实场景
+process.env.KB_CORE_JSON = 'null';      // 默认关 core 注入；bootstrap 测试内临时置真实 core
 
 const { default: kbRoutingHook } = await import('../extension/pi/index.mjs');
 
@@ -142,31 +144,62 @@ try {
   ok('appendEntry 持久化跨实例重建');
 } catch (e) { bad('persistence', e); }
 
-// 6. 首轮菜单注入：首个 context 注一份自包含菜单（<x-kb cmd=pi kind=menu>），再次 context 不重注
+// 6. 首轮 bootstrap：首个 context 注 core + menu；并覆盖 menu-only / 静默降级矩阵
 try {
   const entries = [];
   const { pi, ctx, handlers } = makePi(entries);
   kbRoutingHook(pi);
   handlers.session_start({ type: 'session_start', reason: 'startup' }, ctx);
-  process.env.KB_MENU_SCENARIOS = JSON.stringify([{ id: 'frontend-unit-test', label: '前端写单元测试' }]);
+  const core = { id: 'core', description: 'CLI usage', body: '# 怎么用 x-kb\n\nCLI 当前权威协议。' };
+  const menu = [{ id: 'frontend-unit-test', label: '前端写单元测试' }];
+  process.env.KB_CORE_JSON = JSON.stringify(core);
+  process.env.KB_MENU_SCENARIOS = JSON.stringify(menu);
   const ev = { type: 'context', messages: [userMsg('hi')] };
   const ret = handlers.context(ev, ctx);
+  process.env.KB_CORE_JSON = 'null';
   process.env.KB_MENU_SCENARIOS = '[]'; // 复位，别影响后续
-  assert.equal(ev.messages.length, 2, '首个 context 注入菜单（messages +1）');
+  assert.equal(ev.messages.length, 2, '首个 context 注入 bootstrap（messages +1）');
   const injected = ev.messages[1].content[0].text;
-  assert.match(injected, /<x-kb cmd="pi" kind="menu" v="1">/, '菜单被 <x-kb cmd=pi kind=menu> 包裹');
+  assert.match(injected, /<x-kb cmd="pi" kind="bootstrap" v="1">/, '完整载荷被 <x-kb cmd=pi kind=bootstrap> 包裹');
+  assert.match(injected, /CLI 当前权威协议/, '含 CLI 动态 core 正文');
   assert.match(injected, /frontend-unit-test: 前端写单元测试/, '含场景清单（读 label）');
-  assert.match(injected, /skills get core/, '自包含消费说明书');
-  assert.match(injected, /第一条 x-kb 命令.*skills get core.*不得先运行.*which.*--version.*scenarios/s, 'core 是唯一允许的首条 x-kb 命令');
-  assert.match(injected, /skills get core.*scenario <id>/s, '消费顺序：先 core、再 scenario');
+  assert.doesNotMatch(injected, /x-kb skills get core/, '完整 bootstrap 不要求模型重复取 core');
   assert.match(injected, /scenario <id> --json.*next_action/s, 'scenario 直接返回唯一下一动作');
-  assert.match(injected, /命中.*不等于.*消费/, '菜单命中不是消费完成信号');
-  assert.match(injected, /强制启动规则.*skills get core.*任务相关仓库读取/s, 'core 位于启动规则之后、任务读取之前');
+  const bodyOf = (text) => text.match(/<x-kb[^>]*>\n([\s\S]*?)\n<\/x-kb>/)?.[1];
+  const claude = buildContextOutput('SessionStart', { core, menu }).hookSpecificOutput.additionalContext;
+  assert.equal(bodyOf(injected), bodyOf(claude), 'Pi/Claude bootstrap 正文逐字一致，仅外层 cmd 不同');
   assert.ok(ret && Array.isArray(ret.messages), 'context 返回 {messages}（push+return 双保险）');
-  handlers.context(ev, ctx); // 再次 context 不应再注菜单
-  assert.equal(ev.messages.length, 2, '菜单每会话一次，不重注');
-  ok('首轮菜单注入（自包含 + 每会话一次）');
-} catch (e) { bad('menu inject', e); }
+  handlers.context(ev, ctx); // 再次 context 不应再注 bootstrap
+  assert.equal(ev.messages.length, 2, 'bootstrap 每会话一次，不重注');
+
+  const menuOnly = makePi([]);
+  kbRoutingHook(menuOnly.pi);
+  menuOnly.handlers.session_start({ type: 'session_start', reason: 'startup' }, menuOnly.ctx);
+  process.env.KB_CORE_JSON = 'null';
+  process.env.KB_MENU_SCENARIOS = JSON.stringify([{ id: 'fix-bug', label: '修 Bug' }]);
+  const menuOnlyEvent = { type: 'context', messages: [userMsg('hi')] };
+  menuOnly.handlers.context(menuOnlyEvent, menuOnly.ctx);
+  assert.match(menuOnlyEvent.messages[1].content[0].text, /<x-kb cmd="pi" kind="menu" v="1">/, 'core 失败时 menu-only 降级');
+  assert.match(menuOnlyEvent.messages[1].content[0].text, /skills get core/);
+
+  const coreOnly = makePi([]);
+  kbRoutingHook(coreOnly.pi);
+  coreOnly.handlers.session_start({ type: 'session_start', reason: 'startup' }, coreOnly.ctx);
+  process.env.KB_CORE_JSON = JSON.stringify({ id: 'core', body: 'core only' });
+  process.env.KB_MENU_SCENARIOS = '[]';
+  const coreOnlyEvent = { type: 'context', messages: [userMsg('hi')] };
+  assert.equal(coreOnly.handlers.context(coreOnlyEvent, coreOnly.ctx), undefined);
+  assert.equal(coreOnlyEvent.messages.length, 1, 'scenarios 失败时静默');
+
+  const allFailed = makePi([]);
+  kbRoutingHook(allFailed.pi);
+  allFailed.handlers.session_start({ type: 'session_start', reason: 'startup' }, allFailed.ctx);
+  process.env.KB_CORE_JSON = 'null';
+  const allFailedEvent = { type: 'context', messages: [userMsg('hi')] };
+  assert.equal(allFailed.handlers.context(allFailedEvent, allFailed.ctx), undefined);
+  assert.equal(allFailedEvent.messages.length, 1, 'core/scenarios 双失败时静默');
+  ok('首轮 bootstrap（每会话一次）+ adapter 正文一致 + Pi 降级矩阵');
+} catch (e) { bad('bootstrap inject', e); }
 
 rmSync(workDir, { recursive: true, force: true });
 console.log(`\ndebt-pi test: ${pass} ok, ${fail} failed`);

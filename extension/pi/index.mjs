@@ -52,7 +52,7 @@ import { appendFileSync, mkdirSync, existsSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { evaluateKbDebt, KB_MARKER_RE, isKbDoctorCommand, isKbSkillPath } from '../core/kb-debt-core.mjs';
 import { wrapTag } from '../core/kb-tag.mjs';
-import { renderScenarioMenu } from '../core/kb-menu.mjs';
+import { renderBootstrap, renderScenarioMenu } from '../core/kb-menu.mjs';
 
 const MAX_INJECT_CHARS = 9000;       // 与 CC 侧对齐的注入体量上限
 const STATE_ENTRY_TYPE = 'kb-debt';  // appendEntry 的 customType（持久化键）
@@ -65,8 +65,8 @@ const STATE_ENTRY_TYPE = 'kb-debt';  // appendEntry 的 customType（持久化�
 export default function kbRoutingHook(pi) {
   /** 本会话债状态（含 state.pending=待注入提醒；经 appendEntry 持久化，跨 --continue/resume 线程化）。 @type {object|null} */
   let state = null;
-  /** 本会话（extension 实例）是否已注过场景菜单：closure 标志，首个 context 注一次；新进程/resume 重开随之重注（同 CC SessionStart-on-resume）。 @type {boolean} */
-  let menuInjected = false;
+  /** 本会话（extension 实例）是否已尝试 bootstrap：首个 context 一次；新进程/resume 重开随之重试。 @type {boolean} */
+  let bootstrapInjected = false;
 
   // pi 不给子进程注 session id（无 CLAUDE_CODE_SESSION_ID）→ flow 状态会全塌进 'default' 桶（多 pi 会话互相看到）。
   // 工厂加载时捕获外部已设值：非空则一律尊重（用户显式指定优先），否则 session_start 用 pi 稳定 sessionId 注入。
@@ -106,15 +106,20 @@ export default function kbRoutingHook(pi) {
     try {
       let injected = false;
 
-      // ① 首轮场景菜单：本会话未注过 → 取一次场景（成败都置标志、不每轮重 spawn），成功即注一份自包含菜单
-      if (!menuInjected) {
-        menuInjected = true;
-        const scenarios = fetchScenarios();
-        if (scenarios) {
-          const inner = wrapTag({ cmd: 'pi', kind: 'menu', body: renderScenarioMenu(scenarios) });
+      // ① 首轮 bootstrap：成败都置标志，完整路径交付 CLI 当前 core + scenarios；core 失败时退到 menu-only
+      if (!bootstrapInjected) {
+        bootstrapInjected = true;
+        const core = fetchKbJson(['skills', 'get', 'core', '--json'], 'KB_CORE_JSON');
+        const scenarios = fetchKbJson(['scenarios', '--json'], 'KB_MENU_SCENARIOS');
+        const body = renderBootstrap({ core, menu: scenarios });
+        const hasMenu = Array.isArray(scenarios) && scenarios.some((item) =>
+          item && typeof item.id === 'string' && typeof item.label === 'string');
+        if (body || hasMenu) {
+          const kind = body ? 'bootstrap' : 'menu';
+          const inner = wrapTag({ cmd: 'pi', kind, body: body || renderScenarioMenu(scenarios) });
           event.messages.push({ role: 'user', content: [{ type: 'text', text: `<system-reminder>${inner}</system-reminder>` }] });
           injected = true;
-          dbg('context: injected menu');
+          dbg(`context: injected ${kind}`);
         }
       }
 
@@ -240,27 +245,25 @@ function renderInjection(injection) {
 }
 
 /**
- * 取候选场景菜单数据（供首轮 menu 注入）：优先本仓 CLI（cli/kb-cli.mjs / skills-def/kb/cli/kb-cli.mjs），退回全局 x-kb。
+ * 读取 x-kb CLI JSON：优先本仓 CLI（cli/kb-cli.mjs / skills-def/kb/cli/kb-cli.mjs），退回全局 x-kb。
  * spawn 时带 X_KB_SOURCE=hook + X_KB_EVENT=context，供 recall-trace 记 source:hook（被动注入归因，与 CC 对齐）。
- * 测试 seam：KB_MENU_SCENARIOS 给定 JSON 直接用、跳过 spawn（空数组/坏 JSON → null）。
+ * 测试 seam 由 stubEnv 指定；环境变量给定 JSON 时直接用、跳过 spawn。
  * 任何失败/异常 → null（调用方降级为不注入，永不破环）。
  *
- * @returns {{id:string,label:string}[]|null}
+ * @param {string[]} args CLI 参数。
+ * @param {string} stubEnv 测试 seam 环境变量名。
+ * @returns {unknown|null}
  */
-function fetchScenarios() {
+function fetchKbJson(args, stubEnv) {
   try {
-    const stub = process.env.KB_MENU_SCENARIOS;   // 测试 seam：直接给场景 JSON，绕开 spawn
-    if (stub !== undefined) {
-      const v = JSON.parse(stub);
-      return Array.isArray(v) && v.length > 0 ? v : null;
-    }
+    const stub = process.env[stubEnv];
+    if (stub !== undefined) return JSON.parse(stub);
     const base = process.cwd();                    // pi 跑在仓库里，cwd = 仓根
     const env = { ...process.env, X_KB_SOURCE: 'hook', X_KB_EVENT: 'context' };
     const { cmd, pre, shell } = resolveKbCli(base); // 与命令 handler 共用同一解析（cli/kb-cli.mjs → 全局 x-kb）
-    const r = spawnSync(cmd, [...pre, 'scenarios', '--json'], { cwd: base, encoding: 'utf-8', timeout: 8000, env, shell });
+    const r = spawnSync(cmd, [...pre, ...args], { cwd: base, encoding: 'utf-8', timeout: 8000, env, shell });
     if (r.status !== 0 || !r.stdout || !r.stdout.trim()) return null;
-    const v = JSON.parse(r.stdout);
-    return Array.isArray(v) && v.length > 0 ? v : null;
+    return JSON.parse(r.stdout);
   } catch { return null; }
 }
 
