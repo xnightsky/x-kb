@@ -38,11 +38,13 @@
 
 import { readFileSync, writeFileSync, existsSync, rmSync, mkdirSync, readdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { resolve, dirname, basename } from 'node:path';
+import { resolve, dirname, basename, isAbsolute } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseTopology } from '../lib/kb-topology.mjs';
 import { instantiateChainFromTopology } from './kb-topology-flow.mjs';
 
 const STATE_TTL_MS = 24 * 60 * 60 * 1000; // 24h 未改动即自然淘汰（OS temp 周期清理为二道保险）
+const KB_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
 /** 会话键/实例名消毒：非白名单字符全替 _，空串兜底 default。 */
 export const sanitize = (s) => String(s ?? '').replace(/[^a-zA-Z0-9_.-]/g, '_') || 'default';
@@ -234,13 +236,39 @@ function box(state) {
   return ['┌─ kb-flow ───────────────────────────', ...lines, '└────────────────────────────────────'].join('\n');
 }
 
+/**
+ * 从 topology 真相源披露当前节点的确定性动作；任意解析异常都降级为旧式“调起节点”，不破坏手写 flow。
+ * @param {string} nodeId
+ * @returns {string}
+ */
+function nodeActionLine(nodeId) {
+  try {
+    const node = parseTopology().cli?.nodes?.[nodeId];
+    if (!node) return `下一步：调起 ${nodeId}`;
+    if (node.kind === 'prompt' && typeof node.payload === 'string') {
+      return `当前节点指令：${node.payload}`;
+    }
+    if (node.kind === 'prompt' && typeof node.path === 'string') {
+      const path = isAbsolute(node.path) ? node.path : resolve(KB_ROOT, node.path);
+      return `当前节点动作：读取并执行 ${path}`;
+    }
+    if (node.kind === 'script') {
+      return `当前节点动作：x-kb run-node ${nodeId}`;
+    }
+    if (node.kind === 'skill' && typeof node.ref === 'string') {
+      return `当前节点动作：调起 skill ${node.ref}`;
+    }
+  } catch { /* 手写 flow / 拓扑不可用时保留旧式降级 */ }
+  return `下一步：调起 ${nodeId}`;
+}
+
 /** @param {{chain: any[], cursor: number}} state @param {string} instanceName @param {boolean} [print] steer 模式下续 pump 指令也带 --print @returns {string} 下一步 dispatch（含 self-perpetuating） */
 function dispatchLine(state, instanceName, print) {
   const cur = state.chain[state.cursor];
-  const arg = cur.arg ? `(${cur.arg})` : '';
   const flag = print ? ' --print' : '';
   return [
-    `下一步：调起 ${cur.node}${arg}；出结论后运行`,
+    nodeActionLine(cur.node),
+    '取得本跳可观察结果后运行',
     `  x-kb flow next --on ${instanceName} --result "<一句话>"${flag}`,
   ].join('\n');
 }
@@ -258,7 +286,7 @@ function render(title, state, instanceName, opt = {}) {
   if (opt.terminal) {
     return `[kb-flow▸AI] 请将下面 --- 之间的内容原样打印给用户。链路已结束，无需再 pump。\n---\n${body}\n---`;
   }
-  return `[kb-flow▸AI] 请将下面 --- 之间的内容原样打印给用户，然后执行「下一步」。\n---\n${body}\n---\n${dispatch}`;
+  return `[kb-flow▸AI] 请在同一回应中先将下面 --- 之间的内容原样打印给用户，随后立即执行「下一步」；不得等待用户确认或结束回应。\n---\n${body}\n---\n${dispatch}`;
 }
 
 /**

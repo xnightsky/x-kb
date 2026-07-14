@@ -13,7 +13,7 @@ Pi 是 x-kb 当前提供原生适配的宿主之一。它通过进程内 extensi
 | flow 停滞催办 | 当前不支持 |
 | 宿主命令 | 交互态提供 status/on/off/trace |
 
-Pi adapter 不是 Claude Code 的进程外 hook。两者共享菜单与路由债核心，但事件模型和能力边界不同。
+Pi adapter 不是 Claude Code 的进程外 hook。两者共享菜单与路由债核心，但事件模型和能力边界不同。Pi 0.80.6 会自动发现用户级 `~/.agents/skills`；菜单仍保持自包含，因为 skill 可见不保证模型会主动加载。
 
 ## 前置条件
 
@@ -44,7 +44,7 @@ pi install "$XKB/extension" -l
 
 ### context：首次菜单注入
 
-每个 Pi 会话的首次 `context` 事件读取 `x-kb scenarios`，把轻量场景菜单注入给模型。闭包标记保证同一会话只注入一次；新进程或恢复会话重新加载 extension 时会再次建立会话级上下文。
+每个 Pi 会话的首次 `context` 事件读取 `x-kb scenarios`，把轻量场景菜单注入给模型。菜单明确要求选定后运行 `x-kb scenario <id> --json` 并执行 `next_action`。闭包标记保证同一会话只注入一次；新进程或恢复会话重新加载 extension 时会再次建立会话级上下文。
 
 总闸关闭、CLI 不可用或菜单为空时，adapter 静默继续，不中断会话。
 

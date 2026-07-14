@@ -373,11 +373,23 @@ x-kb scenario tech-selection
 {
   "id": "tech-selection",
   "label": "技术选型 / 调研",
+  "route_to": "kb-websearch",
   "chain": [
     { "id": "kb-websearch", "kind": "prompt", "mode": "披露" }
-  ]
+  ],
+  "next_action": {
+    "type": "consume_node",
+    "node": {
+      "id": "kb-websearch",
+      "kind": "prompt",
+      "path": "skills-def/skills/kb-websearch/SKILLS.md",
+      "resolved_path": "/<x-kb安装根>/skills-def/skills/kb-websearch/SKILLS.md"
+    }
+  }
 }
 ```
+
+多跳场景的 `next_action.type` 为 `flow_start`，`command` 已包含精确 machine id、实例名与 `--print`；调用方应原样执行，不再扫描 `chains --json` 反推链谱。flow 的每次 dispatch 会继续直接披露当前 prompt 的 `payload` / 已解析 path，或 script 的 `x-kb run-node <id>` 动作。
 
 `--print`（steer 模式，追加反向提示包裹）：
 

@@ -1,7 +1,7 @@
 ---
 name: x-kb
 description: >-
-  Use when a knowledge need surfaces while working in a repo wired for x-kb
+  Use when an injected `<x-kb ... kind="menu">` context appears, or when a knowledge need surfaces while working in a repo wired for x-kb
   (where running `x-kb scenarios` lists scenarios): about to recall repo-internal knowledge /
   docs / design rationale, land a plan / TODO / roadmap entry, verify something
   against external sources (web, a library's API, a GitHub repo deep-read), do
@@ -12,6 +12,10 @@ description: >-
 # x-kb
 
 仓库知识编排的**消费侧入口**。本文只做「触发 + 指路」——**真相源不在本文**,一切用法以 `x-kb skills get core` 现打印的内容为准(随 CLI 版本走,不在此重抄)。
+
+## 上下文已有菜单
+
+上下文出现 `<x-kb ... kind="menu">` 菜单时，已经证明当前仓库接入 x-kb：跳过重复自检；先完成宿主/仓库的强制启动规则读取，随后立即运行 `x-kb skills get core`；core 完成前不做任务相关仓库读取或猜测 x-kb 动词，再按 core 选择场景、运行 `x-kb scenario <id> --json` 并原样执行 `next_action`。菜单只表示候选已披露，不表示场景已消费。
 
 ## 先自检(没接 x-kb 就熄火)
 

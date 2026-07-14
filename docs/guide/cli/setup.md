@@ -107,7 +107,7 @@ x-kb skills get core
 ```bash
 x-kb validate
 x-kb scenarios
-x-kb scenario <id> --print
+x-kb scenario <id> --json
 ```
 
-第一条验证合并后的 topology；后两条确认场景能被列出并展开成预期编排链。
+第一条验证合并后的 topology；后两条确认场景能被列出，并返回预期编排链与唯一 `next_action`。

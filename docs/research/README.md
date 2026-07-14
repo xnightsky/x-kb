@@ -22,6 +22,7 @@
 | 路由拓扑动态化 | [routing-topology-dynamization.md](routing-topology-dynamization.md) | v2 方向调研：MD 路由→拓扑数据+CLI+per-repo 链模板的业界成熟度（组件成熟/组合前沿）、技法盘点与设计建议 |
 | 指令衰减与再注入 | [instruction-decay-reinjection.md](instruction-decay-reinjection.md) | 长上下文指令遵从衰减（U 形位置偏置/指令稀释/注意力预算）的论文级根因 + 再注入有效形态（决策点·最大 recency·单一用途）+ 反方；KB 强制机制 phase-1/phase-2 设计依据 |
 | 路由 Hook 再同步 | [routing-hook-resync.md](routing-hook-resync.md) | resync 债机制特有调研：债累加(volume staleness)作漂移代理 + 漂移=可控均衡的控制律(Drift No More) + L1→L2 换杠杆非加音量的信源；2026-06-16 resync 设计的配套调研，根因 research-first 复用 instruction-decay 不重复 |
+| Agent 任务执行策略 | [2026-07-14-agent-task-execution-strategy-calibration.md](2026-07-14-agent-task-execution-strategy-calibration.md) | 持续依据与开发进度账本：以 inline/tracked/resumable 表达执行连续性，明确 DONE/PARTIAL/NOT STARTED/DECISION PENDING、宿主真测证据和下一步切口 |
 
 ## 设计
 
@@ -91,6 +92,7 @@ manifest-harness  冲突检测 ──→ 效果验证
 
 ## 更新时间
 
+- 2026-07-14（Agent 任务执行策略报告升级为持续维护依据：补齐落地状态、Pi 正式 token ittest、Claude Code 共存环境手工真测、证据分层与下一轮切口）
 - 2026-07-12（industry-refresh 后缀 2026-06 → 2026-07，并入 Part I 竞品与价值评估刷新：三层竞品全景 + 五差异化判定 + Bitter Lesson 双方证据 + 价值裁决；同步 5 处引用链接）
 - 2026-07-10（新增 routing-hook-resync：resync 债机制特有调研——漂移=可控均衡(Drift No More 2510.07777)/体量作漂移代理/换杠杆非加音量；根因 research-first 复用 instruction-decay 不重复，补 resync 真测 S0，并补实设计文档 2026-06-16 的 dead link）
 - 2026-07-03（新增 routing-topology-dynamization：v2 路由动态化方向的 deep-research 调研——成熟度评级、graph-as-code vs graph-as-data 空档、规则级联匹配与 extends 继承先例、分期落地建议）

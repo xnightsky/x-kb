@@ -30,7 +30,7 @@ CLI-only 接入可以完整使用 `scenarios`、`scenario`、`flow`、`run-node`
 ```markdown
 本会话使用 x-kb 做仓库知识路由。接到新任务或进入新阶段时，先运行 `x-kb scenarios`：
 - 命令不存在、报拓扑未接入或输出为空：静默跳过；
-- 有输出：按语义选择一个场景，运行 `x-kb scenario <id> --print`，按披露的编排链逐跳执行。
+- 有输出：按语义选择一个场景，运行 `x-kb scenario <id> --json`，原样执行返回的 `next_action` 并逐跳推进。
 ```
 
 适合临时试用或不希望改规则文件的仓库。缺点是每个新会话都要由用户重复发送。
@@ -44,7 +44,7 @@ CLI-only 接入可以完整使用 `scenarios`、`scenario`、`flow`、`run-node`
 
 接到新任务或进入新阶段时，先运行 `x-kb scenarios`：
 - 命令不存在、报拓扑未接入或输出为空：静默跳过，不影响当前任务；
-- 有输出：按语义选择一个场景，运行 `x-kb scenario <id> --print`，按披露的编排链逐跳执行。
+- 有输出：按语义选择一个场景，运行 `x-kb scenario <id> --json`，原样执行返回的 `next_action` 并逐跳推进。
 ```
 
 全局规则适合大多数仓库都已安装 x-kb 的个人环境。静默跳过分支不可省略，否则未接入仓库会产生无意义报错。
@@ -60,7 +60,7 @@ Codex 启动时只构建一次 AGENTS 指令链；修改全局规则后需要新
 
 接到新任务或进入新阶段时，先运行 `x-kb scenarios`：
 - 命令不存在、报拓扑未接入或输出为空：静默跳过；
-- 有输出：按语义选择一个场景，运行 `x-kb scenario <id> --print`，按披露的编排链逐跳执行。
+- 有输出：按语义选择一个场景，运行 `x-kb scenario <id> --json`，原样执行返回的 `next_action` 并逐跳推进。
 ```
 
 项目规则只影响该仓库，团队成员也能看到接入约定，噪声和误触发最少，因此是推荐路径。若目录下还有更近的 `AGENTS.override.md` 或嵌套规则，Codex 会按自身规则优先级合并；修改后同样需要新开会话。
@@ -79,12 +79,11 @@ Codex 启动时只构建一次 AGENTS 指令链；修改全局规则后需要新
 # 1. 召回候选场景
 x-kb scenarios
 
-# 2. AI 按任务语义选定场景后展开编排链
-x-kb scenario <id> --print
+# 2. AI 按任务语义选定场景后取得唯一下一动作
+x-kb scenario <id> --json
 
-# 3. 多跳场景按披露结果启动并推进 flow（仅在需要连续编排时）
-x-kb flow start --chain <chain-id> --as <instance>
-x-kb flow next --on <instance> --result "<本跳结论>"
+# 3. 原样执行 next_action；若启动 flow，按每次 dispatch 给出的命令推进
+x-kb flow next --on <instance> --result "<本跳结论>" --print
 ```
 
 需要查看当前是否有门控、催办或菜单载荷时，可主动运行：

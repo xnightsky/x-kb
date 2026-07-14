@@ -89,6 +89,8 @@ try {
   const { stdout } = run(['start', 'kb-recall:L3,kb-websearch:E2,kb-plan', '--print'], env);
   assert.match(stdout, /\[kb-flow▸AI\]/, '--print 应触发反向提示包裹头');
   assert.match(stdout, /原样打印/, '--print 反向提示应指令 AI 原样打印');
+  assert.match(stdout, /同一回应/, '--print 应要求同一回应继续执行');
+  assert.match(stdout, /不得等待.*确认/, '--print 应禁止打印后等待用户确认');
   assert.match(stdout, /kb-recall/, '仍含 dispatch 首跳');
   rmSync(dir, { recursive: true, force: true });
   ok('--print 显式触发反向提示');

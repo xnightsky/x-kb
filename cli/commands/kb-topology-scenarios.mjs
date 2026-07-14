@@ -4,13 +4,17 @@
  * @module cli/commands/kb-topology-scenarios
  *
  * scenarios 子命令：遍历 topology.cli.scenarios（过滤短路型），仅输出 id + label（省 token 轻菜单，供 hook 注入）。
- * scenario <id> 子命令：按 id 精确取一个 scenario，吐其编排链（node 序列，每种 kind 标注披露/执行）。
+ * scenario <id> 子命令：按 id 精确取一个 scenario，吐其编排链；JSON 另给唯一 next_action。
  */
 
+import { resolve, dirname, isAbsolute } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { loadTopology, getRouterId, isKbEnabled, getEnabledScenarios } from '../lib/kb-topology.mjs';
 import { resolveChainTemplate } from '../domain/kb-topology-resolve.mjs';
 import { wrapTag } from '../lib/kb-format.mjs';
 import { traceRecall } from '../lib/kb-trace.mjs';
+
+const KB_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
 /** 非短路型（13 路由场景）过滤：菜单/详情只关心可路由场景，短路型走 L0 短路面另计。
  * 先经 getEnabledScenarios 剔除 per-scenario enable:false 的场景。
@@ -130,10 +134,37 @@ export function runScenarioCli(args, opts = {}) {
   traceRecall(topology, { verb: 'scenario', id: scenario.id, matched: true, hops: chainInfo.length });
 
   if (wantJson) {
+    const first = chainInfo[0];
+    const firstNode = nodes[first.id] ?? {};
+    let nextAction;
+    if (chainInfo.length >= 2) {
+      nextAction = {
+        type: 'flow_start',
+        command: `x-kb flow start --chain ${scenario.route_to} --as ${scenario.id} --print`,
+      };
+    } else if (first.kind === 'script') {
+      nextAction = { type: 'run_node', command: `x-kb run-node ${first.id}` };
+    } else {
+      nextAction = {
+        type: 'consume_node',
+        node: {
+          id: first.id,
+          kind: first.kind,
+          ...('payload' in firstNode ? { payload: firstNode.payload } : {}),
+          ...('path' in firstNode ? { path: firstNode.path } : {}),
+          ...('path' in firstNode ? {
+            resolved_path: isAbsolute(firstNode.path) ? firstNode.path : resolve(KB_ROOT, firstNode.path),
+          } : {}),
+          ...('ref' in firstNode ? { ref: firstNode.ref } : {}),
+        },
+      };
+    }
     console.log(JSON.stringify({
       id: scenario.id,
       label: scenario.label,
+      route_to: scenario.route_to,
       chain: chainInfo,
+      next_action: nextAction,
     }, null, 2));
     return 0;
   }

@@ -261,6 +261,26 @@ try {
   ok('flow start --chain 从 topology 实例化');
 } catch (e) { bad('flow chain', e); }
 
+// 14b. flow dispatch 必须直接披露当前节点动作：prompt payload 内联；script 给唯一 run-node 命令。
+try {
+  const dir = mkdtempSync(join(tmpdir(), 'kbflow-dispatch-' + Date.now() + '-'));
+  const session = 'dispatchtest';
+  const env = { ...process.env, KB_FLOW_DIR: dir, KB_FLOW_SESSION: session };
+  const started = execFileSync(process.execPath, [cli, 'flow', 'start', '--chain', 'doc-health-check', '--as', 'doc-health-check', '--print'], {
+    encoding: 'utf-8', stdio: 'pipe', env,
+  });
+  assert.match(started, /当前节点指令：请根据项目规范审查以下文档/);
+  assert.match(started, /flow next --on doc-health-check/);
+
+  const advanced = execFileSync(process.execPath, [cli, 'flow', 'next', '--on', 'doc-health-check', '--result', '文档审查完成', '--print'], {
+    encoding: 'utf-8', stdio: 'pipe', env,
+  });
+  assert.match(advanced, /当前节点动作：x-kb run-node health-check/);
+  assert.match(advanced, /flow next --on doc-health-check/);
+  rmSync(dir, { recursive: true, force: true });
+  ok('flow dispatch 直接披露 prompt payload / script run-node 动作');
+} catch (e) { bad('flow dispatch node action', e); }
+
 // 15. chains 默认输出含 13 链谱（base 12 显式 + example 1 条具名 doc-health-check 多跳链）、
 // 12 节点、L0 节。用临时目录隔离状态，确保无活跃实例影响输出。
 try {
@@ -468,7 +488,7 @@ try {
   ok('scenario <id> 吐编排链含 kind 标注');
 } catch (e) { bad('scenario id chain', e); }
 
-// 28) scenario --json：JSON 结构含 chain 节点序列
+// 28) scenario --json：JSON 结构含 chain 节点序列 + 唯一下一动作（模型无需再扫 chains 全表猜 chain id）
 try {
   const r = runCli(['scenario', 'fix-bug', '--json']);
   assert.equal(r.status, 0);
@@ -482,7 +502,22 @@ try {
     assert.ok(n.kind);
     assert.ok(['披露', '执行'].includes(n.mode));
   }
-  ok('scenario --json 包含 chain 节点序列');
+  assert.equal(j.route_to, 'kb-recall');
+  assert.equal(j.next_action.type, 'consume_node');
+  assert.equal(j.next_action.node.id, 'kb-recall');
+  assert.equal(j.next_action.node.kind, 'prompt');
+  assert.equal(j.next_action.node.path, 'skills-def/skills/kb-recall/SKILLS.md');
+  assert.equal(j.next_action.node.resolved_path, join(kbRoot, 'skills-def/skills/kb-recall/SKILLS.md'));
+
+  const multi = runCli(['scenario', 'doc-health-check', '--json']);
+  assert.equal(multi.status, 0, multi.stderr);
+  const m = JSON.parse(multi.stdout);
+  assert.equal(m.route_to, 'doc-health-check');
+  assert.deepEqual(m.next_action, {
+    type: 'flow_start',
+    command: 'x-kb flow start --chain doc-health-check --as doc-health-check --print',
+  });
+  ok('scenario --json 包含 chain 节点序列 + 唯一 next_action');
 } catch (e) { bad('scenario json', e); }
 
 // 29) scenario 未知 id → 报错并列出可用 id
@@ -907,6 +942,10 @@ try {
     assert.equal(j.id, 'normal-a');
     assert.deepEqual(j.chain.map((c) => c.id), ['skill-a']);
     assert.equal(j.chain[0].kind, 'script');
+    assert.deepEqual(j.next_action, {
+      type: 'run_node',
+      command: 'x-kb run-node skill-a',
+    });
     ok('scenario 详情单跳从 skills 双桶取值（bucket-only fixture）');
   } catch (e) { bad('scenario detail single-hop bucket-only', e); }
 

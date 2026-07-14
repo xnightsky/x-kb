@@ -23,6 +23,7 @@
     "test:skills": "node tests/skills.test.mjs",
     "test:format": "node tests/format.test.mjs",
     "test:calibration": "node tests/calibration.test.mjs",
+    "iitest:token:pi-next-action": "node --test integration-tests/pi-next-action.token.ittest.mjs",
     "flow": "node cli/kb-cli.mjs flow",
     "cli": "node cli/kb-cli.mjs",
     "skills:install": "node scripts/install-skills.mjs",

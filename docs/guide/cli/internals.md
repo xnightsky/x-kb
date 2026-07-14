@@ -72,8 +72,8 @@ env X_KB_DIR（若其下 .kb-topology.yaml 存在）
 ## AI 在环路由与 flow stepper 如何协作
 
 - **触发/意图判断永远归 AI**：`kb-routing/SKILLS.md` 的决策表决定「这轮该不该路由、路由到哪个场景」。CLI 不做确定性场景匹配（`x-kb chains --text` 命中建议已随 L1 下线）。
-- **场景展开是确定性的**：AI 拿到 `scenario.route_to` 后，`x-kb scenario <id>` 把它展开成编排链（direct hop 单跳，或 machine id 展开线性路径）——这一步 CLI 做，AI 不用记 `route_to` 指向什么。
-- **多跳推进靠 flow stepper**：`route_to` 指向 machine id 时，AI 用 `x-kb flow start --chain <id>` 落状态，之后每跳完成调 `x-kb flow next --result "..."` 推进——**AI 只需要记得「pump 一下脚本」，链路本身的状态（游标/已完成/下一跳是谁）全部由脚本持有**。这是 kb-flow 的设计初衷（DF1-DF5，见 `docs/plans/2026-06-13-kb-flow-dynamic-workflow.md`）：脚本是 dumb executor，kb-routing 是 brain；`--print` 模式下脚本连「打印什么、下一步跑什么命令」都写死成反向提示（instructions-as-data），AI 只 relay + 执行，零漂移。
+- **场景展开是确定性的**：AI 选定语义场景后，`x-kb scenario <id> --json` 把 `route_to` 展开成编排链，并给出唯一 `next_action`（单跳直接披露节点载荷，多跳给精确 `flow start` 命令）——AI 不用扫描 chains 目录反推 machine id。
+- **多跳推进靠 flow stepper**：`route_to` 指向 machine id 时，AI 原样执行 `next_action.command` 落状态，之后每跳完成调 dispatch 给出的 `x-kb flow next --result "..."` 推进——**AI 只需要执行当前动作并 pump 一下脚本，链路状态由脚本持有**。`--print` 模式下脚本直接披露 prompt payload/已解析 path 或 script 的 `run-node` 命令，并写死后续 pump 命令（instructions-as-data），AI 只 relay + 执行。
 - **分支选路（Phase 2）会延续同一分工**：某 machine 出现 `branches` 时，stepper 只做「读 AI 宣告的选择 → 查表转移」，`when` 判据的评估仍在 AI 那一侧完成——不会引入确定性分支求值器。
 
 ## `cli.enable` 总闸如何门控各消费方

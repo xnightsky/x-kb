@@ -64,6 +64,28 @@ test('skills get core 吐正文含锚点、不含 frontmatter', () => {
   assert.doesNotMatch(r.stdout, /^name:\s*core/m); // frontmatter 已剥离
 });
 
+test('skills get core 披露执行连续性与场景消费闭环', () => {
+  const r = runCli(['skills', 'get', 'core']);
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /inline\s*\|\s*tracked\s*\|\s*resumable/);
+  assert.match(r.stdout, /Task\/todo.*不是.*权威/);
+  assert.match(r.stdout, /命中场景.*不等于.*消费/);
+  assert.match(r.stdout, /唯一的 `next_action`/);
+  assert.match(r.stdout, /flow_start.*原样运行.*command/s);
+  assert.match(r.stdout, /run_node.*不得绕过.*run-node/s);
+  assert.match(r.stdout, /flow next --on <name> --result/);
+  assert.match(r.stdout, /不得重新扫描 `chains --json`.*猜 chain id/s);
+  assert.match(r.stdout, /多节点.*不得.*直接跳读|不得.*直接跳读.*多节点/s);
+  assert.match(r.stdout, /payload.*resolved_path/s);
+  assert.match(r.stdout, /dispatch.*run-node <id>/s);
+});
+
+test('x-kb 入口 skill 把注入菜单作为 core 召回触发信号', () => {
+  const entry = readFileSync(join(kbRoot, 'skills-def', 'cli', 'x-kb', 'SKILLS.md'), 'utf-8');
+  assert.match(entry, /kind=["']menu/);
+  assert.match(entry, /菜单.*强制启动规则.*skills get core.*任务相关仓库读取/s);
+});
+
 test('skills get topology 含备份规则与 X_KB_DIR', () => {
   const r = runCli(['skills', 'get', 'topology']);
   assert.equal(r.status, 0);

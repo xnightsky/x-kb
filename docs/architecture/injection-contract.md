@@ -46,7 +46,7 @@ status: active
 
 ## pi adapter 事件表
 
-进程内 extension（`extension/pi/index.mjs`），`pi.on(event, handler)`。**校准依据：本机 `@earendil-works/pi-coding-agent@0.80.3` `dist/core/extensions/types.d.ts`（S1 真身）**——非 DeepWiki 摘要（S2，实测其事件 registry 不全、误导）。
+进程内 extension（`extension/pi/index.mjs`），`pi.on(event, handler)`。**校准依据：本机 `@earendil-works/pi-coding-agent@0.80.6` 的 `dist/core/extensions/types.d.ts`、`package-manager.js` 与 `resource-loader.js`（S1 真身）**——非 DeepWiki 摘要（S2，实测其事件 registry 不全、误导）。
 
 `*` = 带 Result 类型（可 influence/改）。**全事件里只有 `context` 能注入 messages**（`ContextEventResult.messages`）；`session_start`/`agent_end` 无 Result，只能观测不能注。
 
@@ -56,7 +56,7 @@ status: active
 | | `session_info_changed`·`session_shutdown`·`session_compact`·`session_tree` | 元数据/关闭/压缩/树 | ✗ | — |
 | | `session_before_switch`*·`_before_fork`*·`_before_compact`*·`_before_tree`* | 各动作**前** | ✓ 可拦 | — |
 | 资源 | `project_trust`* | 信任决策 | ✓ | — |
-| | `resources_discover`* | session_start 后 | ✓ **返回 skillPaths/promptPaths/themePaths** | —（见演进） |
+| | `resources_discover`* | session_start 后 | ✓ **返回 skillPaths/promptPaths/themePaths** | 不注册：Pi 已自动发现 `~/.agents/skills`，重复返回 x-kb 路径只会去重 |
 | **上下文** | **`context`*** | **每次 LLM 调用前（组装上下文）** | ✓ **返回/改 messages ← 唯一注入口** | staleness（**本次补 menu**） |
 | provider | `before_provider_request`* | 发 provider 请求前 | ✓ 改 payload | — |
 | | `after_provider_response` | 收到响应后 | ✗ | — |
@@ -93,7 +93,7 @@ async emitContext(messages) {
 
 1. **`menu` = 每会话一份·会话开始**，两 adapter 一致；**不得每回合重注**。CC 用 `SessionStart`；pi 用**首个 `context`**（本会话未注过时注一次，closure 标志守之）。resume / 新进程重开随之重注一份——与 CC `SessionStart`（reason=resume 亦 fire）「每会话 boot 一次」同口径。
 2. **`menu` 数据取自 `x-kb scenarios --json`（字段 `{id, label}`），渲染读 `label`**；**一个共享纯函数**（`core/kb-menu.mjs`）两 adapter 同用，不各写各的。
-3. **`menu` 载荷「自包含」，两 adapter 一致**：除场景清单外内联一行消费说明书（`先 x-kb skills get core 看用法总纲，再 x-kb scenario <id> 展开`）。依据 boundary doc「hooks 不依赖 skill」——注入的菜单必须**脱离 x-kb Skill 也自明可用**（pi 无 skill 层，claude 的 Skill 只是冗余强化）。
+3. **`menu` 载荷「自包含」，两 adapter 一致**：除场景清单外内联消费说明书；第一条 x-kb 命令只能是 `x-kb skills get core`（不得先探测 `which` / `--version` / `scenarios`），随后 `x-kb scenario <id> --json` 并执行 `next_action`。依据 boundary doc「hooks 不依赖 skill」——即使 Claude Code 与 Pi 都能发现 x-kb 入口 skill，弱模型仍可能不加载，菜单必须**脱离 skill 正文也自明可用**。
 4. **`menu` 注入带 `X_KB_SOURCE=hook`** → recall-trace 记 `source:hook`（观测归因，与 CC 对齐）。
 5. **归属 tag**：整段套 `<x-kb cmd=hook|pi kind=menu|staleness|nudge>…</x-kb>`（cmd 标 adapter，kind 标类别）；additionalContext ≤ 10,000 字符、陈述句不可命令式。
 6. **pi 注入 `push` + `return` 双保险**：`emitContext` 里 `event.messages` 别名被返回的 `currentMessages`，原地 `push` 已生效（mock 测试亦守此）；同时 `return { messages: event.messages }` 兼顾官方 `ContextEventResult` 契约，不赌单一路径。
@@ -143,7 +143,7 @@ pi 的 slash 命令有三个来源（`SlashCommandSource = "extension" | "prompt
 | `/kb-on` · `/kb-off` | `enable` / `disable`（`cli.enable` 总闸） | CC 仓本地 `/kb-on` · `/kb-off` |
 | `/kb-trace-on` · `/kb-trace-off` | `trace-on` / `trace-off`（召回 trace） | CC 仓本地 `/kb-trace-on` · `/kb-trace-off` |
 
-- **全 `registerCommand`（非 prompt template）**：handler 直 spawn x-kb、`ctx.ui.notify` 直印，零模型往返（`/kb-status` 是读、切闸是确定性动作，都不必绕模型）。`prompt` / `skill` 两源本次未用，留作演进。
+- **全 `registerCommand`（非 prompt template）**：handler 直 spawn x-kb、`ctx.ui.notify` 直印，零模型往返（`/kb-status` 是读、切闸是确定性动作，都不必绕模型）。`prompt` 源本次未用；skill 由 Pi 自动发现 `~/.agents/skills`，无需 extension 重挂。
 - **pi 会话隔离（配套）**：pi 不给子进程注 session id → flow 状态本会塌进 `'default'` 桶（多 pi 会话互相看到）。adapter 在 `session_start` 用 `ctx.sessionManager.getSessionId()` 注 `process.env.KB_FLOW_SESSION=pi-<sid>`（**尊重外部已设值**）；pi 单进程内 bash 工具继承 env，模型跑的 `flow start/next` 与 `/kb-status` 读取同键 → `--mine` 才真按 pi 会话过滤。
 - **发布路径**：命令随 extension 自带（写在 `extension/pi/index.mjs`），**不依赖用户手拷** `.pi/`。
 - **交互态限定**（S1 实证）：slash 解析只在**交互编辑器**里做；headless `pi -p` 单发直接走 `session.prompt(原文)`（`dist/modes/print-mode.js`），**不过命令/模板解析**——`/kb-on` 当 `-p` 原文会被当普通用户消息发出，不执行。故 headless 下的投递主力仍是注入线（menu / staleness）；命令面与注入面**不重叠、互补**。
@@ -152,8 +152,8 @@ pi 的 slash 命令有三个来源（`SlashCommandSource = "extension" | "prompt
 
 - **staleness 默认开关不对称**：CC 侧 `Stop` staleness 受 `KB_DEBT_EMIT` 闸门、**默认关**；pi 侧 `context` staleness `evaluateKbDebt` 命中即注、**默认开**（arm 后越阈）。本次不动，记此差异。
 - **pi 无 `nudge` / flow-gate**：pi 无 `Stop` 停滞催办、无 `PreToolUse` 硬闸等价物。停滞催办可挂 `agent_end`、硬闸可挂 `tool_call`*（有 Result 可拦），均属后续增量。
-- **pi 无 skill 层的根治路径**：`resources_discover`* 可返回 `skillPaths/promptPaths` ——理论上 extension 能像 CC 的全局 skill 那样，给 pi 动态挂 skill/prompt 文件。这是把 x-kb Skill「怎么用 x-kb」正文注入 pi 的正道；本次先用「自包含 menu」折中（不变量 3），根治留作演进。
-- **pi slash command 已补（本次）**：pi 发 `/kb-status`（`flow list --mine`）+ `/kb-on|off|trace-on|trace-off`，全走 `extension`（`registerCommand`）；配套新增 CLI `flow list --mine` 与 `session_start` 注 `KB_FLOW_SESSION=pi-<sid>` 做 pi 会话隔离。`prompt` / `skill` 两源留作演进（那才是把 x-kb Skill 正文注入 pi 的路，见上条）。
+- **Pi skill 发现已核实，不是根治点**：0.80.6 的 package manager 会同时自动发现 `~/.pi/agent/skills` 与用户级 `~/.agents/skills`，resource loader 还会按真实路径去重。x-kb 入口已安装到 `~/.agents/skills` 时，再用 `resources_discover` 返回同一路径没有新增语义；行为回放也证明“skill 已可见”不等于弱模型会加载。根治切口应放在 `scenario --json` 的确定性 `next_action` 与 flow dispatch，而不是复制或重复挂载 skill。
+- **pi slash command 已补（本次）**：pi 发 `/kb-status`（`flow list --mine`）+ `/kb-on|off|trace-on|trace-off`，全走 `extension`（`registerCommand`）；配套新增 CLI `flow list --mine` 与 `session_start` 注 `KB_FLOW_SESSION=pi-<sid>` 做 pi 会话隔离。`prompt` 源仍留作演进，skill 走 Pi 原生共享发现。
 
 ## 落地清单（随 `pi-scenario-menu` 分支收敛到本契约）
 

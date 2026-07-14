@@ -157,6 +157,11 @@ try {
   assert.match(injected, /<x-kb cmd="pi" kind="menu" v="1">/, '菜单被 <x-kb cmd=pi kind=menu> 包裹');
   assert.match(injected, /frontend-unit-test: 前端写单元测试/, '含场景清单（读 label）');
   assert.match(injected, /skills get core/, '自包含消费说明书');
+  assert.match(injected, /第一条 x-kb 命令.*skills get core.*不得先运行.*which.*--version.*scenarios/s, 'core 是唯一允许的首条 x-kb 命令');
+  assert.match(injected, /skills get core.*scenario <id>/s, '消费顺序：先 core、再 scenario');
+  assert.match(injected, /scenario <id> --json.*next_action/s, 'scenario 直接返回唯一下一动作');
+  assert.match(injected, /命中.*不等于.*消费/, '菜单命中不是消费完成信号');
+  assert.match(injected, /强制启动规则.*skills get core.*任务相关仓库读取/s, 'core 位于启动规则之后、任务读取之前');
   assert.ok(ret && Array.isArray(ret.messages), 'context 返回 {messages}（push+return 双保险）');
   handlers.context(ev, ctx); // 再次 context 不应再注菜单
   assert.equal(ev.messages.length, 2, '菜单每会话一次，不重注');

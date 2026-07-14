@@ -33,6 +33,11 @@ try {
   assert.match(text, /候选场景/);
   assert.match(text, /write-plan: 用户要求写计划/, '渲染读 label 字段（非 signal）');
   assert.match(text, /skills get core/, '自包含：内联消费说明书');
+  assert.match(text, /第一条 x-kb 命令.*skills get core.*不得先运行.*which.*--version.*scenarios/s, 'core 是唯一允许的首条 x-kb 命令');
+  assert.match(text, /skills get core.*scenario <id>/s, '消费顺序：先 core、再 scenario');
+  assert.match(text, /scenario <id> --json.*next_action/s, 'scenario 直接返回唯一下一动作');
+  assert.match(text, /命中.*不等于.*消费/, '菜单命中不是消费完成信号');
+  assert.match(text, /强制启动规则.*skills get core.*任务相关仓库读取/s, 'core 位于启动规则之后、任务读取之前');
   const expected = wrapTag({ cmd: 'hook', kind: 'menu', body: text });
   const session = buildContextOutput('SessionStart', menu);
   assert.equal(session.hookSpecificOutput.hookEventName, 'SessionStart');

@@ -11,7 +11,7 @@
  *   node cli/kb-cli.mjs flow <start|next|...> [...]  （直接驱动 kb-flow 多实例状态机）
  *   node cli/kb-cli.mjs chains [--status] [--json]  （路由目录与活跃实例态）
  *   node cli/kb-cli.mjs scenarios [--json]                        （场景菜单，仅 id+signal 省 token）
- *   node cli/kb-cli.mjs scenario <id> [--json] [--print]          （单场景定位→吐编排链）
+ *   node cli/kb-cli.mjs scenario <id> [--json] [--print]          （单场景定位→吐编排链；JSON 含 next_action）
  *   node cli/kb-cli.mjs run-node <id>                              （执行族节点执行器）
  *   node cli/kb-cli.mjs attention [--status] [--json]                  （hook 载荷决策入口）
  */
@@ -49,7 +49,7 @@ if (!cmd || cmd === '--help' || cmd === '-h') {
   chain      配置链谱模板（add/edit/rm；写 .kb-topology.yaml → 自动 validate）
   node       配置节点模板（add/edit/rm；写 .kb-topology.yaml → 自动 validate）
   scenarios  场景菜单（仅 id+label，省 token；供 hook 注入）
-  scenario   按 id 精确取一个场景，吐编排链（每节点标注 kind 及披露/执行）
+  scenario   按 id 精确取一个场景，吐编排链（JSON 含唯一 next_action）
   run-node   执行族节点：以 shell 跑其 run 命令，输出结果与 pass/fail：以 shell 跑其 run 命令，输出结果与 pass/fail
   attention   hook 载荷决策入口：空闲→场景菜单 / 有实例僵住→催办 pump（只读，不写 sync）
   skills     x-kb 自说明书召回（list / get <topic>；怎么用 x-kb，只读）

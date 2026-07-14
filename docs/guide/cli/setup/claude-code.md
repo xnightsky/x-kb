@@ -12,7 +12,7 @@ Claude Code 是 x-kb 当前提供原生适配的宿主之一。项目级插件�
 | flow 停滞催办 | `Stop` 检查；默认开启，`KB_FLOW_NUDGE=0` 可关闭 |
 | 宿主命令 | 当前插件随包仅提供 `/kb:routing-status` |
 
-插件不会替 AI 选择场景。菜单到达后，仍由 AI 按任务语义选择，再运行 `x-kb scenario <id> --print` 展开编排链。
+插件不会替 AI 选择场景。菜单到达后，仍由 AI 按任务语义选择，再运行 `x-kb scenario <id> --json` 并原样执行返回的 `next_action`。
 
 ## 前置条件
 

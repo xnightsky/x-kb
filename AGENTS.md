@@ -57,6 +57,10 @@ skill 正文用 `${key}` 变量表示默认约定路径。路径由 skill 文档
 
 `pnpm run check`——无 token 静态自洽（consistency / routing / paths / flow / debt）。行为判分走各 `.recall/` recall-eval 队列（`--live` 真调模型）。所有 cli 机制必配确定性测试并纳入聚合 `check`，不留孤儿测试。
 
+- `*.ittest.*` 是真实集成测试。
+- `*.token.ittest.*` 是会调用模型、消耗 token 的集成测试。
+- recall-eval 只验证单 skill；hooks / 宿主编排验证走 `*.token.ittest.*`。
+
 ## 职责边界（2026-07 瘦身）
 
 - **Skill 层** = 能力说明 + 最小独立降级协议。SKILLS.md 只描述是什么、何时用、输入/输出、默认值、合法值、降级规则、handoff。Skill 完全不知道 CLI、topology、flow 的存在。
