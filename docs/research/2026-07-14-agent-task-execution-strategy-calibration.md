@@ -6,6 +6,7 @@ updated: 2026-07-14
 scope: 校准 AI coding 任务的执行策略分级，以及 inline、任务队列、可恢复执行与 KB 召回之间的边界
 related:
   - ../architecture/injection-contract.md
+  - ../design/2026-07-14-cli-sourced-bootstrap-injection.md
   - instruction-decay-reinjection.md
   - ephemeral-state.md
 ---
@@ -315,11 +316,11 @@ claude -p \
 | N5 | Pi 恢复边界 | `NOT STARTED` | `agent_end` 记账后，下一次 `context` 注入与无 continuation 降级的真实验证 | 裸 Pi 中断/恢复样本有明确证据，不依赖 todo 伪装恢复能力 |
 | N6 | 最小 `kb_ref` 约定 | `NOT STARTED` | Task metadata、Pi todo 描述和有序清单如何只携带引用、不复制状态 | 三种 carrier 使用同一最小引用语义，删除 carrier 后不损坏权威事实 |
 
-### 待决策
+### 决策记录
 
 | ID | 决策 | 状态 | 当前证据 | 决策后动作 |
 | --- | --- | --- | --- | --- |
-| Q1 | Claude Code 最小支持是否要求“项目插件 + 用户级 `x-kb` skill”同时可见 | `DECISION PENDING` | 共存样本首动作通过；屏蔽用户级 skills 后 flow 完成但 core 首动作失败 | 若要求同时安装，更新接入契约与安装校验；若要求插件独立，先设计更可靠的 core 交付或首动作硬闸 |
+| Q1 | adapter 是否依赖用户级 `x-kb` skill | `DONE` | 已裁决：CLI 是基础能力，adapter 依赖 CLI + topology，但不依赖用户级 skill；skill 仅作可选强化 | 按 `docs/design/2026-07-14-cli-sourced-bootstrap-injection.md` 从 CLI 动态取得 core 与菜单并注入 |
 
 ### 已明确不做
 
@@ -331,7 +332,7 @@ claude -p \
 
 ### 推荐实施顺序
 
-1. 先裁决 Q1；这是 Claude Code 最小接入契约的阻塞项。
+1. 实施已批准的 Q1 bootstrap 设计，并复跑 Pi token ittest 与 Claude Code 隔离手工样本。
 2. 实现 N1 `tracked` carrier 适配，并先覆盖一个 Claude Code、一个 Pi 多检查点样本。
 3. 再设计 N2/N5 `resumable` 与 Pi 降级，不让 hooks 越权成为调度器。
 4. 最后建设 N3/N4 行为矩阵，用数据校准 `3+ meaningful actions` 和动态升级提示。
@@ -343,7 +344,7 @@ claude -p \
 - 行为分类仍由模型完成，提示词只能降低错误率，不能保证确定性；单 skill 用 recall-eval，hooks 与宿主编排必须使用宿主级真实模型验证。
 - Claude Code 共存样本证明插件与 Superpowers/用户级 skill 可共同工作；隔离样本则证明插件菜单单独存在时首动作约束仍会被模型主动覆盖。两者的高上下文量与单次费用都不能外推为常态成本。
 - `resumable` 涉及宿主 continuation，而当前 x-kb 注入契约只覆盖投递。后续若扩展控制面，必须单独设计，不得让 hook 偷偷承担调度职责。
-- 本调研给出的是设计输入，不直接生成 TODO 或实施计划；是否采用仍需经过设计评审。
+- 本文同时记录已落地事实与后续设计输入；后续项只有在对应设计评审通过后才能进入实施，不能把调研推断直接当成已完成能力。
 
 ## 本轮检索命令与仓内命中
 
