@@ -2,6 +2,8 @@
 
 `x-kb` 是 KB 族的**拓扑与链路 CLI**：从 `.kb-topology.yaml` 读取成员节点、路由场景、machines（statechart 编排库）与人批闸门，提供路由目录、拓扑校验、Mermaid 生成、多跳链路状态机等动词。脚本本身**不调用 LLM**，所有判断都是确定性的，适合人机协作与 CI 接入。触发/意图判断/分支选路归 AI（`kb-routing/SKILLS.md` 决策表）——CLI 不做确定性场景匹配，只做「校验/展开/记状态」这些确定性的活。
 
+首次接入请先完成 [`install.md`](install.md) 的 CLI 安装，再按 [`setup.md`](setup.md) 初始化运行时 topology，并选择 Claude Code、Pi 或 CLI-only 宿主指南。
+
 不熟悉 `machines`/`states`/`route_to` 这些词？先看 [`concepts.md`](concepts.md) 建立心智模型，再回来跑命令会顺畅很多。
 
 ## 3 条最常用命令
