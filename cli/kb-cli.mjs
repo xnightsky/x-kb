@@ -21,6 +21,16 @@ import { fileURLToPath } from 'node:url';
 // runValidateCli/runChainsCli 等子命令内部使用 loadTopology() 默认回退策略，不再传 topologyPath
 import { runFlowCli, writeSyncMarker } from './domain/kb-flow.mjs';
 import { parseFormat, TAG_VERBS } from './lib/kb-format.mjs';
+import { maybeRedirectCli } from './lib/kb-cli-redirect.mjs';
+
+// 全局 x-kb 蹦床：KB_CLI_PATH 指向异于自身的 CLI 时 re-exec 到它（覆盖模型 bash 里敲的 x-kb）。
+// 透传 stdio、转发退出码；未设变量时零开销。放在最顶——早于 argv 解析与任何子命令副作用。
+const __redirect = maybeRedirectCli({
+  selfPath: fileURLToPath(import.meta.url),
+  argv: process.argv.slice(2),
+  env: process.env,
+});
+if (__redirect.handled) process.exit(__redirect.status);
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const kbRoot = resolve(__dirname, '..');

@@ -96,6 +96,42 @@ test('maybeRedirectCli：spawn 报错 → 告警 + handled=false（回退跑自�
   assert.match(warned, /失败/);
 });
 
+// ---- 真跑集成：重定向生效（不可伪造的 tell）----
+const stubCli = join(work, 'stub-cli.mjs');
+writeFileSync(stubCli, `console.log('[STUB-DEV-CLI] argv=' + JSON.stringify(process.argv.slice(2))); process.exit(Number(process.env.STUB_EXIT || 0));`, 'utf-8');
+
+test('集成：KB_CLI_PATH→桩 → 真 CLI 蹦床命中桩（sentinel + argv 透传）', () => {
+  const r = spawnSync(process.execPath, [realCli, 'scenario', 'demo', '--json'], {
+    encoding: 'utf-8', env: { ...process.env, KB_CLI_PATH: stubCli },
+  });
+  assert.match(r.stdout, /\[STUB-DEV-CLI\]/, '应命中桩 CLI（重定向生效）');
+  assert.match(r.stdout, /"scenario","demo","--json"/, 'argv 原样透传');
+  assert.equal(r.status, 0);
+});
+
+test('集成：退出码原样转发', () => {
+  const r = spawnSync(process.execPath, [realCli, 'x'], {
+    encoding: 'utf-8', env: { ...process.env, KB_CLI_PATH: stubCli, STUB_EXIT: '3' },
+  });
+  assert.equal(r.status, 3, '桩退出 3 → 蹦床进程退出 3');
+});
+
+test('集成：防环——KB_CLI_PATH 指向真 CLI 自身 → 只跑一次（--help 正常退出 0）', () => {
+  const r = spawnSync(process.execPath, [realCli, '--help'], {
+    encoding: 'utf-8', env: { ...process.env, KB_CLI_PATH: realCli }, timeout: 8000,
+  });
+  assert.equal(r.status, 0, '自比命中 → 跑自身，不 fork');
+  assert.match(r.stdout, /用法: x-kb/, '真的是自身在跑');
+});
+
+test('集成：变量指错 → stderr 告警 + 回退跑自身 + stdout 干净（--json 仍可解析）', () => {
+  const r = spawnSync(process.execPath, [realCli, 'scenarios', '--json'], {
+    encoding: 'utf-8', env: { ...process.env, KB_CLI_PATH: join(work, 'ghost.mjs') },
+  });
+  assert.match(r.stderr, /KB_CLI_PATH/, 'stderr 有醒目告警');
+  assert.doesNotThrow(() => JSON.parse(r.stdout), 'stdout 是干净 JSON（告警没污染 stdout）');
+});
+
 rmSync(work, { recursive: true, force: true });
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
