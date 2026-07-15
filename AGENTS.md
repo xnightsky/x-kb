@@ -60,6 +60,7 @@ skill 正文用 `${key}` 变量表示默认约定路径。路径由 skill 文档
 - `*.ittest.*` 是真实集成测试。
 - `*.token.ittest.*` 是会调用模型、消耗 token 的集成测试。
 - recall-eval 只验证单 skill；hooks / 宿主编排验证走 `*.token.ittest.*`。
+- 装/迭代宿主 extension：`bin/setup-extension.mjs`（`--scope` / `--refresh` 强刷 / `--dev` 会话加载），marketplace 全局坑与 loop 见 `docs/guide/cli/extension-dev.md`；消费方接入见 `docs/guide/cli/setup.md`。
 
 ## 职责边界（2026-07 瘦身）
 
