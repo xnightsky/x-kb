@@ -33,12 +33,14 @@ claude plugin disable kb@x-kb && claude plugin install kb@x-kb --scope project  
 不持久装，直接会话内加载源目录 —— 改完重启会话即生效，无需 install/refresh、**不碰 marketplace**：
 
 ```bash
-node "$XKB/bin/setup-extension.mjs" <目标仓> --dev   # 建 topology + 吐下面两条命令
-claude --plugin-dir "$XKB/extension"                 # claude：会话内加载该目录，退出即止
-pi -e "$XKB/extension/pi/index.mjs"                  # pi：同理
+node "$XKB/bin/setup-extension.mjs" <目标仓> --dev   # 建 topology + 吐下面两条命令（已带 KB_CLI_PATH= 前缀）
+KB_CLI_PATH="$XKB/cli/kb-cli.mjs" claude --plugin-dir "$XKB/extension"      # claude：会话内加载 + 重定向 CLI
+KB_CLI_PATH="$XKB/cli/kb-cli.mjs" pi -e "$XKB/extension/pi/index.mjs"       # pi：同理
 ```
 
 **实测**（marker）：`--plugin-dir` 加载的是**该目录当前内容**、SessionStart 注入到达模型，与持久装行为一致。因它天然避开上面的全局 clobber，**测 worktree/dev 版走这条**。代价：每次起会话带 flag。
+
+> **为什么带 `KB_CLI_PATH=`**：`--plugin-dir` / `-e` 只加载 worktree 的 **extension/hook**，管不到「模型在 bash 里敲的 `x-kb`」——那条命令经宿主快照 PATH 恒解析到全局（= 规范仓）CLI。`KB_CLI_PATH` 指向 worktree 的 `cli/kb-cli.mjs` 后，全局 CLI 在入口**蹦床重执**到它（该变量随启动 env 存活进 CC bash 工具，不被快照的 `export PATH` 洗掉），于是模型敲的 `x-kb` 也命中被测 dev 码。hook / pi 的 spawn 同认此变量。变量指错时全局 CLI 会 stderr 告警并回退跑自身，不会静默假红。验证 tell：对已知场景跑 `x-kb scenario <id> --json`，`resolved_path` 带 worktree 前缀即重定向生效。
 
 ## 两条 loop 怎么选
 
