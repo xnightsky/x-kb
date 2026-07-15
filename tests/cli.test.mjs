@@ -985,6 +985,44 @@ try {
     ok('scenario 详情多跳编排链从 cli.flow.machines 展开（bucket-only fixture）');
   } catch (e) { bad('scenario detail chained bucket-only', e); }
 
+  // 57b) scenario 多跳纯 prompt（无 script/gate/branches）→ consume_nodes 批量披露全部节点（不再强制 flow_start）
+  try {
+    const HOOKFREE_MULTIPROMPT = {
+      version: 2,
+      skills: {},
+      cli: {
+        router: 'test-router',
+        nodes: {
+          'p-one': { kind: 'prompt', payload: '第一步提示内容' },
+          'p-two': { kind: 'prompt', payload: '第二步提示内容' },
+        },
+        flow: {
+          machines: [{ id: 'prompt-chain', name: '纯披露链', initial: 'p-one', states: { 'p-one': { next: 'p-two' }, 'p-two': { final: true } } }],
+        },
+        scenarios: [
+          { id: 'batch-a', category: '任务型', label: '批量披露场景', route_to: 'prompt-chain' },
+        ],
+      },
+    };
+    const dir = mkdtempSync(join(tmpdir(), 'kbbatch-' + Date.now() + '-'));
+    const topo = join(dir, 'batch-topology.yaml');
+    writeFileSync(topo, stringifyYaml(HOOKFREE_MULTIPROMPT), 'utf-8');
+    const outputs = [];
+    const oldLog = console.log;
+    console.log = (...a) => outputs.push(a.join(' '));
+    const code = runScenarioCli(['batch-a', '--json'], { wantJson: true, topologyPath: topo });
+    console.log = oldLog;
+    assert.equal(code, 0, outputs.join('\n'));
+    const j = JSON.parse(outputs[0]);
+    assert.deepEqual(j.chain.map((c) => c.id), ['p-one', 'p-two']);
+    assert.equal(j.next_action.type, 'consume_nodes');
+    assert.deepEqual(j.next_action.nodes.map((n) => n.id), ['p-one', 'p-two']);
+    assert.equal(j.next_action.nodes[0].payload, '第一步提示内容');
+    assert.equal(j.next_action.nodes[1].payload, '第二步提示内容');
+    rmSync(dir, { recursive: true, force: true });
+    ok('scenario 多跳纯 prompt → consume_nodes 批量披露（无 script/gate 不强制 flow）');
+  } catch (e) { bad('scenario multi-prompt consume_nodes', e); }
+
   // 58) run-node：从 skills 双桶取节点
   try {
     const outputs = [];

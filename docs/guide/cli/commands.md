@@ -389,7 +389,12 @@ x-kb scenario tech-selection
 }
 ```
 
-多跳场景的 `next_action.type` 为 `flow_start`，`command` 已包含精确 machine id、实例名与 `--print`；调用方应原样执行，不再扫描 `chains --json` 反推链谱。flow 的每次 dispatch 会继续直接披露当前 prompt 的 `payload` / 已解析 path，或 script 的 `x-kb run-node <id>` 动作。
+单跳若为 `kind:script` 节点，`next_action.type` 为 `run_node`（`command` = `x-kb run-node <id>`），而非 `consume_node`。
+
+多跳场景按**节点属性**分两种形态：
+
+- **纯 prompt 链**（无 script/gate/branches）→ `next_action.type` 为 `consume_nodes`，`nodes[]` 一次性披露全部节点的 `payload` / 已解析 path；调用方本轮全部读完再作答即可，不必逐跳起 flow，也不得只挑子集。
+- **含 script/gate/branches 的链** → `next_action.type` 为 `flow_start`，`command` 已包含精确 machine id、实例名与 `--print`；调用方原样执行，不再扫描 `chains --json` 反推链谱。flow 的每次 dispatch 会继续直接披露当前 prompt 的 `payload` / 已解析 path，或 script 的 `x-kb run-node <id>` 动作。
 
 `--print`（steer 模式，追加反向提示包裹）：
 

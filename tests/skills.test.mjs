@@ -83,7 +83,10 @@ test('skills get core 披露执行连续性与场景消费闭环', () => {
   assert.match(r.stdout, /run_node.*不得绕过.*run-node/s);
   assert.match(r.stdout, /flow next --on <name> --result/);
   assert.match(r.stdout, /不得重新扫描 `chains --json`.*猜 chain id/s);
-  assert.match(r.stdout, /多节点.*不得.*直接跳读|不得.*直接跳读.*多节点/s);
+  assert.match(r.stdout, /consume_nodes/); // 批量披露类型
+  assert.match(r.stdout, /一次性消费.*nodes\[\].*全部节点/s); // hook-free 多跳批量、读完再答
+  assert.match(r.stdout, /不得只挑子集/); // 必消费全部披露节点（堵回丢节点）
+  assert.match(r.stdout, /script\/gate\/branches.*才走 flow/s); // 仅含 hook 才 flow
   assert.match(r.stdout, /payload.*resolved_path/s);
   assert.match(r.stdout, /dispatch.*run-node <id>/s);
 });

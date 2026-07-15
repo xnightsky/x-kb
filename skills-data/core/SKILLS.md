@@ -13,9 +13,10 @@ description: 怎么用 x-kb——动词全集 / 路由消费模型 / skills-def 
 
 1. 运行 `x-kb scenario <id> --json` 取得有序节点与唯一的 `next_action`。
 2. 原样执行 `next_action`，不得重新扫描 `chains --json` 或自行猜 chain id：
-   - `type: consume_node`：直接消费 `node`；prompt 有 `payload` 就执行内联提示，有 `resolved_path` 就读取该绝对路径。
+   - `type: consume_node`：直接消费 `node`——有 `payload` 就执行内联提示，有 `resolved_path` 就读取该绝对路径，有 `ref`（kind:skill）就调起该 skill；若 `kind:'?'`（base 抽象虚拟 hop、无任何载荷字段）则按 node id 的语义执行该抽象步（如 `external-sources`＝用外部源），真缺载荷才照下方停下报缺口。
+   - `type: consume_nodes`：多跳**纯 prompt** 链的批量披露——本轮一次性消费 `nodes[]` 全部节点（各按 `payload` / `resolved_path`），全部读完再作答；不必逐跳起 flow，也**不得只挑子集**。
    - `type: run_node`：原样运行 `command`，不得绕过 `x-kb run-node` 直接执行 topology 中的 shell。
-   - `type: flow_start`：原样运行 `command`。多节点即使全是 prompt，也必须启动 flow，不得直接跳读节点。
+   - `type: flow_start`：原样运行 `command`。仅当链含 script/gate/branches（hook 节点，须按序执行）才走 flow；纯 prompt 多跳由 `consume_nodes` 批量披露，不必起 flow。
 3. flow 的 `--print` dispatch 会直接给出当前节点的 payload、已解析 path 或 `x-kb run-node <id>`；照其动作执行，不自行拼接路径。
 4. 每跳取得可观察结果后运行 dispatch 给出的 `x-kb flow next --on <name> --result "<一句话证据>" --print`，按新 dispatch 继续，直到 flow 明确完成。
 

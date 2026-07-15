@@ -6,6 +6,7 @@ status: active
 > 常青架构规范。`.kb-topology.yaml`(及其 `.base` / `.example` / 运行时实体)的**权威 schema 真相源**。
 > 职责边界见 [`skill-ai-cli-topology-boundary.md`](skill-ai-cli-topology-boundary.md);本文只管**数据形态**。
 > 历史演进(node-engine v2 / 三桶收敛 / machines-only cutover)留在 `docs/design/` 定点记录,勿以那些样例为准。
+> 本文管拓扑**输入**侧 schema;这份输入在运行时如何展开成 `scenario --json` 的 `next_action` 与 flow 状态,按形态分类的对照见 [`cli-schema.md`](cli-schema.md)(输入拓扑 ↔ 输出 JSON ↔ flow 状态)。
 
 ## 一句话
 

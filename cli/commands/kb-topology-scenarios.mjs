@@ -135,29 +135,23 @@ export function runScenarioCli(args, opts = {}) {
 
   // next_action 统一在分支外计算：--json 直接吐，raw 人读渲染成「下一步」引导（两路同源）。
   // 消除模型漏 --json 时拿不到下一步、转而猜动词或直接手扫仓库的契约漂移。
-  const first = chainInfo[0];
-  const firstNode = nodes[first.id] ?? {};
+  // 形态判据：单跳直达；多跳含 script/gate/branches（hook 节点）只能流式 flow_start；
+  // 多跳纯 prompt（无 hook）批量披露 consume_nodes，让消费方当轮读完、不强制起 flow。
   let nextAction;
-  if (chainInfo.length >= 2) {
+  if (chainInfo.length === 1) {
+    const first = chainInfo[0];
+    nextAction = first.kind === 'script'
+      ? { type: 'run_node', command: `x-kb run-node ${first.id}` }
+      : { type: 'consume_node', node: discloseNode(first.id, nodes[first.id] ?? {}) };
+  } else if (isFlowRequired(topology, scenario.route_to, chainInfo, nodes)) {
     nextAction = {
       type: 'flow_start',
       command: `x-kb flow start --chain ${scenario.route_to} --as ${scenario.id} --print`,
     };
-  } else if (first.kind === 'script') {
-    nextAction = { type: 'run_node', command: `x-kb run-node ${first.id}` };
   } else {
     nextAction = {
-      type: 'consume_node',
-      node: {
-        id: first.id,
-        kind: first.kind,
-        ...('payload' in firstNode ? { payload: firstNode.payload } : {}),
-        ...('path' in firstNode ? { path: firstNode.path } : {}),
-        ...('path' in firstNode ? {
-          resolved_path: isAbsolute(firstNode.path) ? firstNode.path : resolve(KB_ROOT, firstNode.path),
-        } : {}),
-        ...('ref' in firstNode ? { ref: firstNode.ref } : {}),
-      },
+      type: 'consume_nodes',
+      nodes: chainInfo.map((c) => discloseNode(c.id, nodes[c.id] ?? {})),
     };
   }
 
@@ -219,8 +213,50 @@ export function runScenarioCli(args, opts = {}) {
  */
 function renderNextStep(na) {
   if (na.type === 'flow_start' || na.type === 'run_node') return `运行 \`${na.command}\``;
+  if (na.type === 'consume_nodes') {
+    return `批量消费 ${na.nodes.length} 个节点（本轮全部读完）：${na.nodes.map((n) => n.id).join(' → ')}`;
+  }
   const n = na.node ?? {};
   if (n.resolved_path) return `消费节点 ${n.id}：读取 ${n.resolved_path}`;
   if (n.payload) return `消费节点 ${n.id}：执行其内联 prompt`;
   return `消费节点 ${n.id}`;
+}
+
+/**
+ * 披露单节点为确定性载荷：内联 payload / 已解析 path / ref（consume_node 与 consume_nodes 共用）。
+ * @param {string} nodeId @param {object} node - topology.cli.nodes[nodeId]
+ * @returns {{id:string, kind:string, payload?:string, path?:string, resolved_path?:string, ref?:string}}
+ */
+function discloseNode(nodeId, node) {
+  return {
+    id: nodeId,
+    kind: node.kind ?? '?',
+    ...('payload' in node ? { payload: node.payload } : {}),
+    ...('path' in node ? { path: node.path } : {}),
+    ...('path' in node ? {
+      resolved_path: isAbsolute(node.path) ? node.path : resolve(KB_ROOT, node.path),
+    } : {}),
+    ...('ref' in node ? { ref: node.ref } : {}),
+  };
+}
+
+/**
+ * flow_required：多跳链是否**只能流式**（不可一次性批量披露）。
+ * 判据 = 链含任一 script/gate/enforce:hook 节点（有副作用/闸门/凭据，须按序执行），
+ * 或 route_to 指向的 machine 含 branches 状态（运行时 AI 选路，无法预先展开全枝）。
+ * 纯 prompt 线性链（无上述）→ false → 可批量 consume_nodes。仅对多跳链调用。
+ *
+ * @param {object} topology @param {string} routeTo @param {{id:string}[]} chainInfo @param {Record<string,object>} nodes
+ * @returns {boolean}
+ */
+function isFlowRequired(topology, routeTo, chainInfo, nodes) {
+  const hasHookNode = chainInfo.some((c) => {
+    const n = nodes[c.id] ?? {};
+    return n.kind === 'script' || n.gate === true || n.enforce === 'hook';
+  });
+  if (hasHookNode) return true;
+  const machine = (topology.cli?.flow?.machines ?? []).find((m) => m.id === routeTo);
+  return machine
+    ? Object.values(machine.states ?? {}).some((s) => s && typeof s === 'object' && Array.isArray(s.branches))
+    : false;
 }
