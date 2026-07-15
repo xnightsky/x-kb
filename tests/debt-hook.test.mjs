@@ -46,6 +46,8 @@ if (command === 'scenarios') {
   const mode = process.env.FAKE_ATTENTION_MODE || 'menu';
   if (mode === 'gate' && process.env.KB_FLOW_SESSION === 'event-session') console.log(JSON.stringify({ mode: 'gate', instance: 'main', node: 'health-check', passed: false }));
   else console.log(JSON.stringify({ mode: 'menu', menu: [] }));
+} else if (command === 'chains' && process.argv[3] === '--status') {
+  console.log('[fake-chains] active: main@health-check');
 } else {
   process.exit(1);
 }
@@ -122,9 +124,10 @@ try {
   assert.match(l1ctx, /\n<\/x-kb>$/, 'L1 闭合正确');
 
   usr(toolResult(big(1500)));
-  const r4 = runHook();
+  const r4 = runHook('s', { KB_CLI_PATH: fakeCli });
   const ctx4 = ctxOf(r4);
   assert.match(ctx4, /x-kb chains --status/, '升级 L2 → 文案含 chains --status 相关信息');
+  assert.match(ctx4, /\[fake-chains\]/, 'L2 digest 走 KB_CLI_PATH 重定向的 chains --status 输出');
   assert.match(ctx4, /^<x-kb cmd="hook" kind="staleness" v="1">\n/, 'L2 注入被 <x-kb> 包裹');
   assert.match(ctx4, /\n<\/x-kb>$/, 'L2 闭合正确');
   assert.equal(readSt().reminderLevel, 2, 'reminderLevel 升到 2');

@@ -295,13 +295,15 @@ function renderNudge(stalled, payload) {
 function runChainsStatus(cwd) {
   try {
     const base = cwd || process.cwd();         // 按 payload.cwd（hook 跑在仓库里）定位，对插件缓存路径稳健
-    const candidates = [
-      resolve(base, 'skills-def', 'kb', 'cli', 'kb-cli.mjs'),
-      resolve(base, 'cli', 'kb-cli.mjs'),
-    ];
-    let cli = null;
-    for (const p of candidates) {
-      if (existsSync(p)) { cli = p; break; }
+    const override = process.env.KB_CLI_PATH;   // 与 runKbCliJson / 全局 CLI 蹦床同源：override 权威
+    let cli;
+    if (override) {
+      cli = existsSync(override) ? override : null; // 坏 override → 降级空摘要，不回退候选
+    } else {
+      cli = [
+        resolve(base, 'skills-def', 'kb', 'cli', 'kb-cli.mjs'),
+        resolve(base, 'cli', 'kb-cli.mjs'),
+      ].find((p) => existsSync(p)) ?? null;
     }
     if (!cli) return '';                       // 找不到 CLI（非本仓/路径变动）→ 空摘要，调用方自会降级文案
     const r = spawnSync(process.execPath, [cli, 'chains', '--status'], { cwd: base, encoding: 'utf-8', timeout: 8000, env: hookSpawnEnv() }); // 8s 超时兜底，绝不卡回合
