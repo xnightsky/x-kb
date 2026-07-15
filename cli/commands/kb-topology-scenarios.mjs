@@ -133,32 +133,35 @@ export function runScenarioCli(args, opts = {}) {
 
   traceRecall(topology, { verb: 'scenario', id: scenario.id, matched: true, hops: chainInfo.length });
 
+  // next_action 统一在分支外计算：--json 直接吐，raw 人读渲染成「下一步」引导（两路同源）。
+  // 消除模型漏 --json 时拿不到下一步、转而猜动词或直接手扫仓库的契约漂移。
+  const first = chainInfo[0];
+  const firstNode = nodes[first.id] ?? {};
+  let nextAction;
+  if (chainInfo.length >= 2) {
+    nextAction = {
+      type: 'flow_start',
+      command: `x-kb flow start --chain ${scenario.route_to} --as ${scenario.id} --print`,
+    };
+  } else if (first.kind === 'script') {
+    nextAction = { type: 'run_node', command: `x-kb run-node ${first.id}` };
+  } else {
+    nextAction = {
+      type: 'consume_node',
+      node: {
+        id: first.id,
+        kind: first.kind,
+        ...('payload' in firstNode ? { payload: firstNode.payload } : {}),
+        ...('path' in firstNode ? { path: firstNode.path } : {}),
+        ...('path' in firstNode ? {
+          resolved_path: isAbsolute(firstNode.path) ? firstNode.path : resolve(KB_ROOT, firstNode.path),
+        } : {}),
+        ...('ref' in firstNode ? { ref: firstNode.ref } : {}),
+      },
+    };
+  }
+
   if (wantJson) {
-    const first = chainInfo[0];
-    const firstNode = nodes[first.id] ?? {};
-    let nextAction;
-    if (chainInfo.length >= 2) {
-      nextAction = {
-        type: 'flow_start',
-        command: `x-kb flow start --chain ${scenario.route_to} --as ${scenario.id} --print`,
-      };
-    } else if (first.kind === 'script') {
-      nextAction = { type: 'run_node', command: `x-kb run-node ${first.id}` };
-    } else {
-      nextAction = {
-        type: 'consume_node',
-        node: {
-          id: first.id,
-          kind: first.kind,
-          ...('payload' in firstNode ? { payload: firstNode.payload } : {}),
-          ...('path' in firstNode ? { path: firstNode.path } : {}),
-          ...('path' in firstNode ? {
-            resolved_path: isAbsolute(firstNode.path) ? firstNode.path : resolve(KB_ROOT, firstNode.path),
-          } : {}),
-          ...('ref' in firstNode ? { ref: firstNode.ref } : {}),
-        },
-      };
-    }
     console.log(JSON.stringify({
       id: scenario.id,
       label: scenario.label,
@@ -190,7 +193,7 @@ export function runScenarioCli(args, opts = {}) {
     return 0;
   }
 
-  // 人类可读（raw，逐字保持原行为）
+  // 人类可读（raw）
   console.log(`场景: ${scenario.id}`);
   console.log(`标签: ${scenario.label ?? '—'}`);
   console.log(`编排链 (${chainInfo.length} 跳):`);
@@ -198,10 +201,26 @@ export function runScenarioCli(args, opts = {}) {
     const c = chainInfo[i];
     console.log(`  ${i + 1}. ${c.id}  [${c.kind} · ${c.mode}]`);
   }
+  // 确定性下一步（与 --json 的 next_action 同源）：漏 --json 也不至于无下一步而漂移。
+  console.log(`\n下一步: ${renderNextStep(nextAction)}`);
 
   if (wantPrint) {
     console.log(`\n${steerBlock}`);
   }
 
   return 0;
+}
+
+/**
+ * 把 next_action 渲染成一行人读「下一步」引导——非 json 路径专用，与 --json 的 next_action 同源。
+ * 消除模型漏 --json 时拿不到下一步、转而猜动词或直接手扫仓库的漂移。
+ * @param {{type:string, command?:string, node?:object}} na
+ * @returns {string}
+ */
+function renderNextStep(na) {
+  if (na.type === 'flow_start' || na.type === 'run_node') return `运行 \`${na.command}\``;
+  const n = na.node ?? {};
+  if (n.resolved_path) return `消费节点 ${n.id}：读取 ${n.resolved_path}`;
+  if (n.payload) return `消费节点 ${n.id}：执行其内联 prompt`;
+  return `消费节点 ${n.id}`;
 }

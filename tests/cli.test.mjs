@@ -498,6 +498,18 @@ try {
   ok('scenario <id> 吐编排链含 kind 标注');
 } catch (e) { bad('scenario id chain', e); }
 
+// 27b) scenario <id> 非 json 补确定性「下一步」（消除漏 --json 时无下一步而漂移/手扫）
+try {
+  const rFlow = runCli(['scenario', 'doc-health-check']); // 多跳 → flow_start
+  assert.equal(rFlow.status, 0, rFlow.stderr);
+  assert.match(rFlow.stdout, /下一步:/);
+  assert.match(rFlow.stdout, /x-kb flow start .*doc-health-check.*--print/);
+  const rNode = runCli(['scenario', 'fix-bug']); // 单跳 prompt → consume_node
+  assert.match(rNode.stdout, /下一步:/);
+  assert.match(rNode.stdout, /消费节点 kb-recall/);
+  ok('scenario 非 json 补确定性下一步（flow_start / consume_node）');
+} catch (e) { bad('scenario 非 json 下一步', e); }
+
 // 28) scenario --json：JSON 结构含 chain 节点序列 + 唯一下一动作（模型无需再扫 chains 全表猜 chain id）
 try {
   const r = runCli(['scenario', 'fix-bug', '--json']);
