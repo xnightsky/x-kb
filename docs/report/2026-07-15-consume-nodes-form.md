@@ -33,9 +33,15 @@ related:
 | 全 `pnpm run check` | 通过 exit 0 | rebase 到 main（`ba762cc`）后含 cli-redirect / setup 全套 |
 | 真机 consumer `frontend-unit-test` → `consume_nodes` | 通过（确定性 CLI E2E） | worktree CLI + `X_KB_DIR=consumer`：`nodes=[kb-recall, xbasalt-recall, business-fe-unittest, kb-plan]` |
 | 落差修复（`consume_node` 补 ref/`kind:'?'`、commands 补 `run_node`、internals 单跳 split） | 通过 | `cli-schema.md`「落差」节标本次已对齐 |
-| 真机模型消费（pi/cc 会不会真全消费 4 节点） | **未验** | 确定性 CLI 已验；弱模型行为未验 |
+| 真机模型消费（pi/cc 会不会真全消费 4 节点） | 已验（N=1×2，方向性） | cc(sonnet) 全消费、pi(弱) 部分；worktree `resolved_path` 前缀证明跑的是新码。详见下方 + `TODO.md` |
 
-确定性层（CLI / 契约 / 文档 / 测试）全绿。**唯一未验 = 真机弱模型是否稳定全消费**——即 019f6436 那类漂移是否真被 `consume_nodes` 消掉（全节点摆进 `next_action`，比 flow 少了可跳过的 pump 关）。该验证此前卡在 Claude Code 的 `x-kb` PATH 解析到旧码；现 `KB_CLI_PATH` redirect（本轮 rebase 已合入 main）解锁，属下一步真机试跑，不影响本增量的确定性验收。
+确定性层（CLI / 契约 / 文档 / 测试）全绿。**真机模型消费已验（各 N=1，方向性、非稳定率）**——经 `KB_CLI_PATH` redirect 让两宿主的模型都命中 worktree 新码（`resolved_path` 带 `…/feat-recall-batch-carrier/…` 前缀为证）：
+
+- **019f6436 的漂移已修**：它丢的 `xbasalt-recall` + `business-fe-unittest` 是内联 payload，批量披露后两模型都消费了，consumer 测试规范（`test:jest` 坑、`@api` mock、`__tests__/` 收口）进了答案。
+- **cc（sonnet）完整照做**：`x-kb scenario … --json` → `Read` 两个 path 节点（`kb-recall` / `kb-plan`）→ 执行 `x-basalt` 动作 → 打 `[kb-routing]` 审计行，零猜动词（仅 3 个工具调用）。
+- **pi（弱）部分照做**：内联 payload 消费（核心修复到位），但 path 节点只拿路径没 `read`、无审计行、猜动词（`x-kb run`）——残留弱模型漂移，与 `docs/research/2026-07-15-forced-continuation-vs-reminding.md`「弱模型需更多信号」一致。
+
+即：批量披露对**内联**普遍有效、对 **path** 型在弱模型上仍漏（后续可议 path→内联，代价 token）。验证明细见 `TODO.md`。
 
 ## 非目标（本增量不含）
 
