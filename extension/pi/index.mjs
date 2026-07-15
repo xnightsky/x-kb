@@ -172,11 +172,16 @@ const PI_COMMANDS = [
 ];
 
 /**
- * 解析 x-kb CLI 入口：优先本仓 cli/kb-cli.mjs / skills-def/kb/cli/kb-cli.mjs，退回全局 x-kb（Windows 走 shell）。
+ * 解析 x-kb CLI 入口：优先 KB_CLI_PATH override（存在时），再本仓 cli/kb-cli.mjs /
+ * skills-def/kb/cli/kb-cli.mjs，退回全局 x-kb（Windows 走 shell）。
  * @param {string} base - 工作目录（cwd）。
  * @returns {{cmd:string, pre:string[], shell:boolean}}
  */
-function resolveKbCli(base) {
+export function resolveKbCli(base) {
+  const override = process.env.KB_CLI_PATH;  // 与 CC hook / 全局 CLI 蹦床同源：override 权威
+  if (override && existsSync(override)) {
+    return { cmd: process.execPath, pre: [override], shell: false };
+  }
   const local = [
     resolve(base, 'cli', 'kb-cli.mjs'),
     resolve(base, 'skills-def', 'kb', 'cli', 'kb-cli.mjs'),

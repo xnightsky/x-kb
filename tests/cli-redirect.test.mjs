@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decideRedirect, maybeRedirectCli, REDIRECT_SENTINEL } from '../cli/lib/kb-cli-redirect.mjs';
+import { resolveKbCli } from '../extension/pi/index.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const kbRoot = resolve(__dirname, '..');
@@ -130,6 +131,28 @@ test('集成：变量指错 → stderr 告警 + 回退跑自身 + stdout 干净�
   });
   assert.match(r.stderr, /KB_CLI_PATH/, 'stderr 有醒目告警');
   assert.doesNotThrow(() => JSON.parse(r.stdout), 'stdout 是干净 JSON（告警没污染 stdout）');
+});
+
+// ---- pi resolveKbCli 认 KB_CLI_PATH override ----
+test('pi resolveKbCli：KB_CLI_PATH 有效 → 指向 override（node <override>）', () => {
+  const saved = process.env.KB_CLI_PATH;
+  process.env.KB_CLI_PATH = targetFile; // 存在的文件
+  try {
+    assert.deepEqual(resolveKbCli(work), { cmd: process.execPath, pre: [targetFile], shell: false });
+  } finally {
+    if (saved === undefined) delete process.env.KB_CLI_PATH; else process.env.KB_CLI_PATH = saved;
+  }
+});
+
+test('pi resolveKbCli：KB_CLI_PATH 缺失 → 回退全局 x-kb（不因坏变量卡住）', () => {
+  const saved = process.env.KB_CLI_PATH;
+  process.env.KB_CLI_PATH = join(work, 'ghost.mjs');
+  try {
+    const r = resolveKbCli(work); // work 里无 cli/kb-cli.mjs → 回退全局
+    assert.equal(r.cmd, 'x-kb');
+  } finally {
+    if (saved === undefined) delete process.env.KB_CLI_PATH; else process.env.KB_CLI_PATH = saved;
+  }
 });
 
 rmSync(work, { recursive: true, force: true });
