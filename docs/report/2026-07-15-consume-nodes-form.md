@@ -40,5 +40,5 @@ related:
 ## 非目标（本增量不含）
 
 - 不做 A/B 强制续跑力度（hook/adapter 层，另一增量；见 `docs/research/2026-07-15-forced-continuation-vs-reminding.md`）。
-- 不做 `tracked` carrier / 渐进式批量（TODO 计入，另议；对应 calibration 台账 P3/N1/N6）。
+- 不做完整 `tracked` carrier（宿主探测 / `kb_ref` / tracked+flow → 台账 N1，另议）；但已**去掉 `consume_nodes` 的 inline 锁**（删「本轮一次性…全读完再答」），载体 inline/tracked 交 core 执行连续性阶梯自判——依据 `instruction-decay-reinjection.md`（S1：最小提示=减法）。
 - 不锁死形态选择权归属（接口层 vs 消费侧，留最小 forward-compatible 默认）。
