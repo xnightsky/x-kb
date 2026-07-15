@@ -18,6 +18,7 @@ import {
   XKB_HOME,
   bootstrapTopologyContent,
   buildPlan,
+  devCommand,
   hasCommand,
   hostSteps,
   parseArgs,
@@ -98,7 +99,7 @@ test('pi 步骤 = install <home>/extension -l，cwd=目标仓', () => {
 
 // ---- hostSteps --refresh：先 busting 缓存再 install ----
 test('claude --refresh：首步 disable(allowFail) → install，不再 marketplace add', () => {
-  const steps = hostSteps('claude', '/opt/x-kb', '/work/target', true);
+  const steps = hostSteps('claude', '/opt/x-kb', '/work/target', 'project', true);
   assert.equal(steps.length, 2);
   assert.ok(steps[0].cmd.args.includes('disable'), '首步应 disable busting 缓存');
   assert.equal(steps[0].allowFail, true, 'disable 未装应良性失败');
@@ -108,11 +109,32 @@ test('claude --refresh：首步 disable(allowFail) → install，不再 marketpl
 });
 
 test('pi --refresh：首步 remove(allowFail) → install', () => {
-  const steps = hostSteps('pi', '/opt/x-kb', '/work/target', true);
+  const steps = hostSteps('pi', '/opt/x-kb', '/work/target', 'project', true);
   assert.equal(steps.length, 2);
   assert.ok(steps[0].cmd.args.includes('remove'), '首步应 remove 清缓存拷贝');
   assert.equal(steps[0].allowFail, true, 'remove 未装应良性失败');
   assert.deepEqual(steps[1].cmd.args, ['install', join('/opt/x-kb', 'extension'), '-l']);
+});
+
+// ---- hostSteps scope=user：claude --scope user / pi 全局(无 -l) ----
+test('claude scope=user：install 带 --scope user，marketplace add 也 user', () => {
+  const steps = hostSteps('claude', '/opt/x-kb', '/work/target', 'user');
+  const install = steps.find((s) => s.cmd.args.includes('install'));
+  assert.deepEqual(install.cmd.args, ['plugin', 'install', 'kb@x-kb', '--scope', 'user']);
+  const add = steps.find((s) => s.cmd.args.includes('add'));
+  assert.ok(add.cmd.args.includes('--scope') && add.cmd.args.includes('user'));
+});
+
+test('pi scope=user：install 无 -l（全局）', () => {
+  const steps = hostSteps('pi', '/opt/x-kb', '/work/target', 'user');
+  assert.deepEqual(steps[0].cmd.args, ['install', join('/opt/x-kb', 'extension')]);
+  assert.ok(!steps[0].cmd.args.includes('-l'), 'user 级不带 -l');
+});
+
+// ---- devCommand：会话级加载 ----
+test('devCommand：claude → --plugin-dir <ext>，pi → -e <ext>/pi/index.mjs', () => {
+  assert.deepEqual(devCommand('claude', '/opt/x-kb'), { bin: 'claude', args: ['--plugin-dir', join('/opt/x-kb', 'extension')] });
+  assert.deepEqual(devCommand('pi', '/opt/x-kb'), { bin: 'pi', args: ['-e', join('/opt/x-kb', 'extension', 'pi', 'index.mjs')] });
 });
 
 // ---- buildPlan：编排顺序与开关 ----
@@ -152,13 +174,36 @@ test('buildPlan refresh=true：宿主步骤走 busting-缓存 变体（claude �
   assert.ok(!steps.some((s) => s.cmd && s.cmd.args.includes('add')), 'refresh 不再 marketplace add');
 });
 
+test('buildPlan scope=user：claude 步骤带 --scope user', () => {
+  const steps = buildPlan({ ...basePlanOpts, scope: 'user' });
+  const install = steps.find((s) => s.cmd && s.cmd.args.includes('install') && s.cmd.bin === 'claude');
+  assert.ok(install.cmd.args.includes('user') && install.cmd.args.includes('--scope'));
+});
+
+test('buildPlan dev=true：仍 topology+validate，但宿主换成 kind:dev（不装、不碰 marketplace）', () => {
+  const steps = buildPlan({ ...basePlanOpts, dev: true });
+  assert.ok(steps.some((s) => s.kind === 'topology'), 'dev 仍建 topology');
+  assert.ok(steps.some((s) => s.cmd && s.cmd.args.includes('validate')), 'dev 仍 validate');
+  const dev = steps.find((s) => s.kind === 'dev');
+  assert.ok(dev, '应有 dev 步骤');
+  assert.deepEqual(dev.cmd.args, ['--plugin-dir', join('/opt/x-kb', 'extension')], 'claude dev = --plugin-dir');
+  assert.ok(!steps.some((s) => s.cmd && (s.cmd.args.includes('marketplace') || (s.cmd.bin === 'claude' && s.cmd.args.includes('install')))), 'dev 不碰 marketplace/install');
+});
+
 // ---- parseArgs ----
-test('parseArgs 默认全开，target 可选', () => {
+test('parseArgs 默认全开，target 可选，scope=project、dev=false', () => {
   const o = parseArgs([]);
   assert.deepEqual(
-    { dryRun: o.dryRun, host: o.host, refresh: o.refresh, target: o.target },
-    { dryRun: false, host: 'all', refresh: false, target: undefined },
+    { dryRun: o.dryRun, host: o.host, scope: o.scope, refresh: o.refresh, dev: o.dev, target: o.target },
+    { dryRun: false, host: 'all', scope: 'project', refresh: false, dev: false, target: undefined },
   );
+});
+
+test('parseArgs -s/--scope + --dev；非法 scope 报错', () => {
+  assert.equal(parseArgs(['-s', 'user']).scope, 'user');
+  assert.equal(parseArgs(['--scope', 'project']).scope, 'project');
+  assert.equal(parseArgs(['--dev']).dev, true);
+  assert.match(parseArgs(['--scope', 'global']).error, /--scope/);
 });
 
 test('parseArgs 位置参数 + 长开关', () => {
@@ -235,11 +280,41 @@ test('dry-run --refresh：计划出现 disable busting 缓存，且零副作用'
   }
 });
 
-test('--help → exit 0，打印用法与 --refresh', () => {
+test('dry-run --scope user --host pi：pi install 无 -l（全局），零副作用', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kb-setup-dry-'));
+  try {
+    const r = spawnSync(process.execPath, [script, dir, '--dry-run', '--scope', 'user', '--host', 'pi'], { encoding: 'utf-8', env: cleanEnv });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /pi install /);
+    assert.ok(!/pi install .* -l/.test(r.stdout), 'user 级不应带 -l');
+    assert.match(r.stdout, /user/);
+    assert.equal(readdirSync(dir).length, 0, '零副作用');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('dry-run --dev --host claude：吐 --plugin-dir 会话命令，不出现 marketplace/install', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kb-setup-dry-'));
+  try {
+    const r = spawnSync(process.execPath, [script, dir, '--dry-run', '--dev', '--host', 'claude'], { encoding: 'utf-8', env: cleanEnv });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /claude --plugin-dir/);
+    assert.ok(!/plugin install|marketplace add/.test(r.stdout), 'dev 不碰 marketplace/install');
+    assert.match(r.stdout, /dev/);
+    assert.equal(readdirSync(dir).length, 0, '零副作用');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('--help → exit 0，打印用法与 --refresh/--scope/--dev', () => {
   const r = spawnSync(process.execPath, [script, '--help'], { encoding: 'utf-8' });
   assert.equal(r.status, 0);
   assert.match(r.stdout, /用法:/);
   assert.match(r.stdout, /--refresh/);
+  assert.match(r.stdout, /--scope/);
+  assert.match(r.stdout, /--dev/);
 });
 
 // ---- 真写 topology：隔离 temp 仓，走完整 topology + validate ----

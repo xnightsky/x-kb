@@ -23,6 +23,7 @@
 | [`guide/cli/commands.md`](guide/cli/commands.md) | [全子命令详解](guide/cli/commands.md) |
 | [`guide/cli/standalone.md`](guide/cli/standalone.md) | [独立脚本(B类)](guide/cli/standalone.md) |
 | [`guide/cli/internals.md`](guide/cli/internals.md) | [代码分层(给维护者)](guide/cli/internals.md) |
+| [`guide/cli/extension-dev.md`](guide/cli/extension-dev.md) | [extension 开发与迭代(给维护者):marketplace 全局注册表坑、`--refresh` 强刷 / `--dev` 会话加载 loop](guide/cli/extension-dev.md) |
 
 ## 历史血缘
 

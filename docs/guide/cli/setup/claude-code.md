@@ -42,6 +42,21 @@ claude plugin install kb@x-kb --scope project
 
 只有在目标仓就是 x-kb 源仓时，`./extension` 才指向正确位置；其他仓一律使用 `$XKB/extension` 或等价绝对路径。插件安装态写入该仓的 `.claude/settings.json`，属于每台机的项目级状态，不应提交到仓库。
 
+> 上面手工两条的等价一键：`node "$XKB/bin/setup-extension.mjs" [目标仓]`（自动拼绝对 `extension` 路径、探测 claude/pi、建并校验 topology）。选项 `--scope project|user`、`-H/--host`、`-r/--refresh`、`--dev`、`-n/--dry-run`，详见 `--help`。
+
+## 范围：project / user（跨 worktree 一次覆盖）
+
+scope 决定装多广（一键 `--scope`，或手工 `claude plugin install --scope`）：
+
+| scope | 落点 | 覆盖范围 |
+| --- | --- | --- |
+| `project`（默认） | 该仓 `.claude/settings.json`（一个 projectPath） | **仅该目录** |
+| `user` | 用户级 settings（**无 projectPath**） | **所有仓 / 所有 worktree**，装一次遍地可见 |
+
+**跨一堆 worktree 用已发布的 x-kb → 直接 `--scope user` 装一次**，`repo` 及其全部 `.worktrees/*` 都可见，不必逐 worktree 装。pi 侧 `--scope user` = 全局装（`pi install <ext>`，无 `-l`）。claude/pi 的 user 级装与卸载均实测对称。
+
+> **改 extension 源、迭代插件本身？** 那是开发者路径（marketplace 全局注册表的坑、`--refresh` 强刷 loop、`--dev` 会话加载），单独见 [`../extension-dev.md`](../extension-dev.md)——本页只管消费方接入。
+
 ## 运行时行为
 
 ### SessionStart：bootstrap 只注入一次
@@ -110,11 +125,11 @@ claude plugin install kb@x-kb --scope project
 
 ## 卸载
 
-在当初安装插件的目标仓执行：
+在当初安装插件的目标仓执行（scope 与安装时一致）：
 
 ```bash
-claude plugin uninstall kb@x-kb --scope project
+claude plugin uninstall kb@x-kb --scope project     # user 级装的则用 --scope user
 claude plugin marketplace remove x-kb --scope project
 ```
 
-卸载插件不会删除 x-kb CLI 或运行时 `.kb-topology.yaml`。
+`user` 级换 `--scope user` 即可（实测卸载对称）。`--dev` 会话加载**无需卸载**（本就不持久）。卸载插件不会删除 x-kb CLI 或运行时 `.kb-topology.yaml`。

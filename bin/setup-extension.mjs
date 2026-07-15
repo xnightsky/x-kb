@@ -40,6 +40,9 @@ const HELP = `bin/setup-extension.mjs — 一键把 x-kb 宿主 extension 装进
 
 选项:
   -H, --host <值>       单值 · 默认 all · 取值 all|claude|pi|none（none = 只 topology+validate）
+  -s, --scope <值>      持久装范围 · 默认 project · 取值 project（本仓）| user（全局，一次覆盖所有仓/worktree）
+      --dev             开关 · 默认关 · 不持久装，改吐会话级加载命令（claude --plugin-dir / pi -e）；
+                        测 worktree/dev 版 extension 用，零全局污染（不碰 marketplace）
   -r, --refresh         开关 · 默认关 · 强刷宿主缓存、不升版本（改了 extension 源后让宿主重读）
   -n, --dry-run         开关 · 默认关 · 只打印计划，不动任何文件/宿主
   -h, --help            显示本帮助
@@ -66,24 +69,29 @@ export function bootstrapTopologyContent(exampleText) {
 }
 
 /**
- * 构造某宿主 adapter 的安装步骤（cwd 均为目标仓）。
+ * 构造某宿主 adapter 的**持久安装**步骤（cwd 均为目标仓）。
  *
  * 常规装：marketplace add / install（marketplace add 对「已添加」是良性失败，紧随的 install 仍成功）。
  * `--refresh`：宿主对同版本 install 是 no-op；先 disable(claude) / remove(pi) busting 缓存，再 install
  * 让宿主重读改动过的 extension 源，无需 bump 版本。
  *
+ * scope：`project` = claude `--scope project` / pi `-l`（本仓）；`user` = claude `--scope user` / pi 全局(无 -l)。
+ * user 级一次覆盖所有仓/worktree（无 projectPath）；claude/pi 全局装与卸载均实测对称。
+ *
  * @param {string} host
  * @param {string} xkbHome
  * @param {string} targetRepo
+ * @param {'project'|'user'} [scope='project']
  * @param {boolean} [refresh=false]
  * @returns {Array<{title:string, cmd:{bin:string,args:string[],cwd:string}, allowFail?:boolean}>}
  */
-export function hostSteps(host, xkbHome, targetRepo, refresh = false) {
+export function hostSteps(host, xkbHome, targetRepo, scope = 'project', refresh = false) {
   const ext = join(xkbHome, 'extension');
+  const lvl = scope === 'user' ? '全局(user)' : '项目级';
   if (host === 'claude') {
     const install = {
-      title: 'Claude Code：安装项目级插件 kb@x-kb',
-      cmd: { bin: 'claude', args: ['plugin', 'install', 'kb@x-kb', '--scope', 'project'], cwd: targetRepo },
+      title: `Claude Code：安装${lvl}插件 kb@x-kb`,
+      cmd: { bin: 'claude', args: ['plugin', 'install', 'kb@x-kb', '--scope', scope], cwd: targetRepo },
     };
     if (refresh) {
       return [
@@ -97,23 +105,24 @@ export function hostSteps(host, xkbHome, targetRepo, refresh = false) {
     }
     return [
       {
-        title: 'Claude Code：注册 extension marketplace（已存在则跳过）',
-        cmd: { bin: 'claude', args: ['plugin', 'marketplace', 'add', ext, '--scope', 'project'], cwd: targetRepo },
+        title: `Claude Code：注册 extension marketplace（${scope}，已存在则跳过）`,
+        cmd: { bin: 'claude', args: ['plugin', 'marketplace', 'add', ext, '--scope', scope], cwd: targetRepo },
         allowFail: true,
       },
       install,
     ];
   }
   if (host === 'pi') {
+    const localFlag = scope === 'user' ? [] : ['-l']; // pi 全局 = 无 -l；项目级 = -l
     const install = {
-      title: 'Pi：安装项目级 extension',
-      cmd: { bin: 'pi', args: ['install', ext, '-l'], cwd: targetRepo },
+      title: `Pi：安装${lvl} extension`,
+      cmd: { bin: 'pi', args: ['install', ext, ...localFlag], cwd: targetRepo },
     };
     if (refresh) {
       return [
         {
           title: 'Pi：remove 旧 extension 清缓存拷贝（未装则良性失败）',
-          cmd: { bin: 'pi', args: ['remove', ext, '-l'], cwd: targetRepo },
+          cmd: { bin: 'pi', args: ['remove', ext, ...localFlag], cwd: targetRepo },
           allowFail: true,
         },
         install,
@@ -121,6 +130,21 @@ export function hostSteps(host, xkbHome, targetRepo, refresh = false) {
     }
     return [install];
   }
+  throw new Error(`未知宿主：${host}`);
+}
+
+/**
+ * 某宿主的**会话级加载**命令（`--dev` 用，不持久、不碰 marketplace，零全局污染）。
+ * 拿去测 worktree/dev 版 extension：claude `--plugin-dir`、pi `-e` 都是会话内加载。
+ *
+ * @param {string} host
+ * @param {string} xkbHome
+ * @returns {{bin:string, args:string[]}}
+ */
+export function devCommand(host, xkbHome) {
+  const ext = join(xkbHome, 'extension');
+  if (host === 'claude') return { bin: 'claude', args: ['--plugin-dir', ext] };
+  if (host === 'pi') return { bin: 'pi', args: ['-e', join(ext, 'pi', 'index.mjs')] };
   throw new Error(`未知宿主：${host}`);
 }
 
@@ -148,17 +172,22 @@ export function resolveTopologyTarget(targetRepo, xKbDir) {
  * @param {string} o.targetRepo
  * @param {Array<{host:string, present:boolean}>} o.hosts - 想装的宿主 + 是否在 PATH
  * @param {{dest:string, exists:boolean}} o.topology
+ * @param {'project'|'user'} [o.scope='project'] - 持久装范围
  * @param {boolean} [o.refresh=false] - 强刷宿主缓存
+ * @param {boolean} [o.dev=false] - 会话级加载模式：仍建 topology+validate，但不持久装，改吐 dev 命令
  * @returns {Array<object>} 步骤列表
  *
  * 顺序刻意为 topology → validate → 宿主：validate 只读、能在触碰宿主配置前
  * 早失败于坏 extends。topology 已存在则保留不覆盖；缺失才 copy example（extends → ${X_KB_HOME}）。
+ * `--dev` 下宿主步骤换成会话级加载命令（`kind:'dev'`，只打印不执行）。
  * **不含 enable**：example 已同带 `cli.enable:true`，新建即开；对既存 topology 自动 enable
  * 会覆盖用户可能刻意的 disable，故留给手动 `x-kb enable`。
  * **不含全局入口 skill**：另走 `bin/setup-skills.mjs`，与本脚本分离。
  */
 export function buildPlan(o) {
+  const scope = o.scope ?? 'project';
   const refresh = o.refresh ?? false;
+  const dev = o.dev ?? false;
   const steps = [];
 
   steps.push({
@@ -181,7 +210,11 @@ export function buildPlan(o) {
       steps.push({ kind: 'note', title: `跳过 ${h.host}：本机未找到 \`${h.host}\` CLI` });
       continue;
     }
-    steps.push(...hostSteps(h.host, o.xkbHome, o.targetRepo, refresh));
+    if (dev) {
+      steps.push({ kind: 'dev', title: `${h.host}：会话级加载（不持久、不碰 marketplace）—— 运行它启动 dev 会话`, cmd: devCommand(h.host, o.xkbHome) });
+    } else {
+      steps.push(...hostSteps(h.host, o.xkbHome, o.targetRepo, scope, refresh));
+    }
   }
 
   return steps;
@@ -266,6 +299,12 @@ function execCmd(step, { dryRun }) {
   return true;
 }
 
+/** 打印 dev 步骤：只回显会话级加载命令，从不代跑（交给用户去起会话）。 */
+function execDev(step) {
+  console.log(`  ▸ ${step.title}`);
+  console.log(`      $ ${renderCmd(step.cmd)}`);
+}
+
 /**
  * 按序执行计划。任一 must-succeed 步骤失败即停并返回 false。
  *
@@ -277,6 +316,7 @@ export function executePlan(steps, opts) {
   for (const step of steps) {
     let ok = true;
     if (step.kind === 'note') console.log(`  ↷ ${step.title}`);
+    else if (step.kind === 'dev') execDev(step);
     else if (step.kind === 'topology') ok = execTopology(step, opts);
     else ok = execCmd(step, opts);
     if (!ok) return false;
@@ -292,16 +332,21 @@ export function executePlan(steps, opts) {
  * 解析 argv（去掉 node 与脚本本身后的部分）。
  *
  * @param {string[]} argv
- * @returns {{target?:string, dryRun:boolean, host:string, refresh:boolean, help:boolean, error?:string}}
+ * @returns {{target?:string, dryRun:boolean, host:string, scope:'project'|'user', refresh:boolean, dev:boolean, help:boolean, error?:string}}
  */
 export function parseArgs(argv) {
-  const out = { dryRun: false, host: 'all', refresh: false, help: false };
+  const out = { dryRun: false, host: 'all', scope: 'project', refresh: false, dev: false, help: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '-h' || a === '--help') out.help = true;
     else if (a === '-n' || a === '--dry-run') out.dryRun = true;
     else if (a === '-r' || a === '--refresh') out.refresh = true;
-    else if (a === '-H' || a === '--host') {
+    else if (a === '--dev') out.dev = true;
+    else if (a === '-s' || a === '--scope') {
+      const v = argv[++i];
+      if (!['project', 'user'].includes(v)) return { ...out, error: `--scope 取值须为 project|user，收到：${v}` };
+      out.scope = v;
+    } else if (a === '-H' || a === '--host') {
       const v = argv[++i];
       if (!['all', 'claude', 'pi', 'none'].includes(v)) return { ...out, error: `--host 取值须为 all|claude|pi|none，收到：${v}` };
       out.host = v;
@@ -333,13 +378,21 @@ function main() {
     targetRepo,
     hosts,
     topology: { dest: topoDest, exists: existsSync(topoDest) },
+    scope: opts.scope,
     refresh: opts.refresh,
+    dev: opts.dev,
   });
 
-  console.log(`x-kb setup:extension${opts.dryRun ? '（dry-run，不落地）' : ''}${opts.refresh ? '（refresh，强刷缓存）' : ''}`);
+  const tag = [
+    opts.dryRun && '（dry-run，不落地）',
+    opts.dev && '（dev，会话级加载）',
+    opts.refresh && !opts.dev && '（refresh，强刷缓存）',
+  ].filter(Boolean).join('');
+  console.log(`x-kb setup:extension${tag}`);
   console.log(`  x-kb 安装根 : ${XKB_HOME}`);
   console.log(`  目标仓      : ${targetRepo}`);
   console.log(`  宿主        : ${hosts.map((h) => `${h.host}${h.present ? '✓' : '✗'}`).join('  ') || '（none）'}`);
+  if (!opts.dev) console.log(`  范围        : ${opts.scope}${opts.scope === 'user' ? '（全局·一次覆盖所有仓/worktree）' : '（本仓）'}`);
   console.log('');
 
   const ok = executePlan(steps, { dryRun: opts.dryRun });
@@ -347,6 +400,7 @@ function main() {
   if (!ok) { console.error('✗ 安装中止：上面有步骤失败。修复后可重跑（脚本幂等，已装步骤自动跳过或良性失败）。'); process.exit(1); }
 
   if (opts.dryRun) console.log('✓ dry-run 完成：以上为将执行的计划，未改动任何文件或宿主。');
+  else if (opts.dev) console.log('✓ dev 计划就绪：topology 已建；运行上面的会话级命令即用 dev 版 extension（会话内·不持久·不碰 marketplace，零全局污染）。');
   else console.log('✓ 接入完成。新开一个宿主会话即可看到 SessionStart / context 注入的候选场景菜单。');
 }
 
