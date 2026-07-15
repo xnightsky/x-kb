@@ -55,6 +55,16 @@ try {
   ok('kb-cli validate exit 0');
 } catch (e) { bad('validate cli', e); }
 
+// 1b. 未知子命令 → 回正引导（防契约漂移螺旋：猜 query/run/get/step 等都撞这里被拽回 scenario --json）
+try {
+  const r = runCli(['bogus-verb']);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /未知子命令/);
+  assert.match(r.stderr, /scenario <id> --json/);
+  assert.match(r.stderr, /next_action/);
+  ok('未知子命令回正引导 scenario --json + next_action');
+} catch (e) { bad('未知子命令回正引导', e); }
+
 // 2. validate --json
 try {
   const r = runCli(['validate', '--json']);

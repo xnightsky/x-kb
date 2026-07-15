@@ -135,4 +135,5 @@ if (cmd === 'trace-on' || cmd === 'trace-off') {
 }
 
 console.error(`[x-kb] 未知子命令: ${cmd}；可用: validate / flow / chains / chain / node / scenarios / scenario / run-node / attention / skills / enable / disable / trace-on / trace-off`);
+console.error('提示：知识召回请先运行 `x-kb scenario <id> --json`，再原样执行返回的 next_action（不要猜动词）。');
 process.exit(1);

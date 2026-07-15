@@ -64,6 +64,14 @@ test('skills get core 吐正文含锚点、不含 frontmatter', () => {
   assert.doesNotMatch(r.stdout, /^name:\s*core/m); // frontmatter 已剥离
 });
 
+test('skills get core 不注入 dev 相对路径 node cli/kb-cli.mjs（消费方照抄会 Cannot find module）', () => {
+  const r = runCli(['skills', 'get', 'core']);
+  assert.equal(r.status, 0);
+  // bootstrap 注入的是同一份 core：消费方 cwd 下没有 cli/kb-cli.mjs，给了它就会被逐字照抄并报错
+  assert.doesNotMatch(r.stdout, /node cli\/kb-cli\.mjs/);
+  assert.match(r.stdout, /x-kb <动词>/); // 只披露全局 binary 形式
+});
+
 test('skills get core 披露执行连续性与场景消费闭环', () => {
   const r = runCli(['skills', 'get', 'core']);
   assert.equal(r.status, 0);
