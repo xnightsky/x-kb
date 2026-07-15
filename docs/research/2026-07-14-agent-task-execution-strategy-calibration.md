@@ -7,6 +7,8 @@ scope: 校准 AI coding 任务的执行策略分级，以及 inline、任务队�
 related:
   - ../architecture/injection-contract.md
   - ../design/2026-07-14-cli-sourced-bootstrap-injection.md
+  - ../design/2026-07-15-scenario-consume-form.md
+  - ./2026-07-15-forced-continuation-vs-reminding.md
   - instruction-decay-reinjection.md
   - ephemeral-state.md
 ---
@@ -203,7 +205,7 @@ tracked → resumable
 1. **“三个动作就必须 todo”不成立。** 三个紧密耦合且可立即完成的机械动作可能没有独立跟踪价值；该阈值只能降低模型犹豫，不能替代语义判断。
 2. **“运行很久就是 long”不成立。** 一个后台构建可能耗时很久，但 Agent 只需要一个 durable job handle；一个几分钟内完成的高风险操作反而可能需要审批和恢复。
 3. **“多跳 flow 就是 resumable”不成立。** KB 多跳描述的是知识消费拓扑；如果当前上下文能连续消费完，它仍可是 `inline + recall: flow`。
-4. **“有 hook 就能自动续跑”不成立。** 当前 x-kb hook 契约只负责投递，并要求不破坏宿主 loop；是否开始下一轮由宿主 continuation 能力决定。
+4. **“有 hook 就能自动续跑”不成立。** 当前 x-kb hook 契约只负责投递，并要求不破坏宿主 loop；是否开始下一轮由宿主 continuation 能力决定。宿主 continuation 能力已核实存在（Claude Code Stop `decision:block`、pi `sendMessage(deliverAs:"followUp")`→`agent.continue()`），但两者都无法替模型发起 tool call，故仍是「续命+重注」而非「保证 pump」——设计见 [scenario-consume-form](../design/2026-07-15-scenario-consume-form.md)。
 5. **“复杂任务应默认多 Agent”不成立。** 多 Agent 带来协调、成本和状态一致性负担；只有子任务足够独立、工具/上下文隔离收益明确时，才考虑 `topology: parallel`。
 
 ## 推断
@@ -334,6 +336,7 @@ claude -p \
 | N5 | Pi 恢复边界 | `NOT STARTED` | `agent_end` 记账后，下一次 `context` 注入与无 continuation 降级的真实验证 | 裸 Pi 中断/恢复样本有明确证据，不依赖 todo 伪装恢复能力 |
 | N6 | 最小 `kb_ref` 约定 | `NOT STARTED` | Task metadata、Pi todo 描述和有序清单如何只携带引用、不复制状态 | 三种 carrier 使用同一最小引用语义，删除 carrier 后不损坏权威事实 |
 | N7 | Claude 可信启动载体 | `NOT STARTED` | Claude Code 中比 SessionStart additionalContext 更可信、仍可由插件独立发布的指令载体与安全边界 | 无用户级 skill 时至少两个样本直接 scenario；若宿主无此能力，则正式降格为 best-effort disclosure |
+| N8 | 消费形态选择 + flow 托管力度 | `NOT STARTED` | 场景多节点链「一把给/流式给」形态选择权归属；flow 结束时 A(提示)/B(强制续跑) 力度定档，跨 CC/pi 统一表达 | 接口或消费侧择一落地形态选择；托管力度定档（batch 不托管、C auto-next 出局）。设计见 [scenario-consume-form](../design/2026-07-15-scenario-consume-form.md) |
 
 ### 决策记录
 

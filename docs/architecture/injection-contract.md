@@ -48,7 +48,7 @@ status: active
 
 进程内 extension（`extension/pi/index.mjs`），`pi.on(event, handler)`。**校准依据：本机 `@earendil-works/pi-coding-agent@0.80.6` 的 `dist/core/extensions/types.d.ts`、`package-manager.js` 与 `resource-loader.js`（S1 真身）**——非 DeepWiki 摘要（S2，实测其事件 registry 不全、误导）。
 
-`*` = 带 Result 类型（可 influence/改）。**全事件里只有 `context` 能注入 messages**（`ContextEventResult.messages`）；`session_start`/`agent_end` 无 Result，只能观测不能注。
+`*` = 带 Result 类型（可 influence/改）。**全事件里只有 `context` 能注入 messages**（`ContextEventResult.messages`）；`session_start`/`agent_end` 无 Result，不能靠返回值注 messages（但 `agent_end` 仍可命令式调 `ExtensionActions.sendMessage(deliverAs:"followUp")` 入队续跑，非纯观测——见下「已知分歧」）。
 
 | 组 | pi 事件 | 何时 fire | 能注入/改？ | x-kb 用途 |
 | --- | --- | --- | --- | --- |
@@ -153,7 +153,7 @@ pi 的 slash 命令有三个来源（`SlashCommandSource = "extension" | "prompt
 ## 已知分歧 & 演进
 
 - **staleness 默认开关不对称**：CC 侧 `Stop` staleness 受 `KB_DEBT_EMIT` 闸门、**默认关**；pi 侧 `context` staleness `evaluateKbDebt` 命中即注、**默认开**（arm 后越阈）。本次不动，记此差异。
-- **pi 无 `nudge` / flow-gate**：pi 无 `Stop` 停滞催办、无 `PreToolUse` 硬闸等价物。停滞催办可挂 `agent_end`、硬闸可挂 `tool_call`*（有 Result 可拦），均属后续增量。
+- **pi 无 `nudge` / flow-gate（指当前 adapter 未实现，非能力缺失）**：x-kb pi adapter 目前不发停滞催办、无硬闸。**能力上 pi 具备**：硬闸可挂 `tool_call`*（`ToolCallEventResult.block`）；停滞催办 / 强制续跑可从 `agent_end`（更准是 `agent_settled`，续跑后才 fire）命令式调 `ExtensionActions.sendMessage(deliverAs:"followUp")` → pi `agent.continue()` 起新一轮（S1：`dist/core/extensions/types.d.ts@0.80.7`；runtime `_handlePostAgentRun`→`agent.continue()` 经 deepwiki 佐证）。但两宿主都无法替模型发起 tool call，续跑仍是「续命+重注」非「保证 pump」——力度取舍见 [scenario-consume-form](../design/2026-07-15-scenario-consume-form.md)。均属后续增量。
 - **Pi skill 发现已核实，不是根治点**：0.80.6 的 package manager 会同时自动发现 `~/.pi/agent/skills` 与用户级 `~/.agents/skills`，resource loader 还会按真实路径去重。x-kb 入口已安装到 `~/.agents/skills` 时，再用 `resources_discover` 返回同一路径没有新增语义；行为回放也证明“skill 已可见”不等于弱模型会加载。根治切口应放在 `scenario --json` 的确定性 `next_action` 与 flow dispatch，而不是复制或重复挂载 skill。
 - **pi slash command 已补（本次）**：pi 发 `/kb-status`（`flow list --mine`）+ `/kb-on|off|trace-on|trace-off`，全走 `extension`（`registerCommand`）；配套新增 CLI `flow list --mine` 与 `session_start` 注 `KB_FLOW_SESSION=pi-<sid>` 做 pi 会话隔离。`prompt` 源仍留作演进，skill 走 Pi 原生共享发现。
 
