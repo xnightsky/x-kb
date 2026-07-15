@@ -16,10 +16,23 @@
 ## 安装
 
 ```bash
-pnpm run skills:install
+pnpm setup:skills -g                 # global × [agents, claude-code]
+pnpm setup:skills -g -a claude-code  # global，只 Claude Code
+pnpm setup:skills -p ../repo         # project：装进某个仓的 skill 根
+pnpm setup:skills -g --dry-run       # 只看计划
 ```
 
-遍历 `skills-def/cli/` 下每个含 `SKILLS.md` 的子目录，拷贝到 `~/.claude/skills/<name>/` 与 `~/.agents/skills/<name>/`（覆盖旧产物，`SKILLS.md`→`SKILL.md`）。纯 Node、跨平台、零依赖。
+遍历 `skills-def/cli/` 下每个含 `SKILLS.md` 的子目录，按选定 **agent × scope** 拷贝到对应 skill 根（覆盖旧产物，`SKILLS.md`→`SKILL.md`）。纯 Node、跨平台、零依赖。
+
+**agent 维度**（对齐 `npx skills` 词汇，`-a` 多选、`'*'`=全部）：
+
+| id | project 根 | global 根 | 谁读 |
+| --- | --- | --- | --- |
+| `agents`（默认） | `.agents/skills` | `~/.agents/skills` | 通用（Pi 实测＋遵守 `.agents` 协议者） |
+| `claude-code`（默认） | `.claude/skills` | `~/.claude/skills` | Claude Code 专属 |
+| `pi` | `.pi/skills` | `~/.pi/agent/skills` | Pi 私有（可选；`agents` 已覆盖 Pi 发现） |
+
+**scope 维度**（`-g`/`-p` 二选一，**必选、无默认** —— 强制显式决策，避免误装到非预期层）：`-g/--global` 装 agent 的 HOME 根 / `-p/--project` 装 `<目标仓>/…`（目标仓默认 cwd）。agent 默认 `agents claude-code`（`~/.agents/skills` + `~/.claude/skills`），故 `-g` 即等于历史两根，零回归。
 
 **前置**：`x-kb` bin 已全局可用（`npm link` 或全局安装）——入口 skill 的 guard 与指路都靠它。
 

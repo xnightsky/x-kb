@@ -1,0 +1,298 @@
+#!/usr/bin/env node
+/**
+ * @file setup-extension.test.mjs — bin/setup-extension 纯逻辑 + dry-run 端到端确定性测试
+ * @module x-kb/tests/setup-extension
+ *
+ * 用法: node tests/setup-extension.test.mjs  （或 pnpm run test:setup-extension）
+ *
+ * 不真装宿主：dry-run 断言「计划正确、绝对路径正确、零副作用」；
+ * topology 改写走纯函数 + 一次真写（隔离 temp 仓）。
+ */
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  XKB_HOME,
+  bootstrapTopologyContent,
+  buildPlan,
+  hasCommand,
+  hostSteps,
+  parseArgs,
+  renderCmd,
+  resolveTopologyTarget,
+} from '../bin/setup-extension.mjs';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const kbRoot = resolve(__dirname, '..');
+const script = join(kbRoot, 'bin', 'setup-extension.mjs');
+
+// 会话环境可能带 X_KB_DIR（消费方约定）。topology 落盘断言须与之解耦，
+// 用清掉 X_KB_DIR 的 env 测「默认落仓根」，另用显式 env 测「X_KB_DIR 被尊重」。
+const cleanEnv = { ...process.env };
+delete cleanEnv.X_KB_DIR;
+
+let pass = 0;
+let fail = 0;
+const test = (n, fn) => {
+  try {
+    fn();
+    pass++;
+    console.log(`OK   ${n}`);
+  } catch (e) {
+    fail++;
+    console.log(`FAIL ${n}: ${e.message}`);
+  }
+};
+
+// ---- bootstrapTopologyContent ----
+test('extends 相对路径改写为 ${X_KB_HOME}（跨仓可移植）', () => {
+  const out = bootstrapTopologyContent('extends: .kb-topology.base.yaml\ncli:\n  enable: true\n');
+  assert.match(out, /^extends: \$\{X_KB_HOME\}\/\.kb-topology\.base\.yaml$/m);
+  assert.doesNotMatch(out, /^extends: \.kb-topology\.base\.yaml$/m);
+});
+
+test('bootstrap 改写不动 extends 之外的行', () => {
+  const src = 'extends: .kb-topology.base.yaml\ncli:\n  enable: true\n';
+  const out = bootstrapTopologyContent(src);
+  assert.ok(out.includes('cli:\n  enable: true\n'));
+});
+
+test('真实 example 被改写为 ${X_KB_HOME} 且仍含 base 引用', () => {
+  const example = readFileSync(join(kbRoot, '.kb-topology.example.yaml'), 'utf-8');
+  const out = bootstrapTopologyContent(example);
+  assert.match(out, /extends: \$\{X_KB_HOME\}\/\.kb-topology\.base\.yaml/);
+});
+
+// ---- resolveTopologyTarget ----
+test('无 X_KB_DIR → 目标仓根 .kb-topology.yaml', () => {
+  assert.equal(resolveTopologyTarget('/repo', undefined), join('/repo', '.kb-topology.yaml'));
+  assert.equal(resolveTopologyTarget('/repo', ''), join('/repo', '.kb-topology.yaml'));
+});
+
+test('X_KB_DIR 相对 → 按目标仓解析；绝对 → 原样', () => {
+  assert.equal(resolveTopologyTarget('/repo', '.tmp/.x-kb'), join('/repo/.tmp/.x-kb', '.kb-topology.yaml'));
+  assert.equal(resolveTopologyTarget('/repo', '/abs/x-kb'), join('/abs/x-kb', '.kb-topology.yaml'));
+});
+
+// ---- hostSteps：绝对路径、免 cd 舞 ----
+test('claude 步骤用绝对 <home>/extension 且 cwd=目标仓', () => {
+  const steps = hostSteps('claude', '/opt/x-kb', '/work/target');
+  const add = steps.find((s) => s.cmd.args.includes('add'));
+  assert.ok(add.cmd.args.includes(join('/opt/x-kb', 'extension')));
+  assert.equal(add.cmd.cwd, '/work/target');
+  assert.equal(add.allowFail, true, 'marketplace add 已存在应良性失败');
+  const install = steps.find((s) => s.cmd.args.includes('install'));
+  assert.ok(install.cmd.args.includes('kb@x-kb'));
+  assert.ok(!install.allowFail, 'install 必须成功');
+});
+
+test('pi 步骤 = install <home>/extension -l，cwd=目标仓', () => {
+  const steps = hostSteps('pi', '/opt/x-kb', '/work/target');
+  assert.equal(steps.length, 1);
+  assert.deepEqual(steps[0].cmd.args, ['install', join('/opt/x-kb', 'extension'), '-l']);
+  assert.equal(steps[0].cmd.cwd, '/work/target');
+});
+
+// ---- hostSteps --refresh：先 busting 缓存再 install ----
+test('claude --refresh：首步 disable(allowFail) → install，不再 marketplace add', () => {
+  const steps = hostSteps('claude', '/opt/x-kb', '/work/target', true);
+  assert.equal(steps.length, 2);
+  assert.ok(steps[0].cmd.args.includes('disable'), '首步应 disable busting 缓存');
+  assert.equal(steps[0].allowFail, true, 'disable 未装应良性失败');
+  assert.ok(!steps.some((s) => s.cmd.args.includes('add')), 'refresh 不再 marketplace add');
+  const install = steps.find((s) => s.cmd.args.includes('install'));
+  assert.ok(install && !install.allowFail, 'install 必须成功');
+});
+
+test('pi --refresh：首步 remove(allowFail) → install', () => {
+  const steps = hostSteps('pi', '/opt/x-kb', '/work/target', true);
+  assert.equal(steps.length, 2);
+  assert.ok(steps[0].cmd.args.includes('remove'), '首步应 remove 清缓存拷贝');
+  assert.equal(steps[0].allowFail, true, 'remove 未装应良性失败');
+  assert.deepEqual(steps[1].cmd.args, ['install', join('/opt/x-kb', 'extension'), '-l']);
+});
+
+// ---- buildPlan：编排顺序与开关 ----
+const basePlanOpts = {
+  xkbHome: '/opt/x-kb',
+  targetRepo: '/work/target',
+  hosts: [{ host: 'claude', present: true }, { host: 'pi', present: false }],
+  topology: { dest: '/work/target/.kb-topology.yaml', exists: false },
+};
+
+test('计划：topology → validate → 宿主，缺失宿主降为 note，不含 skill/enable', () => {
+  const steps = buildPlan(basePlanOpts);
+  // 越权项已剔除：无全局 skill、无 enable
+  assert.ok(!steps.some((s) => /全局入口 skill/.test(s.title)), '不应含全局 skill 步骤');
+  const cliArgs = steps.filter((s) => s.cmd && /kb-cli\.mjs$/.test(s.cmd.args[0] ?? '')).flatMap((s) => s.cmd.args);
+  assert.ok(cliArgs.includes('validate'));
+  assert.ok(!cliArgs.includes('enable'), '不应自动 enable（尊重用户既有总闸）');
+  // 顺序：topology 在 validate 之前
+  const iTopo = steps.findIndex((s) => s.kind === 'topology');
+  const iVal = steps.findIndex((s) => s.cmd && s.cmd.args.includes('validate'));
+  assert.ok(iTopo >= 0 && iVal > iTopo, 'topology 应先于 validate');
+  // claude 装、pi 缺失 → note
+  assert.ok(steps.some((s) => s.cmd && s.cmd.bin === 'claude'));
+  assert.ok(steps.some((s) => s.kind === 'note' && /pi/.test(s.title)));
+});
+
+test('topology 已存在 → skip 标记，不写', () => {
+  const steps = buildPlan({ ...basePlanOpts, topology: { dest: '/x/.kb-topology.yaml', exists: true } });
+  const topo = steps.find((s) => s.kind === 'topology');
+  assert.equal(topo.skip, true);
+  assert.match(topo.title, /已存在.*保留不覆盖/);
+});
+
+test('buildPlan refresh=true：宿主步骤走 busting-缓存 变体（claude 首步 disable）', () => {
+  const steps = buildPlan({ ...basePlanOpts, refresh: true });
+  assert.ok(steps.some((s) => s.cmd && s.cmd.args.includes('disable')), 'refresh 应注入 disable 步骤');
+  assert.ok(!steps.some((s) => s.cmd && s.cmd.args.includes('add')), 'refresh 不再 marketplace add');
+});
+
+// ---- parseArgs ----
+test('parseArgs 默认全开，target 可选', () => {
+  const o = parseArgs([]);
+  assert.deepEqual(
+    { dryRun: o.dryRun, host: o.host, refresh: o.refresh, target: o.target },
+    { dryRun: false, host: 'all', refresh: false, target: undefined },
+  );
+});
+
+test('parseArgs 位置参数 + 长开关', () => {
+  const o = parseArgs(['../target', '--dry-run', '--host', 'pi', '--refresh']);
+  assert.equal(o.target, '../target');
+  assert.equal(o.dryRun, true);
+  assert.equal(o.host, 'pi');
+  assert.equal(o.refresh, true);
+});
+
+test('parseArgs 短参数 -n / -H / -r 等价长参数', () => {
+  const o = parseArgs(['-n', '-H', 'claude', '-r']);
+  assert.equal(o.dryRun, true);
+  assert.equal(o.host, 'claude');
+  assert.equal(o.refresh, true);
+});
+
+test('parseArgs 非法 --host / 未知选项 → error', () => {
+  assert.match(parseArgs(['--host', 'zsh']).error, /--host/);
+  assert.match(parseArgs(['--nope']).error, /未知选项/);
+});
+
+// ---- renderCmd ----
+test('renderCmd：execPath 显示为 node，含空格加引号', () => {
+  const s = renderCmd({ bin: process.execPath, args: [join(XKB_HOME, 'cli', 'kb-cli.mjs'), 'validate'] });
+  assert.match(s, /^node /);
+  assert.equal(renderCmd({ bin: 'pi', args: ['install', '/a b/extension', '-l'] }), 'pi install "/a b/extension" -l');
+});
+
+// ---- hasCommand ----
+test('hasCommand：绝对不存在的命令 → false', () => {
+  assert.equal(hasCommand('definitely-not-a-real-cli-xyz-000'), false);
+});
+
+// ---- dry-run 端到端：零副作用 ----
+test('dry-run：不建 topology、不调宿主、退出 0，且打印绝对 extension 路径', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kb-setup-dry-'));
+  try {
+    const r = spawnSync(process.execPath, [script, dir, '--dry-run', '--host', 'claude'], { encoding: 'utf-8', env: cleanEnv });
+    assert.equal(r.status, 0, r.stderr);
+    // 零副作用：目标仓没有被写入 topology
+    assert.equal(existsSync(join(dir, '.kb-topology.yaml')), false);
+    assert.equal(readdirSync(dir).length, 0);
+    // 计划里出现绝对 extension 路径（免 cd 舞的核心）
+    assert.ok(r.stdout.includes(join(XKB_HOME, 'extension')), 'dry-run 应打印绝对 extension 路径');
+    assert.match(r.stdout, /dry-run/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('dry-run：--host none 时不产出任何宿主命令', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kb-setup-dry-'));
+  try {
+    const r = spawnSync(process.execPath, [script, dir, '--dry-run', '--host', 'none'], { encoding: 'utf-8', env: cleanEnv });
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(!r.stdout.includes('plugin install'));
+    assert.ok(!/\bpi install\b/.test(r.stdout));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('dry-run --refresh：计划出现 disable busting 缓存，且零副作用', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kb-setup-dry-'));
+  try {
+    const r = spawnSync(process.execPath, [script, dir, '--dry-run', '--host', 'claude', '--refresh'], { encoding: 'utf-8', env: cleanEnv });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /plugin disable kb@x-kb/);
+    assert.match(r.stdout, /refresh/);
+    assert.equal(readdirSync(dir).length, 0, '零副作用');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('--help → exit 0，打印用法与 --refresh', () => {
+  const r = spawnSync(process.execPath, [script, '--help'], { encoding: 'utf-8' });
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /用法:/);
+  assert.match(r.stdout, /--refresh/);
+});
+
+// ---- 真写 topology：隔离 temp 仓，走完整 topology + validate ----
+test('真跑 --host none：创建 topology（extends ${X_KB_HOME}）并通过 validate', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kb-setup-real-'));
+  try {
+    spawnSync('git', ['init', '-q'], { cwd: dir });
+    const r = spawnSync(
+      process.execPath,
+      [script, dir, '--host', 'none'],
+      { encoding: 'utf-8', env: cleanEnv },
+    );
+    assert.equal(r.status, 0, r.stderr);
+    const topo = join(dir, '.kb-topology.yaml');
+    assert.ok(existsSync(topo), 'topology 应被创建');
+    assert.match(readFileSync(topo, 'utf-8'), /extends: \$\{X_KB_HOME\}\/\.kb-topology\.base\.yaml/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('X_KB_DIR 被尊重：topology 落到 <目标仓>/<X_KB_DIR>/ 而非仓根', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kb-setup-xdir-'));
+  try {
+    spawnSync('git', ['init', '-q'], { cwd: dir });
+    const r = spawnSync(
+      process.execPath,
+      [script, dir, '--host', 'none'],
+      { encoding: 'utf-8', env: { ...cleanEnv, X_KB_DIR: '.tmp/.x-kb' } },
+    );
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(existsSync(join(dir, '.kb-topology.yaml')), false, '不应落在仓根');
+    assert.ok(existsSync(join(dir, '.tmp', '.x-kb', '.kb-topology.yaml')), '应落在 X_KB_DIR 下');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('二次运行：topology 已存在则保留不覆盖（幂等）', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kb-setup-idem-'));
+  try {
+    spawnSync('git', ['init', '-q'], { cwd: dir });
+    const run = () => spawnSync(process.execPath, [script, dir, '--host', 'none'], { encoding: 'utf-8', env: cleanEnv });
+    run();
+    const r2 = run();
+    assert.equal(r2.status, 0, r2.stderr);
+    assert.match(r2.stdout, /已存在.*保留不覆盖/);
+    // 没有生成 .bak（未覆盖）
+    assert.equal(readdirSync(dir).filter((n) => n.includes('.bak-')).length, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail === 0 ? 0 : 1);

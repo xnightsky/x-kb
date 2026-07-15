@@ -25,14 +25,16 @@ extension/
 
 ## 安装 / 卸载
 
-`.claude/settings.json` 与 `.pi/settings.json` 都是 **gitignored**（per-machine），所以两侧都是**每台机装一次**（项目级、不入 git）；推荐统一由 `bin/setup-skills.*` 跑。
+`.claude/settings.json` 与 `.pi/settings.json` 都是 **gitignored**（per-machine），所以两侧都是**每台机装一次**（项目级、不入 git）。
+
+**推荐一键装**：`node /path/to/x-kb/bin/setup-extension.mjs`（自知 x-kb 根、自动拼绝对 `extension` 路径、探测 `claude`/`pi`、缺失即跳过，并创建/校验 per-repo topology；选项见 `--help`）。下面是它内部对应的手工命令，排障或只想单跑某一步时参考。
 
 ### Claude Code（CC 插件，需 `claude` CLI）
 
 > `./extension` 仅在 **CWD = x-kb 仓根**时成立（`--scope project` 绑当前目录）。装进**别的仓**：先 `cd /path/to/x-kb && XKB=$(pwd)`，再 `cd 目标仓`，把 `./extension` 换成 `"$XKB/extension"`。
 
 ```bash
-# 装（项目级；setup-skills 在 x-kb 仓根已自动做这步）
+# 装（项目级；setup-extension 在 x-kb 仓根已自动做这步）
 claude plugin marketplace add ./extension --scope project     # 别的仓：改用 "$XKB/extension"
 claude plugin install kb@x-kb --scope project
 

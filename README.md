@@ -354,7 +354,7 @@ x-kb/                                    # 仓库根（package.json bin: x-kb �
 ├── skills-def/                          # skill 源码：两组，不同安装方式（各见 INSTALL.md）
 │   ├── cli/                             # 消费侧入口 skill：装宿主·描述触发·跨仓可见（SKILLS.md 源→SKILL.md 产物）
 │   │   ├── x-kb/SKILLS.md               # 触发+指路:跑 `x-kb skills get core` 照做;未接 x-kb 的仓自熄火
-│   │   └── INSTALL.md                   # 方式 A:`pnpm run skills:install` → ~/.claude/skills + ~/.agents/skills
+│   │   └── INSTALL.md                   # 方式 A:`pnpm setup:skills -g|-p` → agent 的 skill 根(scope 必选;-a 默认 .agents+.claude·多选)
 │   └── skills/                          # kb-* 领域 prompt skill（经路由就地消费，不装宿主，纯 Markdown）
 │       ├── kb-routing/SKILLS.md         # 默认入口:多级决策树+再入环+强提示词+handoff
 │       ├── kb-recall/SKILLS.md          # 内部知识召回(只读)               子模式 ×4
