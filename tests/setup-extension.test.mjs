@@ -132,9 +132,15 @@ test('pi scope=user：install 无 -l（全局）', () => {
 });
 
 // ---- devCommand：会话级加载 ----
-test('devCommand：claude → --plugin-dir <ext>，pi → -e <ext>/pi/index.mjs', () => {
-  assert.deepEqual(devCommand('claude', '/opt/x-kb'), { bin: 'claude', args: ['--plugin-dir', join('/opt/x-kb', 'extension')] });
-  assert.deepEqual(devCommand('pi', '/opt/x-kb'), { bin: 'pi', args: ['-e', join('/opt/x-kb', 'extension', 'pi', 'index.mjs')] });
+test('devCommand：claude/pi 会话命令带 env KB_CLI_PATH=<xkbHome>/cli/kb-cli.mjs（重定向 dev CLI）', () => {
+  assert.deepEqual(devCommand('claude', '/opt/x-kb'), {
+    bin: 'claude', args: ['--plugin-dir', join('/opt/x-kb', 'extension')],
+    env: { KB_CLI_PATH: join('/opt/x-kb', 'cli', 'kb-cli.mjs') },
+  });
+  assert.deepEqual(devCommand('pi', '/opt/x-kb'), {
+    bin: 'pi', args: ['-e', join('/opt/x-kb', 'extension', 'pi', 'index.mjs')],
+    env: { KB_CLI_PATH: join('/opt/x-kb', 'cli', 'kb-cli.mjs') },
+  });
 });
 
 // ---- buildPlan：编排顺序与开关 ----
@@ -233,6 +239,11 @@ test('renderCmd：execPath 显示为 node，含空格加引号', () => {
   assert.equal(renderCmd({ bin: 'pi', args: ['install', '/a b/extension', '-l'] }), 'pi install "/a b/extension" -l');
 });
 
+test('renderCmd：cmd.env → 渲染成可复制的 KEY=val 前缀', () => {
+  const s = renderCmd({ bin: 'claude', args: ['--plugin-dir', '/x/extension'], env: { KB_CLI_PATH: '/x/cli/kb-cli.mjs' } });
+  assert.equal(s, 'KB_CLI_PATH=/x/cli/kb-cli.mjs claude --plugin-dir /x/extension');
+});
+
 // ---- hasCommand ----
 test('hasCommand：绝对不存在的命令 → false', () => {
   assert.equal(hasCommand('definitely-not-a-real-cli-xyz-000'), false);
@@ -300,6 +311,7 @@ test('dry-run --dev --host claude：吐 --plugin-dir 会话命令，不出现 ma
     const r = spawnSync(process.execPath, [script, dir, '--dry-run', '--dev', '--host', 'claude'], { encoding: 'utf-8', env: cleanEnv });
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /claude --plugin-dir/);
+    assert.match(r.stdout, /KB_CLI_PATH=\S*cli.kb-cli\.mjs claude --plugin-dir/, 'dev 命令带可复制 KB_CLI_PATH= 前缀');
     assert.ok(!/plugin install|marketplace add/.test(r.stdout), 'dev 不碰 marketplace/install');
     assert.match(r.stdout, /dev/);
     assert.equal(readdirSync(dir).length, 0, '零副作用');

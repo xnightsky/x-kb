@@ -143,8 +143,9 @@ export function hostSteps(host, xkbHome, targetRepo, scope = 'project', refresh 
  */
 export function devCommand(host, xkbHome) {
   const ext = join(xkbHome, 'extension');
-  if (host === 'claude') return { bin: 'claude', args: ['--plugin-dir', ext] };
-  if (host === 'pi') return { bin: 'pi', args: ['-e', join(ext, 'pi', 'index.mjs')] };
+  const env = { KB_CLI_PATH: join(xkbHome, 'cli', 'kb-cli.mjs') }; // 重定向模型敲的 x-kb 到 dev CLI
+  if (host === 'claude') return { bin: 'claude', args: ['--plugin-dir', ext], env };
+  if (host === 'pi') return { bin: 'pi', args: ['-e', join(ext, 'pi', 'index.mjs')], env };
   throw new Error(`未知宿主：${host}`);
 }
 
@@ -222,15 +223,18 @@ export function buildPlan(o) {
 
 /**
  * 把 cmd 渲染成可读命令行（dry-run 打印 / 报错回显用）。
- * process.execPath 统一显示为 node，避免刷屏绝对路径。
+ * process.execPath 统一显示为 node，避免刷屏绝对路径；cmd.env 渲染成可复制的 KEY=val 前缀。
  *
- * @param {{bin:string, args:string[], cwd?:string}} cmd
+ * @param {{bin:string, args:string[], cwd?:string, env?:Record<string,string>}} cmd
  * @returns {string}
  */
 export function renderCmd(cmd) {
+  const q = (p) => (/[\s"]/.test(p) ? JSON.stringify(p) : p);
   const bin = cmd.bin === process.execPath ? 'node' : cmd.bin;
-  const parts = [bin, ...cmd.args].map((p) => (/[\s"]/.test(p) ? JSON.stringify(p) : p));
-  return parts.join(' ');
+  const envPrefix = cmd.env
+    ? Object.entries(cmd.env).map(([k, v]) => `${k}=${q(v)}`).join(' ') + ' '
+    : '';
+  return envPrefix + [bin, ...cmd.args].map(q).join(' ');
 }
 
 // ---------------------------------------------------------------------------
