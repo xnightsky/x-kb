@@ -53,8 +53,8 @@ try {
   const result = loadTopology();
   assert.equal(result.ok, true, result.errors.join('; '));
   assert.equal(Object.keys(result.data.skills).length, 9);
-  assert.equal(Object.keys(result.data.cli.nodes).length, 12);
-  ok('loadTopology 默认回退加载 .kb-topology.example.yaml schema 通过（skills 9 配置层 + cli.nodes 12 节点层）');
+  assert.equal(Object.keys(result.data.cli.nodes).length, 13);
+  ok('loadTopology 默认回退加载 .kb-topology.example.yaml schema 通过（skills 9 配置层 + cli.nodes 13 节点层）');
 } catch (e) { bad('load repo topology', e); }
 
 // 2. parseTopology 便捷入口

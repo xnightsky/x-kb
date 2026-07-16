@@ -292,7 +292,7 @@ try {
 } catch (e) { bad('flow dispatch node action', e); }
 
 // 15. chains 默认输出含 13 链谱（base 12 显式 + example 1 条具名 doc-health-check 多跳链）、
-// 12 节点、L0 节。用临时目录隔离状态，确保无活跃实例影响输出。
+// 13 节点、L0 节。用临时目录隔离状态，确保无活跃实例影响输出。
 try {
   const dir = mkdtempSync(join(tmpdir(), 'kbflow-chains-' + Date.now() + '-'));
   const session = 'chainstest';
@@ -300,13 +300,13 @@ try {
   const r = spawnSync(process.execPath, [cli, 'chains'], { encoding: 'utf-8', env });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /链谱模板（13）/);
-  assert.match(r.stdout, /节点（12）/);
+  assert.match(r.stdout, /节点（13）/);
   assert.match(r.stdout, /L0 短路/);
   const catalog = buildChainsCatalog(parseTopology());
   for (const c of catalog.chains) assert.match(r.stdout, new RegExp(c.id));
   for (const n of catalog.nodes) assert.match(r.stdout, new RegExp(n.id));
   rmSync(dir, { recursive: true, force: true });
-  ok('chains 默认输出含 13 链谱（含具名 doc-health-check 多跳链）、12 节点、L0 节');
+  ok('chains 默认输出含 13 链谱（含具名 doc-health-check 多跳链）、13 节点、L0 节');
 } catch (e) { bad('chains default', e); }
 
 // 16. chains --json 可解析且结构正确（--text 命中建议已随确定性预路由下线）
@@ -319,7 +319,7 @@ try {
   const j = JSON.parse(r.stdout);
   assert.equal(j.ok, true);
   assert.equal(j.chains.length, 13); // base 12 显式 + example 1 条具名 doc-health-check 多跳链
-  assert.equal(j.nodes.length, 12);
+  assert.equal(j.nodes.length, 13);
   rmSync(dir, { recursive: true, force: true });
   ok('chains --json 可解析且结构正确');
 } catch (e) { bad('chains json', e); }
@@ -541,6 +541,21 @@ try {
   });
   ok('scenario --json 包含 chain 节点序列 + 唯一 next_action');
 } catch (e) { bad('scenario json', e); }
+
+// 28b) scenario finish --json（example 增量·非 base）：收口自进化场景 → 单跳 topology-evolve prompt 节点 → consume_node
+try {
+  const r = runCli(['scenario', 'finish', '--json']);
+  assert.equal(r.status, 0, r.stderr);
+  const j = JSON.parse(r.stdout);
+  assert.equal(j.id, 'finish');
+  assert.equal(j.route_to, 'topology-evolve');
+  assert.equal(j.next_action.type, 'consume_node');
+  assert.equal(j.next_action.node.id, 'topology-evolve');
+  assert.equal(j.next_action.node.kind, 'prompt');
+  assert.equal(j.next_action.node.path, 'skills-data/topology-evolve/SKILLS.md');
+  assert.equal(j.next_action.node.resolved_path, join(kbRoot, 'skills-data/topology-evolve/SKILLS.md'));
+  ok('scenario finish --json → consume_node 披露 topology-evolve（example 增量，未入 base）');
+} catch (e) { bad('scenario finish json', e); }
 
 // 29) scenario 未知 id → 报错并列出可用 id
 try {
