@@ -64,6 +64,33 @@ x-kb chains
 
 如果 `--help` 成功但 `validate` 报拓扑不存在，说明 CLI 安装正常，只是目标仓尚未接入；继续下一节即可。
 
+## 安装外部子命令插件（如 `x-kb-sync`）
+
+`x-kb` 支持 Git 式外部子命令：敲 `x-kb <name>` 时若**未命中任何内置命令**，会去 `PATH` 上解析并运行一个名叫 `x-kb-<name>` 的独立可执行体（分发协议见 [`plugins.md`](plugins.md)）。因此**装插件 = 把它的 `x-kb-<name>` bin 挂进 `PATH`**——与核心 CLI 各装各的。
+
+以随仓自带的 `x-kb-sync`（拓扑云同步，用法见 [`sync-plugin.md`](sync-plugin.md)）为例：
+
+```bash
+# 方式一：开发/本机链接（在插件目录内执行）
+cd plugins/x-kb-sync && npm link
+
+# 方式二：按包全局安装（等价效果）
+cd plugins/x-kb-sync && npm install -g .
+```
+
+装好后验证与使用：
+
+```bash
+command -v x-kb-sync      # 应打印全局 bin 路径
+x-kb sync --help          # x-kb 分发到插件（剥掉 sync、argv 透传）
+```
+
+- **前提**：`x-kb` 与 `x-kb-sync` 都要在 `PATH`（`x-kb` 见上文；`x-kb-sync` 由本节挂上）。
+- **内置优先**：同名子命令永远走内置，不会被插件遮蔽。
+- **卸载**：`npm rm -g @x-kb/sync`（或在插件目录 `npm unlink -g`）。
+
+> 注：这里说的是 `x-kb <name>` 的**外部子命令插件**（独立进程外挂）。Claude Code 插件、Pi extension 是**宿主 adapter**，装法在各自宿主页维护，与本节不同轴。
+
 ## 下一步
 
 进入 [`setup.md`](setup.md) 完成公共接入：
