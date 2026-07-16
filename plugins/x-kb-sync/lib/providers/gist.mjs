@@ -1,8 +1,8 @@
 /**
- * @file gist.mjs — 私有 gist provider。全部 gh 调用经注入 runGh 落地。
+ * @file gist.mjs — 私有 gist provider（泛化接口 describe/fetch/store/webUrl）。全部 gh 调用经注入 runGh 落地。
  *
- * push: 无 id → `gh gist create --filename <name> -`（secret 默认）；有 id → `gh gist edit <id> --filename <name> -`。
- * pull/describe: `gh api gists/<id>` 取 JSON（files[name].content / updated_at / html_url）。
+ * store: 无 gist_id → `gh gist create --filename <name> -`（secret 默认）；有 → `gh gist edit <id> --filename <name> -`。
+ * fetch/describe: describe 纯本地（不调 gh，仅回读 ctx.state）；fetch 有 gist_id 才 `gh api gists/<id>` 取内容。
  */
 import { ensureOk, GhError } from '../gh.mjs';
 
@@ -22,30 +22,37 @@ export function makeGistProvider({ runGh }) {
   };
 
   return {
-    /** @param {{ content: string, filename: string, gistId: string|null }} a */
-    push({ content, filename, gistId }) {
-      if (!gistId) {
+    /** @param {{ state, defaultFilename }} ctx @returns {{ linked, persistBase, url }} */
+    describe(ctx) {
+      const st = ctx.state ?? {};
+      const linked = !!st.gist_id;
+      return {
+        linked,
+        persistBase: { provider: 'gist', gist_id: st.gist_id ?? null, remote_filename: st.remote_filename ?? ctx.defaultFilename },
+        url: st.gist_id ? gistUrl(st.gist_id) : null,
+      };
+    },
+    /** @param {{ state, defaultFilename }} ctx @returns {{ content, updatedAt }|{ missing:true }} */
+    fetch(ctx) {
+      const st = ctx.state ?? {};
+      if (!st.gist_id) return { missing: true };
+      const json = api(st.gist_id);
+      const f = pickFile(json, st.remote_filename ?? ctx.defaultFilename);
+      return { content: f.content, updatedAt: json.updated_at };
+    },
+    /** create-or-update（无 id→create / 有 id→edit）。@param {{ state, defaultFilename }} ctx @param {string} content @returns {{ persist, url, updatedAt }} */
+    store(ctx, content) {
+      const st = ctx.state ?? {};
+      const filename = st.remote_filename ?? ctx.defaultFilename;
+      if (!st.gist_id) {
         const r = ensureOk(runGh(['gist', 'create', '--filename', filename, '-'], { input: content }));
         const url = r.stdout.trim().split(/\s+/).pop();
-        const id = url.split('/').pop();
-        return { id, url, filename, updatedAt: null };
+        return { persist: { provider: 'gist', gist_id: url.split('/').pop(), remote_filename: filename }, url, updatedAt: null };
       }
-      ensureOk(runGh(['gist', 'edit', gistId, '--filename', filename, '-'], { input: content }));
-      // 不追加 api() 二次往返取 updated_at：edit 无结构化回执，交调用方按 push 结果 ?? now() 兜底（同 create 分支）。
-      return { id: gistId, url: gistUrl(gistId), filename, updatedAt: null };
+      ensureOk(runGh(['gist', 'edit', st.gist_id, '--filename', filename, '-'], { input: content }));
+      return { persist: { provider: 'gist', gist_id: st.gist_id, remote_filename: filename }, url: gistUrl(st.gist_id), updatedAt: null };
     },
-    /** @param {{ gistId: string, filename: string }} a @returns {{ content, filename, updatedAt }} */
-    pull({ gistId, filename }) {
-      const json = api(gistId);
-      const f = pickFile(json, filename);
-      return { content: f.content, filename: f.name, updatedAt: json.updated_at };
-    },
-    /** @param {{ gistId: string, filename: string }} a */
-    describe({ gistId }) {
-      const json = api(gistId);
-      return { url: json.html_url, updatedAt: json.updated_at };
-    },
-    /** @param {string} gistId @returns {string} 网页 url（不调网络） */
-    webUrl(gistId) { return gistUrl(gistId); },
+    /** @param {object} state @returns {string} 网页 url（不调网络） */
+    webUrl(state) { return gistUrl(state.gist_id); },
   };
 }

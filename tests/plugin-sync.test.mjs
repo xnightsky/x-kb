@@ -195,12 +195,14 @@ test('state：write→read round-trip；base 缓存字节一致；clear 后归�
 
 const okGh = (stdout) => () => ({ status: 0, stdout, stderr: '', error: null });
 
-test('gist.push：无 gist_id → gist create（secret，含 --filename），解析出 id/url', () => {
+test('gist.store：无 gist_id → gist create（secret，含 --filename），返回 persist.gist_id/url', () => {
   let seen = null;
   const runGh = (args, opts) => { seen = { args, opts }; return { status: 0, stdout: 'https://gist.github.com/u/abc123\n', stderr: '', error: null }; };
   const p = makeGistProvider({ runGh });
-  const r = p.push({ content: 'DATA', filename: 'kb-topology.yaml', gistId: null });
-  assert.equal(r.id, 'abc123');
+  const r = p.store({ state: {}, defaultFilename: 'kb-topology.yaml' }, 'DATA');
+  assert.equal(r.persist.provider, 'gist');
+  assert.equal(r.persist.gist_id, 'abc123');
+  assert.equal(r.persist.remote_filename, 'kb-topology.yaml');
   assert.match(r.url, /abc123/);
   assert.match(seen.args.join(' '), /gist create/);
   assert.match(seen.args.join(' '), /--filename kb-topology\.yaml/);
@@ -208,40 +210,64 @@ test('gist.push：无 gist_id → gist create（secret，含 --filename），解
   assert.equal(seen.opts.input, 'DATA', '内容走 stdin');
 });
 
-test('gist.push：有 gist_id → gist edit <id>', () => {
+test('gist.store：有 gist_id → gist edit <id>，沿用记录文件名', () => {
   let seen = null;
   const runGh = (args) => { seen = args; return { status: 0, stdout: '', stderr: '', error: null }; };
   const p = makeGistProvider({ runGh });
-  p.push({ content: 'D', filename: 'kb-topology.yaml', gistId: 'g9' });
+  const r = p.store({ state: { gist_id: 'g9', remote_filename: 'kb-topology.yaml' } }, 'D');
   assert.match(seen.join(' '), /gist edit g9/);
+  assert.equal(r.persist.gist_id, 'g9');
+  assert.equal(r.persist.remote_filename, 'kb-topology.yaml');
 });
 
-test('gist.pull：gh api → 取 files[name].content + updated_at', () => {
+test('gist.fetch：有 gist_id → gh api → 取 files[name].content + updated_at', () => {
   const api = JSON.stringify({ updated_at: '2026-07-16T00:00:00Z', html_url: 'https://gist.github.com/u/g1', files: { 'kb-topology.yaml': { content: 'REMOTE' } } });
   const p = makeGistProvider({ runGh: okGh(api) });
-  const r = p.pull({ gistId: 'g1', filename: 'kb-topology.yaml' });
+  const r = p.fetch({ state: { gist_id: 'g1', remote_filename: 'kb-topology.yaml' } });
   assert.equal(r.content, 'REMOTE');
   assert.equal(r.updatedAt, '2026-07-16T00:00:00Z');
 });
 
-test('gist.pull：记录文件名缺但仅一个文件 → 回退用之并回填 filename', () => {
+test('gist.fetch：无 gist_id → missing（不调 gh）', () => {
+  const p = makeGistProvider({ runGh: () => { throw new Error('should not call gh'); } });
+  const r = p.fetch({ state: {}, defaultFilename: 'kb-topology.yaml' });
+  assert.deepEqual(r, { missing: true });
+});
+
+test('gist.fetch：记录文件名缺但仅一个文件 → 回退用之', () => {
   const api = JSON.stringify({ updated_at: 't', html_url: 'u', files: { 'kb-topology.yaml': { content: 'R' } } });
   const p = makeGistProvider({ runGh: okGh(api) });
-  const r = p.pull({ gistId: 'g1', filename: 'no-such.yaml' });
+  const r = p.fetch({ state: { gist_id: 'g1', remote_filename: 'no-such.yaml' } });
   assert.equal(r.content, 'R');
-  assert.equal(r.filename, 'kb-topology.yaml');
 });
 
-test('gh 失败 → 抛 GhError（带 status + stderr）', () => {
+test('gist.describe：无 gist_id → linked=false，url=null，persistBase 带默认文件名（不调 gh）', () => {
+  const p = makeGistProvider({ runGh: () => { throw new Error('should not call gh'); } });
+  const d = p.describe({ state: {}, defaultFilename: 'kb-topology.yaml' });
+  assert.equal(d.linked, false);
+  assert.equal(d.url, null);
+  assert.equal(d.persistBase.provider, 'gist');
+  assert.equal(d.persistBase.remote_filename, 'kb-topology.yaml');
+});
+
+test('gist.describe：有 gist_id → linked=true，url 含 id（不调 gh）', () => {
+  const p = makeGistProvider({ runGh: () => { throw new Error('should not call gh'); } });
+  const d = p.describe({ state: { gist_id: 'g1', remote_filename: 'x.yaml' } });
+  assert.equal(d.linked, true);
+  assert.match(d.url, /g1/);
+  assert.equal(d.persistBase.gist_id, 'g1');
+});
+
+test('gh 失败 → fetch 抛 GhError（带 status + stderr）', () => {
   const runGh = () => ({ status: 4, stdout: '', stderr: 'gh: not logged in', error: null });
   const p = makeGistProvider({ runGh });
-  assert.throws(() => p.describe({ gistId: 'g1', filename: 'x' }), (e) => e instanceof GhError && e.status === 4 && /not logged in/.test(e.stderr));
+  assert.throws(() => p.fetch({ state: { gist_id: 'g1', remote_filename: 'x' } }), (e) => e instanceof GhError && e.status === 4 && /not logged in/.test(e.stderr));
 });
 
-test('gh 缺失（error ENOENT）→ GhError status 127', () => {
+test('gh 缺失（error ENOENT）→ fetch 抛 GhError status 127', () => {
   const runGh = () => ({ status: null, stdout: '', stderr: '', error: Object.assign(new Error('spawn gh ENOENT'), { code: 'ENOENT' }) });
   const p = makeGistProvider({ runGh });
-  assert.throws(() => p.describe({ gistId: 'g1', filename: 'x' }), (e) => e instanceof GhError && e.status === 127);
+  assert.throws(() => p.fetch({ state: { gist_id: 'g1', remote_filename: 'x' } }), (e) => e instanceof GhError && e.status === 127);
 });
 
 test('getProvider：默认 gist；未知名抛错', () => {
