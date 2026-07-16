@@ -14,6 +14,7 @@ import { mkdtempSync, rmSync, writeFileSync, readFileSync as rf, existsSync } fr
 import { tmpdir } from 'node:os';
 import { locateTopology } from '../plugins/x-kb-sync/lib/locate.mjs';
 import { mkdirSync } from 'node:fs';
+import { analyze, decidePush, decidePull } from '../plugins/x-kb-sync/lib/conflict.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const kbRoot = resolve(__dirname, '..');
@@ -108,6 +109,41 @@ test('locate：无 X_KB_DIR → 向上找 .git 作仓根', () => {
     assert.equal(r.dir, d);
     assert.equal(r.path, join(d, '.kb-topology.yaml'));
   } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('analyze：五态 + 边界', () => {
+  assert.equal(analyze({ base: 'b', local: 'x', remote: 'x' }), 'in-sync');
+  assert.equal(analyze({ base: 'b', local: 'L', remote: 'b' }), 'local-ahead');
+  assert.equal(analyze({ base: 'b', local: 'b', remote: 'R' }), 'remote-ahead');
+  assert.equal(analyze({ base: 'b', local: 'L', remote: 'R' }), 'diverged');
+  assert.equal(analyze({ base: null, local: 'L', remote: 'R' }), 'first-contact');
+  assert.equal(analyze({ base: null, local: 'L', remote: null }), 'first-push');
+  assert.equal(analyze({ base: 'b', local: 'L', remote: null }), 'remote-missing');
+  assert.equal(analyze({ base: null, local: null, remote: 'R' }), 'remote-only');
+  assert.equal(analyze({ base: null, local: null, remote: null }), 'empty');
+});
+
+test('decidePush：可快进 vs 冲突 vs force', () => {
+  assert.equal(decidePush('in-sync', false), 'noop');
+  assert.equal(decidePush('first-push', false), 'create');
+  assert.equal(decidePush('local-ahead', false), 'push');
+  assert.equal(decidePush('remote-ahead', false), 'conflict');
+  assert.equal(decidePush('remote-ahead', true), 'push');
+  assert.equal(decidePush('diverged', false), 'conflict');
+  assert.equal(decidePush('diverged', true), 'push');
+  assert.equal(decidePush('first-contact', false), 'conflict');
+  assert.equal(decidePush('remote-missing', true), 'create');
+});
+
+test('decidePull：可快进 vs 冲突 vs error', () => {
+  assert.equal(decidePull('in-sync', false), 'noop');
+  assert.equal(decidePull('remote-ahead', false), 'pull');
+  assert.equal(decidePull('remote-only', false), 'pull');
+  assert.equal(decidePull('local-ahead', false), 'conflict');
+  assert.equal(decidePull('local-ahead', true), 'pull');
+  assert.equal(decidePull('diverged', false), 'conflict');
+  assert.equal(decidePull('first-push', false), 'error');
+  assert.equal(decidePull('empty', false), 'error');
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);
