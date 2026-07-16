@@ -18,6 +18,7 @@ import { analyze, decidePush, decidePull } from '../plugins/x-kb-sync/lib/confli
 import { readState, writeState, clearState, readBaseCache, writeBaseCache, sidecarDir } from '../plugins/x-kb-sync/lib/state.mjs';
 import { GhError } from '../plugins/x-kb-sync/lib/gh.mjs';
 import { makeGistProvider } from '../plugins/x-kb-sync/lib/providers/gist.mjs';
+import { makeRepoProvider } from '../plugins/x-kb-sync/lib/providers/repo.mjs';
 import { getProvider } from '../plugins/x-kb-sync/lib/providers/index.mjs';
 import { normalizeRepoUrl, deriveRepoId, topologyFilename } from '../plugins/x-kb-sync/lib/repo-id.mjs';
 import { materializeConflict, runAnalyzeCmd } from '../plugins/x-kb-sync/lib/materialize.mjs';
@@ -274,6 +275,120 @@ test('getProvider：默认 gist；未知名抛错', () => {
   assert.ok(getProvider('gist', { runGh: okGh('{}') }));
   assert.ok(getProvider(undefined, { runGh: okGh('{}') }));
   assert.throws(() => getProvider('dropbox', { runGh: okGh('{}') }), /provider/i);
+});
+
+const REPO_OWNER = 'octocat', REPO_STORE = 'x-kb-sync-store';
+const notFoundGh = { status: 1, stdout: '', stderr: 'gh: Not Found (HTTP 404)', error: null };
+
+test('repo.describe：未关联(无 provider/store) → linked=false，url=null，persistBase 带算出 path', () => {
+  const p = makeRepoProvider({ runGh: () => { throw new Error('should not call gh'); }, env: {} });
+  const d = p.describe({ state: {}, repoId: 'repo-aaaa1111', defaultFilename: 'x' });
+  assert.equal(d.linked, false);
+  assert.equal(d.url, null);
+  assert.equal(d.persistBase.provider, 'repo');
+  assert.equal(d.persistBase.remote_path, 'kb-topology-repo-aaaa1111.yaml');
+});
+
+test('repo.describe：已关联(provider=repo+store+owner) → linked=true，url 含 owner/store/path（不调 gh）', () => {
+  const p = makeRepoProvider({ runGh: () => { throw new Error('should not call gh'); }, env: {} });
+  const d = p.describe({ state: { provider: 'repo', owner: REPO_OWNER, store: REPO_STORE, remote_path: 'kb-topology-repo-aaaa1111.yaml' }, repoId: 'repo-aaaa1111' });
+  assert.equal(d.linked, true);
+  assert.match(d.url, /octocat\/x-kb-sync-store\/blob\/HEAD\/kb-topology-repo-aaaa1111\.yaml/);
+});
+
+test('repo.fetch：contents 命中 → { content, updatedAt:null }', () => {
+  const repoId = 'repo-bbbb2222';
+  const path = `kb-topology-${repoId}.yaml`;
+  const runGh = (args) => {
+    if (args[0] === 'api' && args[1] === '/user') return { status: 0, stdout: `${REPO_OWNER}\n`, stderr: '', error: null };
+    if (args[0] === 'api' && args[1] === `/repos/${REPO_OWNER}/${REPO_STORE}/contents/${path}` && args.length === 2) {
+      return { status: 0, stdout: JSON.stringify({ content: Buffer.from('REMOTE').toString('base64'), sha: 'sha1' }), stderr: '', error: null };
+    }
+    throw new Error('unexpected gh call: ' + args.join(' '));
+  };
+  const p = makeRepoProvider({ runGh, env: {} });
+  const r = p.fetch({ state: {}, repoId, defaultFilename: 'x' });
+  assert.equal(r.content, 'REMOTE');
+  assert.equal(r.updatedAt, null);
+});
+
+test('repo.fetch：contents 404 → missing:true', () => {
+  const repoId = 'repo-cccc3333';
+  const path = `kb-topology-${repoId}.yaml`;
+  const runGh = (args) => {
+    if (args[0] === 'api' && args[1] === '/user') return { status: 0, stdout: `${REPO_OWNER}\n`, stderr: '', error: null };
+    if (args[0] === 'api' && args[1] === `/repos/${REPO_OWNER}/${REPO_STORE}/contents/${path}` && args.length === 2) return notFoundGh;
+    throw new Error('unexpected gh call: ' + args.join(' '));
+  };
+  const p = makeRepoProvider({ runGh, env: {} });
+  const r = p.fetch({ state: {}, repoId, defaultFilename: 'x' });
+  assert.deepEqual(r, { missing: true });
+});
+
+test('repo.store：首推 → store 仓 404 自动建仓 + contents 404 → PUT 无 sha', () => {
+  const repoId = 'repo-dddd4444';
+  const path = `kb-topology-${repoId}.yaml`;
+  const calls = [];
+  let putBody = null;
+  const runGh = (args, opts) => {
+    calls.push(args);
+    if (args[0] === 'api' && args[1] === '/user') return { status: 0, stdout: `${REPO_OWNER}\n`, stderr: '', error: null };
+    if (args[0] === 'api' && args[1] === `/repos/${REPO_OWNER}/${REPO_STORE}` && args.length === 2) return notFoundGh;
+    if (args[0] === 'repo' && args[1] === 'create') return { status: 0, stdout: '', stderr: '', error: null };
+    if (args[0] === 'api' && args[1] === `/repos/${REPO_OWNER}/${REPO_STORE}/contents/${path}` && args.length === 2) return notFoundGh;
+    if (args[0] === 'api' && args[1] === '-X' && args[2] === 'PUT') { putBody = opts.input; return { status: 0, stdout: '{}', stderr: '', error: null }; }
+    throw new Error('unexpected gh call: ' + args.join(' '));
+  };
+  const p = makeRepoProvider({ runGh, env: {} });
+  const r = p.store({ state: {}, repoId, defaultFilename: 'x' }, 'CONTENT');
+  assert.ok(calls.some((a) => a[0] === 'repo' && a[1] === 'create'), '仓不存在应自动建私有 store 仓');
+  const body = JSON.parse(putBody);
+  assert.equal(body.content, Buffer.from('CONTENT').toString('base64'));
+  assert.ok(!('sha' in body), '首推（contents 404）不带 sha');
+  assert.ok(body.message);
+  assert.equal(r.persist.provider, 'repo');
+  assert.equal(r.persist.owner, REPO_OWNER);
+  assert.equal(r.persist.store, REPO_STORE);
+  assert.equal(r.persist.remote_path, path);
+});
+
+test('repo.store：更新 → store 仓已存在(不重建) + contents 200 → PUT 带 sha', () => {
+  const repoId = 'repo-eeee5555';
+  const path = `kb-topology-${repoId}.yaml`;
+  let repoCreateCalled = false;
+  let putBody = null;
+  const runGh = (args, opts) => {
+    if (args[0] === 'api' && args[1] === '/user') return { status: 0, stdout: `${REPO_OWNER}\n`, stderr: '', error: null };
+    if (args[0] === 'api' && args[1] === `/repos/${REPO_OWNER}/${REPO_STORE}` && args.length === 2) return { status: 0, stdout: '{}', stderr: '', error: null };
+    if (args[0] === 'repo' && args[1] === 'create') { repoCreateCalled = true; return { status: 0, stdout: '', stderr: '', error: null }; }
+    if (args[0] === 'api' && args[1] === `/repos/${REPO_OWNER}/${REPO_STORE}/contents/${path}` && args.length === 2) {
+      return { status: 0, stdout: JSON.stringify({ content: Buffer.from('OLD').toString('base64'), sha: 'shaXYZ' }), stderr: '', error: null };
+    }
+    if (args[0] === 'api' && args[1] === '-X' && args[2] === 'PUT') { putBody = opts.input; return { status: 0, stdout: '{}', stderr: '', error: null }; }
+    throw new Error('unexpected gh call: ' + args.join(' '));
+  };
+  const p = makeRepoProvider({ runGh, env: {} });
+  p.store({ state: {}, repoId, defaultFilename: 'x' }, 'NEWCONTENT');
+  assert.equal(repoCreateCalled, false, '仓已存在不应再建');
+  const body = JSON.parse(putBody);
+  assert.equal(body.sha, 'shaXYZ');
+  assert.equal(body.content, Buffer.from('NEWCONTENT').toString('base64'));
+});
+
+test('repo：gh 非 404 失败 → GhError 透传', () => {
+  const runGh = (args) => {
+    if (args[0] === 'api' && args[1] === '/user') return { status: 1, stdout: '', stderr: 'gh: not logged in', error: null };
+    throw new Error('unexpected gh call: ' + args.join(' '));
+  };
+  const p = makeRepoProvider({ runGh, env: {} });
+  assert.throws(() => p.fetch({ state: {}, repoId: 'repo-ffff6666', defaultFilename: 'x' }), (e) => e instanceof GhError && /not logged in/.test(e.stderr));
+});
+
+test('getProvider：注册 repo', () => {
+  const p = getProvider('repo', { runGh: okGh('{}'), env: {} });
+  assert.ok(p);
+  assert.equal(typeof p.store, 'function');
+  assert.equal(typeof p.describe, 'function');
 });
 
 test('repo-id：normalizeRepoUrl 归一 ssh/https 到同一 host/path', () => {
