@@ -144,6 +144,19 @@ if (cmd === 'trace-on' || cmd === 'trace-off') {
   process.exit(runToggleCli(cmd === 'trace-on', { keyPath: ['cli', 'trace', 'enable'], label: 'KB 召回 trace' }));
 }
 
+// 外部子命令插件回退（Git 式）：内置全未命中时，才尝试 PATH 上的 x-kb-<cmd>。
+// 仅显式触发、不启动扫 PATH、不 import 插件、不写 KB sync 标记；递归/信号/退出码保真见 kb-cli-subcmd.mjs。
+// rest = 子命令名之后的原始参数（git 剥名透传）。命中即透传退出，未命中回落下方硬失败。
+{
+  const { maybeDispatchSubcommand } = await import('./lib/kb-cli-subcmd.mjs');
+  const dispatched = maybeDispatchSubcommand({ cmd, args: rest, env: process.env });
+  if (dispatched.handled) {
+    if (dispatched.signal) process.kill(process.pid, dispatched.signal); // 被信号打死 → 同信号自杀，退出态忠实
+    process.exit(dispatched.status ?? 1);
+  }
+}
+
 console.error(`[x-kb] 未知子命令: ${cmd}；可用: validate / flow / chains / chain / node / scenarios / scenario / run-node / attention / skills / enable / disable / trace-on / trace-off`);
+console.error(`提示：若为外部插件，请确认已安装名为 x-kb-${cmd} 的可执行体并在 PATH 中（Git 式外部子命令）。`);
 console.error('提示：知识召回请先运行 `x-kb scenario <id> --json`，再原样执行返回的 next_action（不要猜动词）。');
 process.exit(1);

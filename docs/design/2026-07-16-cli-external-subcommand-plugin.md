@@ -37,6 +37,7 @@ date: 2026-07-16
 - 采 git 语义（`git foo bar` → `git-foo bar`），**不采** cargo 的「在 argv[1] 回注子命令名」。
 - 理由：使 `x-kb graph --open` 与直接 `x-kb-graph --open` **行为完全一致**——原始需求明确要的等价性；每个插件 = 一个 bin = 一件事，无需从 argv 反推自己是被谁调起。
 - `cwd` 原样继承（不改工作目录，插件按 `x-kb` 被调用时的 cwd 定位目标仓）。环境变量继承（叠加机制 E 的哨兵）。
+- **已知边界（宿主保留 `--format`/`--json` token）**：入口的全局形态解析（`parseFormat`，`kb-cli.mjs:39`）先于回退运行。插件参数里的 `--json` 仍被透传（原始 `rest` 不被改写，插件照收），但 `--format tag`（作用于非披露 verb）或非法 `--format` 值会在 `kb-cli.mjs:40-49` 被宿主提前拒绝、不到达插件。缓解：插件不要依赖经 `x-kb <name>` 透传 `--format tag`/非法 `--format`；需要时直接调 `x-kb-<name>` 绕过宿主形态轴。v1 接受此窄边界，不为它重排入口解析。
 
 ## 机制 C：进程透传——stdio / 退出码 / 信号保真
 复用蹦床（`cli/lib/kb-cli-redirect.mjs`）已验证的 `spawnSync` + `stdio:'inherit'` 形状，**并补齐蹦床不需要的信号保真**（蹦床是内部自重执，插件是前台交互程序，Ctrl+C 必须真中断）：
