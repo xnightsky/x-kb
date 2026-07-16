@@ -22,7 +22,7 @@
 <D>/.kb-sync/base.yaml           # 上次同步一致内容缓存
 ```
 
-`remote_filename` = gist 内文件名 = `kb-topology.<repoId>.yaml`，`<repoId>` 由本仓 remote URL 派生（见 Task 6b）。首推时算出记入 state；之后 push/pull 以 state 记录为准。
+`remote_filename` = gist 内文件名 = `kb-topology.gh-<repoId>.yaml`（`gh-`=provider 标签），`<repoId>` 由本仓 remote URL 派生（见 Task 6b）。首推时算出记入 state；之后 push/pull 以 state 记录为准。
 
 **函数签名契约**（后续任务必须与此一致）：
 - `sha256(input: string|Buffer): string`（hex），`writeFileAtomic(path, data): void`，`backupFile(path): string|null` — 均在 `lib/util.mjs`。
@@ -32,7 +32,7 @@
 - `readState(dir)`/`writeState(dir, state)`/`clearState(dir)`/`readBaseCache(dir)`/`writeBaseCache(dir, bytes)`/`sidecarDir(dir)` — `lib/state.mjs`。
 - `runGh(args, { input, env, cwd }={}): { status, stdout, stderr, error }` + `class GhError extends Error { status; stderr }` — `lib/gh.mjs`。
 - `makeGistProvider({ runGh }): { push, pull, describe, webUrl }` — `lib/providers/gist.mjs`；`getProvider(name, deps)` 默认 `gist` — `lib/providers/index.mjs`。
-- `normalizeRepoUrl(url): string`、`deriveRepoId({ cwd, runGit }): { id, slug, url, source }`、`topologyFilename(repoId): string`（=`kb-topology.<repoId>.yaml`）— `lib/repo-id.mjs`（Task 6b）。
+- `normalizeRepoUrl(url): string`、`deriveRepoId({ cwd, runGit }): { id, slug, url, source }`、`topologyFilename(repoId): string`（=`kb-topology.gh-<repoId>.yaml`）— `lib/repo-id.mjs`（Task 6b）。
 - `materializeConflict({ topoPath, localBytes, remoteBytes, baseBytes }): { local, remote, base|null }` + `runAnalyzeCmd(cmd, { topoPath, files, spawn }): void` — `lib/materialize.mjs`。
 - 命令处理器 `run(deps): { exitCode, json, lines }`（不直接 `console.log`，由 bin 打印）— `lib/commands/{push,pull,status,open,unlink}.mjs`。push/pull 的 deps 含 `defaultFilename`（缺省回退 `'kb-topology.yaml'`）与 `repoId`/`repoUrl`（写进 state）。
 
@@ -630,7 +630,7 @@ git commit -m "feat(plugin-sync): state（sidecar state.json + base.yaml 缓存�
 - Create: `plugins/x-kb-sync/lib/providers/index.mjs`
 - Test: `tests/plugin-sync.test.mjs`（追加）
 
-> **真机 tell（实现期实测，勿臆测）**：`gh gist create --filename <name> -`（stdin）实际存的文件名——GitHub 历史上改写以 `.` 开头名。故本插件对拓扑用**非点名** `kb-topology.yaml` 作 gist 内文件名（记入 state.remote_filename），与本地点名解耦。`gh gist edit <id> --filename <name> -` 从 stdin 改写指定文件的确切 flag 亦在真机核定（Task 14）。provider 全经注入 `runGh`，单测只断言"用什么 args 调 runGh"，不真连网。
+> **真机 tell（实现期实测，勿臆测）**：`gh gist create --filename <name> -`（stdin）实际存的文件名——GitHub 历史上改写以 `.` 开头名。故本插件对拓扑用**非点名** `kb-topology.gh-<repoId>.yaml`（Task 6b 派生）作 gist 内文件名（记入 state.remote_filename），与本地点名解耦、天然绕开该坑。`gh gist edit <id> --filename <name> -` 从 stdin 改写指定文件的确切 flag 亦在真机核定（Task 14）。provider 全经注入 `runGh`，单测只断言"用什么 args 调 runGh"，不真连网。
 
 - [ ] **Step 1: 追加失败测试**（注入假 runGh，断言 args 组织与解析）
 
@@ -756,6 +756,7 @@ export function ensureOk(r) {
 import { ensureOk, GhError } from '../gh.mjs';
 
 export function makeGistProvider({ runGh }) {
+  const gistUrl = (gistId) => `https://gist.github.com/${gistId}`;
   const api = (gistId) => {
     const r = ensureOk(runGh(['api', `gists/${gistId}`]));
     return JSON.parse(r.stdout);
@@ -779,8 +780,8 @@ export function makeGistProvider({ runGh }) {
         return { id, url, filename, updatedAt: null };
       }
       ensureOk(runGh(['gist', 'edit', gistId, '--filename', filename, '-'], { input: content }));
-      const meta = api(gistId);
-      return { id: gistId, url: meta.html_url, filename, updatedAt: meta.updated_at };
+      // 不追加 api() 二次往返取 updated_at：edit 无结构化回执，交调用方按 push 结果 ?? now() 兜底（同 create 分支）。
+      return { id: gistId, url: gistUrl(gistId), filename, updatedAt: null };
     },
     /** @param {{ gistId: string, filename: string }} a @returns {{ content, filename, updatedAt }} */
     pull({ gistId, filename }) {
@@ -794,7 +795,7 @@ export function makeGistProvider({ runGh }) {
       return { url: json.html_url, updatedAt: json.updated_at };
     },
     /** @param {string} gistId @returns {string} 网页 url（不调网络） */
-    webUrl(gistId) { return `https://gist.github.com/${gistId}`; },
+    webUrl(gistId) { return gistUrl(gistId); },
   };
 }
 ```
@@ -867,8 +868,8 @@ test('repo-id：无 remote → 回退仓根 basename + path hash，source=path�
   assert.match(r.id, /^myproj-[0-9a-f]{8}$/);
 });
 
-test('repo-id：topologyFilename → kb-topology.<id>.yaml（非点开头）', () => {
-  assert.equal(topologyFilename('repo-3f9a1c2d'), 'kb-topology.repo-3f9a1c2d.yaml');
+test('repo-id：topologyFilename → kb-topology.gh-<id>.yaml（gh- provider 前缀·非点开头）', () => {
+  assert.equal(topologyFilename('repo-3f9a1c2d'), 'kb-topology.gh-repo-3f9a1c2d.yaml');
 });
 ```
 
@@ -881,7 +882,7 @@ Expected: FAIL — `Cannot find module .../lib/repo-id.mjs`
 
 ```js
 /**
- * @file repo-id.mjs — 从本仓 remote URL 派生精简 id，拼成 gist 内文件名 kb-topology.<id>.yaml。
+ * @file repo-id.mjs — 从本仓 remote URL 派生精简 id，拼成 gist 内文件名 kb-topology.gh-<id>.yaml。
  *
  * 收益：远端文件自识别属于哪个仓、防拉错仓、前向兼容「一 gist 多仓」、非点名绕开 GitHub dotfile 坑。
  * git 经注入 runGit 缝，便于确定性测试。
@@ -933,7 +934,7 @@ export function deriveRepoId({ cwd, runGit }) {
 
 /** @param {string} repoId @returns {string} gist 内文件名 */
 export function topologyFilename(repoId) {
-  return `kb-topology.${repoId}.yaml`;
+  return `kb-topology.gh-${repoId}.yaml`; // gh- = provider 标签（gist），未来他家后端换前缀
 }
 ```
 
@@ -1265,7 +1266,7 @@ const DEFAULT_FILENAME = 'kb-topology.yaml';
 
 /**
  * @param {{ topoDir, topoPath, provider, force, analyzeCmd, now, json, defaultFilename?, repoId?, repoUrl? }} deps
- *   defaultFilename —— bin 由 repo-id 算出的 kb-topology.<id>.yaml（缺省回退 DEFAULT_FILENAME）；repoId/repoUrl 写进 state。
+ *   defaultFilename —— bin 由 repo-id 算出的 kb-topology.gh-<id>.yaml（缺省回退 DEFAULT_FILENAME）；repoId/repoUrl 写进 state。
  * @returns {{ exitCode, json, lines }}
  */
 export function runPush({ topoDir, topoPath, provider, force, analyzeCmd, now, json, defaultFilename, repoId, repoUrl }) {
@@ -1765,7 +1766,7 @@ Expected: 三行都被列出（= 已忽略）
 - 一句话 + 安装（`cd plugins/x-kb-sync && npm link` 挂 PATH；需 `gh` 且 `gh auth login`）。
 - 五个子命令用法与示例（push/pull/status/open/unlink，`--force`/`--analyze`/`--json`）。
 - 冲突模型：三方分析五态表 + `--force` 方向与保底（gist revision / `.bak`）+ 冲突物化文件（`.remote`/`.base`）与退出码 `3`。
-- **gist 文件名 = `kb-topology.<repoId>.yaml`**：`<repoId>` 由 repo-url 派生（自识别属于哪个仓 / 防拉错仓 / 一 gist 多仓前向兼容）；无 remote 的仓 id 是机器本地的、跨机 pull 需显式给 `<gist-id|url>`。
+- **gist 文件名 = `kb-topology.gh-<repoId>.yaml`**：`gh-`=provider 标签，`<repoId>` 由 repo-url 派生（自识别属于哪个仓 / 防拉错仓 / 一 gist 多仓前向兼容）；无 remote 的仓 id 是机器本地的、跨机 pull 需显式给 `<gist-id|url>`。
 - **隐私告示**：private gist 不加密，别放密钥。
 - 与内部「sync 标记」无关（不同轴）。
 
