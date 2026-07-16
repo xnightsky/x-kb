@@ -22,6 +22,7 @@ import { getProvider } from '../plugins/x-kb-sync/lib/providers/index.mjs';
 import { normalizeRepoUrl, deriveRepoId, topologyFilename } from '../plugins/x-kb-sync/lib/repo-id.mjs';
 import { materializeConflict, runAnalyzeCmd } from '../plugins/x-kb-sync/lib/materialize.mjs';
 import { runStatus } from '../plugins/x-kb-sync/lib/commands/status.mjs';
+import { runPush } from '../plugins/x-kb-sync/lib/commands/push.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const kbRoot = resolve(__dirname, '..');
@@ -336,6 +337,82 @@ test('status：已关联且远端一致 → in-sync', () => {
     const r = runStatus({ topoDir: d, topoPath, provider, json: true });
     assert.equal(r.json.verdict, 'in-sync');
     assert.equal(r.json.gist_id, 'g1');
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+const fixedNow = () => '2026-07-16T00:00:00Z';
+
+test('push：首推（无 state）→ create，写 state + base 缓存，exit 0', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-push-'));
+  try {
+    const topoPath = join(d, '.kb-topology.yaml');
+    writeFileSync(topoPath, 'HELLO');
+    let created = null;
+    const provider = { pull: () => ({ missing: true }), push: (a) => { created = a; return { id: 'g1', url: 'https://gist.github.com/u/g1', filename: 'kb-topology.yaml', updatedAt: 't' }; } };
+    const r = runPush({ topoDir: d, topoPath, provider, force: false, analyzeCmd: null, now: fixedNow, json: true });
+    assert.equal(r.exitCode, 0);
+    assert.equal(created.gistId, null);
+    const st = readState(d);
+    assert.equal(st.gist_id, 'g1');
+    assert.equal(st.base_hash, sha256('HELLO'));
+    assert.equal(readBaseCache(d).toString(), 'HELLO');
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('push：in-sync → no-op（不调 provider.push）', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-push2-'));
+  try {
+    const topoPath = join(d, '.kb-topology.yaml');
+    writeFileSync(topoPath, 'SAME');
+    writeState(d, { provider: 'gist', gist_id: 'g1', remote_filename: 'kb-topology.yaml', base_hash: sha256('SAME') });
+    let pushed = false;
+    const provider = { pull: () => ({ content: 'SAME', filename: 'kb-topology.yaml', updatedAt: 't' }), push: () => { pushed = true; } };
+    const r = runPush({ topoDir: d, topoPath, provider, force: false, analyzeCmd: null, now: fixedNow, json: true });
+    assert.equal(r.exitCode, 0);
+    assert.equal(r.json.verdict, 'in-sync');
+    assert.equal(pushed, false);
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('push：remote-ahead 无 force → 冲突 exit 3，物化 .remote，json 契约', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-push3-'));
+  try {
+    const topoPath = join(d, '.kb-topology.yaml');
+    writeFileSync(topoPath, 'BASECONTENT'); // 本地==base（未改）
+    writeState(d, { provider: 'gist', gist_id: 'g1', remote_filename: 'kb-topology.yaml', base_hash: sha256('BASECONTENT') });
+    writeBaseCache(d, Buffer.from('BASECONTENT'));
+    const provider = { pull: () => ({ content: 'REMOTECHANGED', filename: 'kb-topology.yaml', updatedAt: 't' }), push: () => { throw new Error('should not push'); }, webUrl: () => 'u' };
+    const r = runPush({ topoDir: d, topoPath, provider, force: false, analyzeCmd: null, now: fixedNow, json: true });
+    assert.equal(r.exitCode, 3);
+    assert.equal(r.json.status, 'conflict');
+    assert.equal(r.json.verdict, 'remote-ahead');
+    assert.equal(rf(topoPath + '.remote', 'utf-8'), 'REMOTECHANGED');
+    assert.equal(rf(topoPath + '.base', 'utf-8'), 'BASECONTENT');
+    assert.ok(r.json.files.remote.endsWith('.remote'));
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('push：diverged + --force → 覆盖远端（调 provider.push edit），推进 base', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-push4-'));
+  try {
+    const topoPath = join(d, '.kb-topology.yaml');
+    writeFileSync(topoPath, 'LOCALNEW');
+    writeState(d, { provider: 'gist', gist_id: 'g1', remote_filename: 'kb-topology.yaml', base_hash: sha256('OLDBASE') });
+    let pushed = null;
+    const provider = { pull: () => ({ content: 'REMOTENEW', filename: 'kb-topology.yaml', updatedAt: 't' }), push: (a) => { pushed = a; return { id: 'g1', url: 'u', filename: 'kb-topology.yaml', updatedAt: 't2' }; }, webUrl: () => 'u' };
+    const r = runPush({ topoDir: d, topoPath, provider, force: true, analyzeCmd: null, now: fixedNow, json: true });
+    assert.equal(r.exitCode, 0);
+    assert.equal(pushed.gistId, 'g1');
+    assert.equal(readState(d).base_hash, sha256('LOCALNEW'));
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('push：本地文件缺失 → exit 1', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-push5-'));
+  try {
+    const provider = { pull: () => ({ missing: true }), push: () => { throw new Error('no'); } };
+    const r = runPush({ topoDir: d, topoPath: join(d, '.kb-topology.yaml'), provider, force: false, analyzeCmd: null, now: fixedNow, json: true });
+    assert.equal(r.exitCode, 1);
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
