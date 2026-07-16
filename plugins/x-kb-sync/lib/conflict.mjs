@@ -19,21 +19,21 @@ export function analyze({ base, local, remote }) {
   return 'diverged';
 }
 
-/** @returns {'noop'|'create'|'push'|'conflict'} */
+/** @returns {'noop'|'create'|'push'|'merge'} */
 export function decidePush(verdict, force) {
   switch (verdict) {
     case 'in-sync': return 'noop';
     case 'first-push': return 'create';
     case 'local-ahead': return 'push';
-    case 'remote-missing': return force ? 'create' : 'conflict';
+    case 'remote-missing': return force ? 'create' : 'merge';
     case 'remote-ahead':
     case 'diverged':
-    case 'first-contact': return force ? 'push' : 'conflict';
-    default: return 'conflict';
+    case 'first-contact': return force ? 'push' : 'merge';
+    default: return 'merge';
   }
 }
 
-/** @returns {'noop'|'pull'|'conflict'|'error'} */
+/** @returns {'noop'|'pull'|'merge'|'error'} */
 export function decidePull(verdict, force) {
   switch (verdict) {
     case 'in-sync': return 'noop';
@@ -41,7 +41,7 @@ export function decidePull(verdict, force) {
     case 'remote-only': return 'pull';
     case 'local-ahead':
     case 'diverged':
-    case 'first-contact': return force ? 'pull' : 'conflict';
+    case 'first-contact': return force ? 'pull' : 'merge';
     default: return 'error'; // first-push / remote-missing / empty：无远端可拉
   }
 }

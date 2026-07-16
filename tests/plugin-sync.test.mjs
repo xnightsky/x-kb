@@ -135,33 +135,33 @@ test('analyze：五态 + 边界', () => {
   assert.equal(analyze({ base: null, local: null, remote: null }), 'empty');
 });
 
-test('decidePush：可快进 vs 冲突 vs force', () => {
+test('decidePush：可快进 vs 三方合并 vs force', () => {
   assert.equal(decidePush('in-sync', false), 'noop');
   assert.equal(decidePush('first-push', false), 'create');
   assert.equal(decidePush('local-ahead', false), 'push');
-  assert.equal(decidePush('remote-ahead', false), 'conflict');
+  assert.equal(decidePush('remote-ahead', false), 'merge');
   assert.equal(decidePush('remote-ahead', true), 'push');
-  assert.equal(decidePush('diverged', false), 'conflict');
+  assert.equal(decidePush('diverged', false), 'merge');
   assert.equal(decidePush('diverged', true), 'push');
-  assert.equal(decidePush('first-contact', false), 'conflict');
+  assert.equal(decidePush('first-contact', false), 'merge');
   assert.equal(decidePush('first-contact', true), 'push');
-  assert.equal(decidePush('remote-missing', false), 'conflict');
+  assert.equal(decidePush('remote-missing', false), 'merge');
   assert.equal(decidePush('remote-missing', true), 'create');
-  assert.equal(decidePush('remote-only', false), 'conflict');
-  assert.equal(decidePush('remote-only', true), 'conflict');
-  assert.equal(decidePush('empty', false), 'conflict');
-  assert.equal(decidePush('empty', true), 'conflict');
+  assert.equal(decidePush('remote-only', false), 'merge');
+  assert.equal(decidePush('remote-only', true), 'merge');
+  assert.equal(decidePush('empty', false), 'merge');
+  assert.equal(decidePush('empty', true), 'merge');
 });
 
-test('decidePull：可快进 vs 冲突 vs error', () => {
+test('decidePull：可快进 vs 三方合并 vs error', () => {
   assert.equal(decidePull('in-sync', false), 'noop');
   assert.equal(decidePull('remote-ahead', false), 'pull');
   assert.equal(decidePull('remote-only', false), 'pull');
-  assert.equal(decidePull('local-ahead', false), 'conflict');
+  assert.equal(decidePull('local-ahead', false), 'merge');
   assert.equal(decidePull('local-ahead', true), 'pull');
-  assert.equal(decidePull('diverged', false), 'conflict');
+  assert.equal(decidePull('diverged', false), 'merge');
   assert.equal(decidePull('diverged', true), 'pull');
-  assert.equal(decidePull('first-contact', false), 'conflict');
+  assert.equal(decidePull('first-contact', false), 'merge');
   assert.equal(decidePull('first-contact', true), 'pull');
   assert.equal(decidePull('first-push', false), 'error');
   assert.equal(decidePull('first-push', true), 'error');
