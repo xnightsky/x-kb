@@ -1,0 +1,13 @@
+{
+  "name": "@x-kb/sync",
+  "version": "0.1.0",
+  "private": true,
+  "description": "x-kb 拓扑云同步外部子命令插件：把 .kb-topology.yaml push/pull 到私有 gist（含三方冲突分析）。",
+  "type": "module",
+  "bin": {
+    "x-kb-sync": "./bin/x-kb-sync.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
