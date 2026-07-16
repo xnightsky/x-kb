@@ -9,6 +9,9 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { sha256, writeFileAtomic, backupFile } from '../plugins/x-kb-sync/lib/util.mjs';
+import { mkdtempSync, rmSync, writeFileSync, readFileSync as rf, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const kbRoot = resolve(__dirname, '..');
@@ -46,6 +49,35 @@ test('骨架：裸调 → 打印用法，exit 2', () => {
   const r = runNode([]);
   assert.equal(r.status, 2);
   assert.match(r.stdout + r.stderr, /用法|usage/i);
+});
+
+test('util：sha256 稳定且对 string/Buffer 一致', () => {
+  const a = sha256('hello');
+  assert.equal(a, sha256(Buffer.from('hello')));
+  assert.match(a, /^[0-9a-f]{64}$/);
+  assert.notEqual(a, sha256('world'));
+});
+
+test('util：writeFileAtomic 写入内容且不留 .tmp', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-util-'));
+  try {
+    const p = join(d, 'f.txt');
+    writeFileAtomic(p, 'DATA');
+    assert.equal(rf(p, 'utf-8'), 'DATA');
+    assert.equal(existsSync(p + '.tmp'), false);
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('util：backupFile 存在则复制到 .bak 返回路径；不存在返回 null', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-bak-'));
+  try {
+    const p = join(d, 'f.txt');
+    assert.equal(backupFile(p), null);
+    writeFileSync(p, 'X');
+    const bak = backupFile(p);
+    assert.equal(bak, p + '.bak');
+    assert.equal(rf(bak, 'utf-8'), 'X');
+  } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);
