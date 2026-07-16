@@ -1,0 +1,13 @@
+{
+  "name": "@x-kb/version",
+  "version": "0.1.0",
+  "private": true,
+  "description": "x-kb version 外部子命令插件：报告插件版本与运行环境（Node / 平台 / 架构）。",
+  "type": "module",
+  "bin": {
+    "x-kb-version": "./bin/x-kb-version.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

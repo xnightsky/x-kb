@@ -20,6 +20,7 @@
     "test:cli": "node tests/cli.test.mjs",
     "test:cli-redirect": "node tests/cli-redirect.test.mjs",
     "test:cli-subcmd": "node tests/cli-subcmd.test.mjs",
+    "test:plugin-version": "node tests/plugin-version.test.mjs",
     "test:trace": "node tests/trace.test.mjs",
     "test:skills": "node tests/skills.test.mjs",
     "test:format": "node tests/format.test.mjs",
@@ -37,7 +38,7 @@
     "check:boundary": "node cli/kb-check-boundary.mjs",
     "test:boundary": "node tests/boundary.test.mjs",
     "scan:drift": "node cli/kb-scan-drift.mjs",
-    "check": "pnpm run check:consistency && pnpm run check:routing && pnpm run test:topology && pnpm run test:topology-extends && pnpm run test:topology-vars && pnpm run test:cli && pnpm run test:cli-redirect && pnpm run test:cli-subcmd && pnpm run test:trace && pnpm run test:skills && pnpm run test:format && pnpm run test:paths && pnpm run test:flow && pnpm run test:debt && pnpm run test:hook-events && pnpm run test:debt-hook && pnpm run test:debt-pi && pnpm run test:hook-tag && pnpm run test:calibration && pnpm run test:setup-skills && pnpm run test:setup-extension && pnpm run check:boundary && pnpm run test:boundary"
+    "check": "pnpm run check:consistency && pnpm run check:routing && pnpm run test:topology && pnpm run test:topology-extends && pnpm run test:topology-vars && pnpm run test:cli && pnpm run test:cli-redirect && pnpm run test:cli-subcmd && pnpm run test:plugin-version && pnpm run test:trace && pnpm run test:skills && pnpm run test:format && pnpm run test:paths && pnpm run test:flow && pnpm run test:debt && pnpm run test:hook-events && pnpm run test:debt-hook && pnpm run test:debt-pi && pnpm run test:hook-tag && pnpm run test:calibration && pnpm run test:setup-skills && pnpm run test:setup-extension && pnpm run check:boundary && pnpm run test:boundary"
   },
   "dependencies": {
     "yaml": "^2.8.3"
