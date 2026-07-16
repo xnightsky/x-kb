@@ -29,6 +29,7 @@
     "cli": "node cli/kb-cli.mjs",
     "setup:skills": "node bin/setup-skills.mjs",
     "setup:extension": "node bin/setup-extension.mjs",
+    "unsetup:extension": "node bin/setup-extension.mjs --uninstall",
     "test:setup-skills": "node tests/setup-skills.test.mjs",
     "test:setup-extension": "node tests/setup-extension.test.mjs",
     "check:routing": "node cli/kb-check-routing.mjs",

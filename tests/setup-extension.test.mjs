@@ -16,14 +16,21 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   XKB_HOME,
+  applyDisablement,
+  applyEnablement,
   bootstrapTopologyContent,
   buildPlan,
   devCommand,
+  ensureEnablement,
   hasCommand,
   hostSteps,
+  hostUninstallSteps,
   parseArgs,
+  parseWorktreeList,
+  removeEnablement,
   renderCmd,
   resolveTopologyTarget,
+  shouldGuardClaudeProjectInstall,
 } from '../bin/setup-extension.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -196,6 +203,52 @@ test('buildPlan dev=true：仍 topology+validate，但宿主换成 kind:dev（�
   assert.ok(!steps.some((s) => s.cmd && (s.cmd.args.includes('marketplace') || (s.cmd.bin === 'claude' && s.cmd.args.includes('install')))), 'dev 不碰 marketplace/install');
 });
 
+// ---- shouldGuardClaudeProjectInstall：worktree + claude 持久 project 装拦截判定 ----
+const claudePresent = [{ host: 'claude', present: true }];
+test('拦截：worktree + project + claude 在 PATH → true', () => {
+  assert.equal(shouldGuardClaudeProjectInstall({ isWorktree: true, dev: false, scope: 'project', hosts: claudePresent }), true);
+});
+test('不拦：主 checkout（isWorktree=false） → false', () => {
+  assert.equal(shouldGuardClaudeProjectInstall({ isWorktree: false, dev: false, scope: 'project', hosts: claudePresent }), false);
+});
+test('不拦：--scope user（全局本就跨 worktree） → false', () => {
+  assert.equal(shouldGuardClaudeProjectInstall({ isWorktree: true, dev: false, scope: 'user', hosts: claudePresent }), false);
+});
+test('不拦：--dev（会话加载不持久） → false', () => {
+  assert.equal(shouldGuardClaudeProjectInstall({ isWorktree: true, dev: true, scope: 'project', hosts: claudePresent }), false);
+});
+test('不拦：claude 不在 PATH → false', () => {
+  assert.equal(shouldGuardClaudeProjectInstall({ isWorktree: true, dev: false, scope: 'project', hosts: [{ host: 'claude', present: false }] }), false);
+});
+test('不拦：只有 pi（防守只针对 claude） → false', () => {
+  assert.equal(shouldGuardClaudeProjectInstall({ isWorktree: true, dev: false, scope: 'project', hosts: [{ host: 'pi', present: true }] }), false);
+});
+
+// ---- parseWorktreeList：porcelain 解析（首条 = 主 checkout） ----
+test('parseWorktreeList：多 worktree，首条 isMain=true 余 false', () => {
+  const txt = 'worktree /repo/main\nHEAD abc\nbranch refs/heads/a\n\nworktree /repo/wt2\nHEAD def\nbranch refs/heads/b\n';
+  assert.deepEqual(parseWorktreeList(txt), [
+    { path: '/repo/main', isMain: true },
+    { path: '/repo/wt2', isMain: false },
+  ]);
+});
+test('parseWorktreeList：空/无输入 → []', () => {
+  assert.deepEqual(parseWorktreeList(''), []);
+  assert.deepEqual(parseWorktreeList(undefined), []);
+});
+
+// ---- parseArgs --broadcast 与互斥 ----
+test('parseArgs --broadcast → broadcast=true', () => {
+  assert.equal(parseArgs(['--broadcast']).broadcast, true);
+  assert.equal(parseArgs([]).broadcast, false);
+});
+test('parseArgs --broadcast + --dev → error（互斥）', () => {
+  assert.match(parseArgs(['--broadcast', '--dev']).error ?? '', /--broadcast 与 --dev 互斥/);
+});
+test('parseArgs --broadcast + --scope user → error（仅 project）', () => {
+  assert.match(parseArgs(['--broadcast', '--scope', 'user']).error ?? '', /--broadcast 仅用于 --scope project/);
+});
+
 // ---- parseArgs ----
 test('parseArgs 默认全开，target 可选，scope=project、dev=false', () => {
   const o = parseArgs([]);
@@ -247,6 +300,121 @@ test('renderCmd：cmd.env → 渲染成可复制的 KEY=val 前缀', () => {
 // ---- hasCommand ----
 test('hasCommand：绝对不存在的命令 → false', () => {
   assert.equal(hasCommand('definitely-not-a-real-cli-xyz-000'), false);
+});
+
+// ---- ensureEnablement ----
+test('ensureEnablement：空对象 → 补齐且 changed=true', () => {
+  const { settings, changed } = ensureEnablement({}, '/opt/x-kb/extension');
+  assert.equal(changed, true);
+  assert.equal(settings.extraKnownMarketplaces['x-kb'].source.source, 'directory');
+  assert.equal(settings.extraKnownMarketplaces['x-kb'].source.path, '/opt/x-kb/extension');
+  assert.equal(settings.enabledPlugins['kb@x-kb'], true);
+});
+
+test('ensureEnablement：已齐全 → changed=false（幂等）', () => {
+  const obj = {
+    extraKnownMarketplaces: { 'x-kb': { source: { source: 'directory', path: '/opt/x-kb/extension' } } },
+    enabledPlugins: { 'kb@x-kb': true },
+  };
+  const { settings, changed } = ensureEnablement(obj, '/opt/x-kb/extension');
+  assert.equal(changed, false);
+  assert.deepEqual(settings, obj);
+});
+
+test('ensureEnablement：保留其它键', () => {
+  const obj = { foo: 1, extraKnownMarketplaces: { other: 2 }, enabledPlugins: { other: true } };
+  const { settings, changed } = ensureEnablement(obj, '/opt/x-kb/extension');
+  assert.equal(changed, true);
+  assert.equal(settings.foo, 1);
+  assert.equal(settings.extraKnownMarketplaces.other, 2);
+  assert.equal(settings.enabledPlugins.other, true);
+});
+
+// ---- removeEnablement ----
+test('removeEnablement：含 kb 开关 → 删掉且 changed=true', () => {
+  const obj = {
+    extraKnownMarketplaces: { 'x-kb': { source: { source: 'directory', path: '/opt/x-kb/extension' } }, other: 1 },
+    enabledPlugins: { 'kb@x-kb': true, other: false },
+    foo: 1,
+  };
+  const { settings, changed } = removeEnablement(obj);
+  assert.equal(changed, true);
+  assert.equal('x-kb' in settings.extraKnownMarketplaces, false);
+  assert.equal(settings.extraKnownMarketplaces.other, 1);
+  assert.equal('kb@x-kb' in settings.enabledPlugins, false);
+  assert.equal(settings.enabledPlugins.other, false);
+  assert.equal(settings.foo, 1);
+});
+
+test('removeEnablement：不含 kb 开关 → changed=false', () => {
+  const obj = { foo: 1, extraKnownMarketplaces: {}, enabledPlugins: {} };
+  const { settings, changed } = removeEnablement(obj);
+  assert.equal(changed, false);
+  assert.deepEqual(settings, obj);
+});
+
+// ---- parseArgs --uninstall ----
+test('parseArgs --uninstall → uninstall=true', () => {
+  assert.equal(parseArgs(['--uninstall']).uninstall, true);
+  assert.equal(parseArgs([]).uninstall, false);
+});
+
+test('parseArgs --uninstall + --dev → error（互斥）', () => {
+  assert.match(parseArgs(['--uninstall', '--dev']).error ?? '', /--uninstall 与 --dev 互斥/);
+});
+
+// ---- applyEnablement / applyDisablement IO 包装 ----
+test('applyEnablement dry-run：settings 不存在则创建且打印 dry-run 信息', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kb-enable-dry-'));
+  try {
+    const settingsPath = join(dir, '.claude', 'settings.json');
+    const changed = applyEnablement(dir, '/ext', { dryRun: true });
+    assert.equal(changed, true, 'dry-run 认为 changed=true');
+    // 不写文件
+    assert.equal(existsSync(settingsPath), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('applyDisablement：settings 不存在 → changed=false，不写文件', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kb-disable-noop-'));
+  try {
+    const changed = applyDisablement(dir, { dryRun: false });
+    assert.equal(changed, false);
+    assert.equal(readdirSync(dir).length, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ---- hostUninstallSteps ----
+test('hostUninstallSteps claude 以 allowFail=true 返回', () => {
+  const steps = hostUninstallSteps('claude', '/opt/x-kb', '/work/target');
+  assert.equal(steps.length, 1);
+  assert.ok(steps[0].cmd.args.includes('uninstall'));
+  assert.equal(steps[0].allowFail, true);
+  assert.equal(steps[0].cmd.cwd, '/work/target');
+});
+
+test('hostUninstallSteps pi 含 extension 路径与 scope 标志', () => {
+  const steps = hostUninstallSteps('pi', '/opt/x-kb', '/work/target', 'project');
+  assert.equal(steps.length, 1);
+  assert.ok(steps[0].cmd.args.includes('remove'));
+  assert.ok(steps[0].cmd.args.includes('/opt/x-kb/extension'));
+  assert.ok(steps[0].cmd.args.includes('-l'));
+  assert.equal(steps[0].allowFail, true);
+});
+
+test('hostUninstallSteps pi scope=user 不带 -l', () => {
+  const steps = hostUninstallSteps('pi', '/opt/x-kb', '/work/target', 'user');
+  assert.ok(!steps[0].cmd.args.includes('-l'));
+});
+
+// ---- 更新 help 包含 --uninstall ----
+test('--help 含 --uninstall 说明', () => {
+  const r = spawnSync(process.execPath, [script, '--help'], { encoding: 'utf-8' });
+  assert.ok(r.stdout.includes('--uninstall'), 'help 应包含 --uninstall');
 });
 
 // ---- dry-run 端到端：零副作用 ----

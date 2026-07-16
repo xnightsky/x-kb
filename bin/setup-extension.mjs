@@ -19,7 +19,7 @@
  * CLI 参数/选项见下方 HELP 常量（单一真相源，`--help` 原样输出）。
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { writeTopologySafely } from '../cli/lib/kb-topology-write.mjs';
@@ -44,6 +44,13 @@ const HELP = `bin/setup-extension.mjs — 一键把 x-kb 宿主 extension 装进
       --dev             开关 · 默认关 · 不持久装，改吐会话级加载命令（claude --plugin-dir / pi -e）；
                         测 worktree/dev 版 extension 用，零全局污染（不碰 marketplace）
   -r, --refresh         开关 · 默认关 · 强刷宿主缓存、不升版本（改了 extension 源后让宿主重读）
+      --broadcast       开关 · 默认关 · 逐 worktree 铺开（仅 --scope project）：claude 只装主 checkout
+                        （v2.1.200+ install 记录传播全 worktree）；为每 worktree 补 enablement 开关
+                        （.claude/settings.json）；pi 逐 worktree 装、每 worktree 建 topology。
+                        从 repo 家族任一目录跑均可；与 --dev / --scope user 互斥
+      --uninstall       开关 · 默认关 · teardown：移除 enablement + 卸 install/pi；
+                        可配 --broadcast 逐 worktree 铺开；不删 topology（保留 KB 数据）；
+                        与 --dev 互斥
   -n, --dry-run         开关 · 默认关 · 只打印计划，不动任何文件/宿主
   -h, --help            显示本帮助
 
@@ -134,6 +141,66 @@ export function hostSteps(host, xkbHome, targetRepo, scope = 'project', refresh 
 }
 
 /**
+ * 补偿 enablement：确保 settingsObj 含 extraKnownMarketplaces.x-kb 与 enabledPlugins['kb@x-kb']。
+ * 纯逻辑、无 I/O。
+ *
+ * @param {object} settingsObj
+ * @param {string} extAbsPath - extension 目录绝对路径
+ * @returns {{settings:object, changed:boolean}}
+ */
+export function ensureEnablement(settingsObj, extAbsPath) {
+  const s = { ...settingsObj };
+  let changed = false;
+
+  // extraKnownMarketplaces.x-kb
+  const ekm = { ...(s.extraKnownMarketplaces ?? {}) };
+  const cur = ekm['x-kb'];
+  if (!cur?.source || cur.source.source !== 'directory' || cur.source.path !== extAbsPath) {
+    ekm['x-kb'] = { source: { source: 'directory', path: extAbsPath } };
+    changed = true;
+  }
+  s.extraKnownMarketplaces = ekm;
+
+  // enabledPlugins['kb@x-kb'] = true
+  const ep = { ...(s.enabledPlugins ?? {}) };
+  if (ep['kb@x-kb'] !== true) {
+    ep['kb@x-kb'] = true;
+    changed = true;
+  }
+  s.enabledPlugins = ep;
+
+  return { settings: s, changed };
+}
+
+/**
+ * 移除 enablement：删掉 enabledPlugins['kb@x-kb'] 与 extraKnownMarketplaces.x-kb。
+ * 纯逻辑、无 I/O。
+ *
+ * @param {object} settingsObj
+ * @returns {{settings:object, changed:boolean}}
+ */
+export function removeEnablement(settingsObj) {
+  const s = { ...settingsObj };
+  let changed = false;
+
+  if (s.enabledPlugins && 'kb@x-kb' in s.enabledPlugins) {
+    const ep = { ...s.enabledPlugins };
+    delete ep['kb@x-kb'];
+    s.enabledPlugins = ep;
+    changed = true;
+  }
+
+  if (s.extraKnownMarketplaces && 'x-kb' in s.extraKnownMarketplaces) {
+    const ekm = { ...s.extraKnownMarketplaces };
+    delete ekm['x-kb'];
+    s.extraKnownMarketplaces = ekm;
+    changed = true;
+  }
+
+  return { settings: s, changed };
+}
+
+/**
  * 某宿主的**会话级加载**命令（`--dev` 用，不持久、不碰 marketplace，零全局污染）。
  * 拿去测 worktree/dev 版 extension：claude `--plugin-dir`、pi `-e` 都是会话内加载。
  *
@@ -166,6 +233,36 @@ export function resolveTopologyTarget(targetRepo, xKbDir) {
 }
 
 /**
+ * 是否拦截「在 git worktree 里做 claude 项目级持久装」。
+ *
+ * Claude v2.1.200+ 的 install 记录会传播到同 repo 的所有 worktree，但 enablement 闸（`enabledPlugins`）
+ * 落在各 worktree 自己的 `.claude/settings.json` 里。若 `.claude/*.json` 被 gitignore，装进某个 worktree
+ * 只给该 worktree 写了 enablement，别的 worktree 仍要自己补 settings（或取消 gitignore 并提交全局 settings）。
+ * 因此建议从**主 checkout** 执行 project-scope install，由 broadcast 统一处理各 worktree 的 enablement。
+ * `--scope user`（全局，本就跨 worktree）与 `--dev`（会话加载，不持久）不受限；pi 无 worktree 传播、不在此守。
+ * 详见 `docs/guide/cli/extension-dev.md`「跨 worktree 接入」。
+ *
+ * @param {{isWorktree:boolean, dev:boolean, scope:string, hosts:Array<{host:string,present:boolean}>}} o
+ * @returns {boolean}
+ */
+export function shouldGuardClaudeProjectInstall(o) {
+  return !!o.isWorktree && !o.dev && o.scope === 'project'
+    && (o.hosts ?? []).some((h) => h.host === 'claude' && h.present);
+}
+
+/**
+ * 解析 `git worktree list --porcelain` 文本为有序 worktree 列表。首条即主 checkout。
+ *
+ * @param {string} porcelainText
+ * @returns {Array<{path:string, isMain:boolean}>}
+ */
+export function parseWorktreeList(porcelainText) {
+  const paths = [];
+  for (const m of (porcelainText ?? '').matchAll(/^worktree (.+)$/gm)) paths.push(m[1].trim());
+  return paths.map((path, i) => ({ path, isMain: i === 0 }));
+}
+
+/**
  * 纯计划构造：只依赖已探测好的事实，产出有序步骤（不做任何 I/O）。
  *
  * @param {object} o
@@ -176,11 +273,14 @@ export function resolveTopologyTarget(targetRepo, xKbDir) {
  * @param {'project'|'user'} [o.scope='project'] - 持久装范围
  * @param {boolean} [o.refresh=false] - 强刷宿主缓存
  * @param {boolean} [o.dev=false] - 会话级加载模式：仍建 topology+validate，但不持久装，改吐 dev 命令
+ * @param {boolean} [o.isWorktree=false] - 目标是 git worktree（`.git` 为文件而非目录）：新建 topology 时追加共享提示
  * @returns {Array<object>} 步骤列表
  *
  * 顺序刻意为 topology → validate → 宿主：validate 只读、能在触碰宿主配置前
  * 早失败于坏 extends。topology 已存在则保留不覆盖；缺失才 copy example（extends → ${X_KB_HOME}）。
  * `--dev` 下宿主步骤换成会话级加载命令（`kind:'dev'`，只打印不执行）。
+ * 目标是 worktree 且**新建** topology 时补一条 note：陈述 topology 按「各 worktree 根 + `X_KB_DIR`(相对)」解析、
+ * flow 游标按会话隔离的事实；不规定任何 `.tmp` 布置方式（那是使用者的基础设施选择，本脚本不越界）。
  * **不含 enable**：example 已同带 `cli.enable:true`，新建即开；对既存 topology 自动 enable
  * 会覆盖用户可能刻意的 disable，故留给手动 `x-kb enable`。
  * **不含全局入口 skill**：另走 `bin/setup-skills.mjs`，与本脚本分离。
@@ -200,6 +300,17 @@ export function buildPlan(o) {
     dest: o.topology.dest,
     skip: o.topology.exists,
   });
+
+  // git worktree 新建提示：只陈述解析事实，不规定任何 .tmp 布置方式（那是使用者的基础设施选择）。
+  if (o.isWorktree && !o.topology.exists) {
+    steps.push({
+      kind: 'note',
+      title: [
+        '目标是 git worktree —— topology 按「各 worktree 根 + X_KB_DIR(相对)」解析：本 worktree 读它自己 X_KB_DIR 下的 topology。',
+        '      flow 游标另按会话 session 隔离（不落本文件），多 worktree 同时跑互不串味。',
+      ].join('\n'),
+    });
+  }
 
   steps.push({
     title: '校验合并后的 topology（x-kb validate，只读·早失败）',
@@ -261,6 +372,118 @@ export function hasCommand(bin) {
 export function detectHosts(want) {
   const wanted = want === 'all' ? KNOWN_HOSTS : want === 'none' ? [] : [want];
   return wanted.map((host) => ({ host, present: hasCommand(host) }));
+}
+
+/**
+ * 列出 cwd 所在 repo 的全部 worktree（首条 = 主 checkout）。非 git / 失败返回 []。
+ *
+ * @param {string} cwd
+ * @returns {Array<{path:string, isMain:boolean}>}
+ */
+export function resolveWorktrees(cwd) {
+  const wl = spawnSync('git', ['worktree', 'list', '--porcelain'], { cwd, encoding: 'utf-8', shell: IS_WIN });
+  if (wl.status !== 0 || typeof wl.stdout !== 'string') return [];
+  return parseWorktreeList(wl.stdout);
+}
+
+/**
+ * 定位主 checkout 路径（worktree list 首条）。非 git / 失败返回 null。
+ *
+ * @param {string} cwd
+ * @returns {string|null}
+ */
+export function resolveMainCheckout(cwd) {
+  return resolveWorktrees(cwd).find((w) => w.isMain)?.path ?? null;
+}
+
+/**
+ * 补写 enablement（IO 包装）：读 targetRepo/.claude/settings.json，跑 ensureEnablement，
+ * 有变化且非 dryRun 写回。state-aware 打印。
+ *
+ * @param {string} repoDir
+ * @param {string} extAbsPath
+ * @param {{dryRun:boolean}} opts
+ * @returns {boolean} changed
+ */
+export function applyEnablement(repoDir, extAbsPath, opts) {
+  const settingsPath = join(repoDir, '.claude', 'settings.json');
+  let settings = {};
+  if (existsSync(settingsPath)) {
+    settings = JSON.parse(readFileSync(settingsPath, 'utf-8'));
+  }
+  const { settings: newSettings, changed } = ensureEnablement(settings, extAbsPath);
+
+  if (!changed) {
+    console.log(`  ↷ enablement 已就绪，跳过: ${settingsPath}`);
+    return false;
+  }
+  if (opts.dryRun) {
+    console.log(`  ▸ 将补写 enablement: ${settingsPath}`);
+    return true;
+  }
+  mkdirSync(dirname(settingsPath), { recursive: true });
+  writeFileSync(settingsPath, JSON.stringify(newSettings, null, 2) + '\n', 'utf-8');
+  console.log(`  ✔ 补写 enablement: ${settingsPath}`);
+  return true;
+}
+
+/**
+ * 移除 enablement（IO 包装）。settings 不存在 → 跳过。
+ *
+ * @param {string} repoDir
+ * @param {{dryRun:boolean}} opts
+ * @returns {boolean} changed
+ */
+export function applyDisablement(repoDir, opts) {
+  const settingsPath = join(repoDir, '.claude', 'settings.json');
+  if (!existsSync(settingsPath)) {
+    console.log(`  ↷ 未启用，跳过: ${repoDir}`);
+    return false;
+  }
+  const settings = JSON.parse(readFileSync(settingsPath, 'utf-8'));
+  const { settings: newSettings, changed } = removeEnablement(settings);
+
+  if (!changed) {
+    console.log(`  ↷ 未启用，跳过: ${settingsPath}`);
+    return false;
+  }
+  if (opts.dryRun) {
+    console.log(`  ▸ 将移除 enablement: ${settingsPath}`);
+    return true;
+  }
+  writeFileSync(settingsPath, JSON.stringify(newSettings, null, 2) + '\n', 'utf-8');
+  console.log(`  ✔ 移除 enablement: ${settingsPath}`);
+  return true;
+}
+
+/**
+ * 构造某宿主的**卸载**步骤（install 的逆操作，allowFail=true）。
+ *
+ * @param {string} host
+ * @param {string} xkbHome
+ * @param {string} targetRepo
+ * @param {'project'|'user'} [scope='project']
+ * @returns {Array<{title:string, cmd:{bin:string,args:string[],cwd:string}, allowFail:boolean}>}
+ */
+export function hostUninstallSteps(host, xkbHome, targetRepo, scope = 'project') {
+  const lvl = scope === 'user' ? '全局(user)' : '项目级';
+  if (host === 'claude') {
+    return [{
+      title: `Claude Code：卸载${lvl}插件 kb@x-kb`,
+      cmd: { bin: 'claude', args: ['plugin', 'uninstall', 'kb@x-kb', '--scope', scope], cwd: targetRepo },
+      allowFail: true,
+    }];
+  }
+  if (host === 'pi') {
+    const ext = join(xkbHome, 'extension');
+    const localFlag = scope === 'user' ? [] : ['-l'];
+    return [{
+      title: `Pi：移除${lvl} extension`,
+      cmd: { bin: 'pi', args: ['remove', ext, ...localFlag], cwd: targetRepo },
+      allowFail: true,
+    }];
+  }
+  throw new Error(`未知宿主：${host}`);
 }
 
 /** 执行 topology 步骤（copy example + 改写 extends；已存在则跳过）。 */
@@ -336,16 +559,18 @@ export function executePlan(steps, opts) {
  * 解析 argv（去掉 node 与脚本本身后的部分）。
  *
  * @param {string[]} argv
- * @returns {{target?:string, dryRun:boolean, host:string, scope:'project'|'user', refresh:boolean, dev:boolean, help:boolean, error?:string}}
+ * @returns {{target?:string, dryRun:boolean, host:string, scope:'project'|'user', refresh:boolean, dev:boolean, broadcast:boolean, help:boolean, error?:string}}
  */
 export function parseArgs(argv) {
-  const out = { dryRun: false, host: 'all', scope: 'project', refresh: false, dev: false, help: false };
+  const out = { dryRun: false, host: 'all', scope: 'project', refresh: false, dev: false, broadcast: false, uninstall: false, help: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '-h' || a === '--help') out.help = true;
     else if (a === '-n' || a === '--dry-run') out.dryRun = true;
     else if (a === '-r' || a === '--refresh') out.refresh = true;
     else if (a === '--dev') out.dev = true;
+    else if (a === '--broadcast') out.broadcast = true;
+    else if (a === '--uninstall') out.uninstall = true;
     else if (a === '-s' || a === '--scope') {
       const v = argv[++i];
       if (!['project', 'user'].includes(v)) return { ...out, error: `--scope 取值须为 project|user，收到：${v}` };
@@ -358,7 +583,131 @@ export function parseArgs(argv) {
     else if (out.target === undefined) out.target = a;
     else return { ...out, error: `多余参数：${a}` };
   }
+  if (out.broadcast && out.dev) return { ...out, error: '--broadcast 与 --dev 互斥（dev 是会话加载·不持久，无需广播）' };
+  if (out.broadcast && out.scope === 'user') return { ...out, error: '--broadcast 仅用于 --scope project（--scope user 本就全局覆盖所有 worktree，去掉 --broadcast 即可）' };
+  if (out.uninstall && out.dev) return { ...out, error: '--uninstall 与 --dev 互斥（dev 是会话加载，无需 teardown）' };
   return out;
+}
+
+/**
+ * `--broadcast`：逐 worktree 铺开（仅 project scope，从 repo 家族任一目录跑均可）。
+ *
+ * 按 claude / pi 的不对称各自铺：
+ *   - claude 只装**主 checkout**（v2.1.200+ 的 install 记录会传播到同 repo 所有 worktree）；
+ *     且对每个非主 worktree 先跑一次 `plugin uninstall --scope project`（幂等·未装即良性失败），
+ *     **自动清掉先前错装进 worktree 的 claude project 装**——无需解析宿主状态文件。
+ *     enablement 仍由各自 worktree 的 `.claude/settings.json` 控制；若消费仓 gitignore 了 `.claude/*.json`，
+ *     各 worktree 需各自补 `enabledPlugins`，或取消 gitignore 并提交一份 `.claude/settings.json`。
+ *   - pi 无 worktree 传播 → 逐 worktree `-l` 装。
+ *   - 每个 worktree 各建/校验自己的 topology。
+ *
+ * 注意：不要与 `--refresh` 同用。`claude plugin disable kb@x-kb` 会按插件 ID 禁用，不区分 scope，
+ * 会把同一机器的 `user-scope` 兜底也顺手关掉。
+ *
+ * @param {{dryRun:boolean, refresh:boolean}} opts
+ * @param {string} targetRepo
+ * @param {Array<{host:string,present:boolean}>} hosts
+ */
+function runBroadcast(opts, targetRepo, hosts) {
+  const worktrees = resolveWorktrees(targetRepo);
+  if (worktrees.length === 0) {
+    console.error(`✗ --broadcast 需要 git 仓库（${targetRepo} 无 worktree 信息）。`);
+    process.exit(1);
+  }
+  const mainWt = worktrees.find((w) => w.isMain);
+
+  console.log(`x-kb setup:extension（broadcast·逐 worktree 铺开）${opts.dryRun ? '（dry-run，不落地）' : ''}`);
+  console.log(`  x-kb 安装根 : ${XKB_HOME}`);
+  console.log(`  主 checkout : ${mainWt?.path ?? '（未定位）'}`);
+  console.log(`  worktree    : ${worktrees.length} 个（claude install 记录传播全 worktree；每 worktree 补 enablement 开关）`);
+  console.log(`  宿主        : ${hosts.map((h) => `${h.host}${h.present ? '✓' : '✗'}`).join('  ') || '（none）'}`);
+  console.log('');
+
+  for (const wt of worktrees) {
+    console.log(`── ${wt.isMain ? '主 checkout' : 'worktree'}：${wt.path} ──`);
+    // 非主 worktree 去掉 claude：claude 从主 checkout 自动传播，不逐 worktree 装。
+    const wtHosts = wt.isMain ? hosts : hosts.filter((h) => h.host !== 'claude');
+    const topoDest = resolveTopologyTarget(wt.path, process.env.X_KB_DIR);
+    const steps = buildPlan({
+      xkbHome: XKB_HOME,
+      targetRepo: wt.path,
+      hosts: wtHosts,
+      isWorktree: !wt.isMain,
+      topology: { dest: topoDest, exists: existsSync(topoDest) },
+      scope: 'project',
+      refresh: opts.refresh,
+      dev: false,
+    });
+    const ok = executePlan(steps, { dryRun: opts.dryRun });
+    // 每 worktree（含主 checkout）补 enablement
+    applyEnablement(wt.path, join(XKB_HOME, 'extension'), { dryRun: opts.dryRun });
+    console.log('');
+    if (!ok) { console.error(`✗ broadcast 中止于 ${wt.path}：上面有步骤失败。修复后重跑（幂等）。`); process.exit(1); }
+  }
+
+  if (opts.dryRun) console.log('✓ broadcast dry-run 完成：以上为将执行的计划，未改动任何文件或宿主。');
+  else {
+    console.log('✓ broadcast 完成：claude install 在主 checkout（记录传播全 worktree）+ 每 worktree 已补 enablement 开关；pi 逐 worktree；每 worktree topology 就绪。');
+    if (opts.refresh) {
+      console.log('⚠ 注意：本次带 --refresh，执行过 claude plugin disable，会顺手关掉同一机器的 user-scope 兜底。');
+      console.log('   若依赖 user-scope 兜底，请检查并重开。');
+    }
+  }
+}
+
+/**
+ * `--uninstall --broadcast`：逐 worktree 卸载。
+ * 每 worktree 移除 enablement（state-aware）；claude install 只主 checkout 卸一次；pi 逐 worktree。
+ * 不删 topology（保留 KB 数据）。
+ *
+ * @param {{dryRun:boolean}} opts
+ * @param {string} targetRepo
+ * @param {Array<{host:string,present:boolean}>} hosts
+ */
+function runUninstallBroadcast(opts, targetRepo, hosts) {
+  const worktrees = resolveWorktrees(targetRepo);
+  if (worktrees.length === 0) {
+    console.error(`✗ --uninstall --broadcast 需要 git 仓库（${targetRepo} 无 worktree 信息）。`);
+    process.exit(1);
+  }
+  const mainWt = worktrees.find((w) => w.isMain);
+  const wantClaude = hosts.some((h) => h.host === 'claude' && h.present);
+  const wantPi = hosts.some((h) => h.host === 'pi' && h.present);
+
+  console.log(`x-kb unsetup:extension（broadcast·逐 worktree 卸载）${opts.dryRun ? '（dry-run，不落地）' : ''}`);
+  console.log(`  x-kb 安装根 : ${XKB_HOME}`);
+  console.log(`  主 checkout : ${mainWt?.path ?? '（未定位）'}`);
+  console.log(`  worktree    : ${worktrees.length} 个（逐 worktree 移除 enablement；claude 卸 install 记录·pi 逐 worktree 卸）`);
+  console.log(`  宿主        : ${hosts.map((h) => `${h.host}${h.present ? '✓' : '✗'}`).join('  ') || '（none）'}`);
+  console.log('');
+
+  // 1. 每 worktree 移除 enablement
+  for (const wt of worktrees) {
+    console.log(`── ${wt.isMain ? '主 checkout' : 'worktree'}：${wt.path} ──`);
+    applyDisablement(wt.path, opts);
+    console.log('');
+  }
+
+  // 2. claude install 只主 checkout 卸一次
+  if (wantClaude && mainWt) {
+    console.log(`── 主 checkout 卸 claude install ──`);
+    const steps = hostUninstallSteps('claude', XKB_HOME, mainWt.path, 'project');
+    if (!executePlan(steps, { dryRun: opts.dryRun })) { console.error('✗ claude uninstall 失败'); process.exit(1); }
+    console.log('');
+  }
+
+  // 3. pi 逐 worktree 卸
+  if (wantPi) {
+    for (const wt of worktrees) {
+      console.log(`── ${wt.isMain ? '主 checkout' : 'worktree'} 卸 pi：${wt.path} ──`);
+      const steps = hostUninstallSteps('pi', XKB_HOME, wt.path, 'project');
+      if (!executePlan(steps, { dryRun: opts.dryRun })) { console.error(`✗ pi uninstall 失败于 ${wt.path}`); process.exit(1); }
+      console.log('');
+    }
+  }
+
+  if (opts.dryRun) console.log('✓ uninstall broadcast dry-run 完成：以上为将卸载的计划，未改动任何文件或宿主。');
+  else console.log('✓ uninstall broadcast 完成：已逐 worktree 移除 enablement + 主 checkout 卸 claude install + pi 逐 worktree 卸（不删 topology）。');
 }
 
 function main() {
@@ -371,16 +720,55 @@ function main() {
     console.error(`✗ 目标仓不存在或不是目录：${targetRepo}`);
     process.exit(1);
   }
-  if (!existsSync(join(targetRepo, '.git'))) {
+  const gitPath = join(targetRepo, '.git');
+  if (!existsSync(gitPath)) {
     console.log(`⚠ 目标仓不是 git 仓库（${targetRepo}）：非托管的 topology 写入将走 .bak 备份分支。`);
   }
+  // git worktree 的根含 `.git` **文件**（gitdir 指针）而非目录——据此提示共享/软链策略。
+  const isWorktree = existsSync(gitPath) && statSync(gitPath).isFile();
 
   const hosts = detectHosts(opts.host);
+
+  // --uninstall 路径（teardown，不碰 topology）
+  if (opts.uninstall) {
+    if (opts.broadcast) { runUninstallBroadcast(opts, targetRepo, hosts); return; }
+    const tag = opts.dryRun ? '（dry-run，不落地）' : '';
+    console.log(`x-kb unsetup:extension${tag}`);
+    console.log(`  x-kb 安装根 : ${XKB_HOME}`);
+    console.log(`  目标仓      : ${targetRepo}`);
+    console.log(`  模式        : uninstall`);
+    console.log('');
+
+    // 1. 移除 enablement
+    applyDisablement(targetRepo, { dryRun: opts.dryRun });
+    console.log('');
+
+    // 2. 宿主卸载（按 opts.host 过滤 present 宿主）
+    for (const h of hosts) {
+      if (!h.present) {
+        console.log(`  ↷ 跳过 ${h.host}：本机未找到`);
+        continue;
+      }
+      const steps = hostUninstallSteps(h.host, XKB_HOME, targetRepo, opts.scope);
+      if (!executePlan(steps, { dryRun: opts.dryRun })) { console.error('✗ 卸载中止'); process.exit(1); }
+    }
+
+    if (opts.dryRun) console.log('\n✓ dry-run 完成：以上为将卸载的计划，未改动任何文件或宿主。');
+    else console.log('\n✓ 已卸载 enablement + 宿主 install（不删 topology，KB 数据保留）。');
+    return;
+  }
+
+  if (opts.broadcast) { runBroadcast(opts, targetRepo, hosts); return; }
+  // 防守：worktree 里做 claude 持久 project 装 = 常见错位（该装进主 checkout）。拦下 claude 步骤、改指主 checkout。
+  const guardClaude = shouldGuardClaudeProjectInstall({ isWorktree, dev: opts.dev, scope: opts.scope, hosts });
+  const mainCheckout = guardClaude ? resolveMainCheckout(targetRepo) : null;
+  const effectiveHosts = guardClaude ? hosts.filter((h) => h.host !== 'claude') : hosts;
   const topoDest = resolveTopologyTarget(targetRepo, process.env.X_KB_DIR);
   const steps = buildPlan({
     xkbHome: XKB_HOME,
     targetRepo,
-    hosts,
+    hosts: effectiveHosts,
+    isWorktree,
     topology: { dest: topoDest, exists: existsSync(topoDest) },
     scope: opts.scope,
     refresh: opts.refresh,
@@ -395,7 +783,7 @@ function main() {
   console.log(`x-kb setup:extension${tag}`);
   console.log(`  x-kb 安装根 : ${XKB_HOME}`);
   console.log(`  目标仓      : ${targetRepo}`);
-  console.log(`  宿主        : ${hosts.map((h) => `${h.host}${h.present ? '✓' : '✗'}`).join('  ') || '（none）'}`);
+  console.log(`  宿主        : ${hosts.map((h) => `${h.host}${h.present ? '✓' : '✗'}`).join('  ') || '（none）'}${guardClaude ? '   ⚠ claude 项目级装被拦截（worktree，见末尾）' : ''}`);
   if (!opts.dev) console.log(`  范围        : ${opts.scope}${opts.scope === 'user' ? '（全局·一次覆盖所有仓/worktree）' : '（本仓）'}`);
   console.log('');
 
@@ -403,8 +791,27 @@ function main() {
   console.log('');
   if (!ok) { console.error('✗ 安装中止：上面有步骤失败。修复后可重跑（脚本幂等，已装步骤自动跳过或良性失败）。'); process.exit(1); }
 
+  if (guardClaude) {
+    console.log('⚠ 已拦截 claude 项目级持久装：目标是 git worktree。');
+    console.log('   Claude v2.1.200+ 的 install 记录会传播到同 repo 的所有 worktree，但 enablement 闸（enabledPlugins）');
+    console.log('   落在各 worktree 自己的 .claude/settings.json；若 .claude/*.json 被 gitignore，装进 worktree');
+    console.log('   只给本 worktree 写了开关，别的 worktree 仍要自己补（或取消 gitignore 并提交 settings）。');
+    if (mainCheckout && resolve(mainCheckout) !== targetRepo) {
+      console.log('   改对主 checkout 安装：');
+      console.log(`      $ node ${join(XKB_HOME, 'bin', 'setup-extension.mjs')} ${mainCheckout} --host claude`);
+    } else {
+      console.log('   请对该 repo 的主 checkout（git worktree list 首条）安装。');
+    }
+    console.log('   一键铺开（claude 装主 checkout·每 worktree 补 enablement 开关·pi 逐 worktree）：');
+    console.log(`      $ node ${join(XKB_HOME, 'bin', 'setup-extension.mjs')} ${mainCheckout ?? '<主checkout>'} --host all --broadcast`);
+    console.log('   或：--scope user（全局，任意目录一次覆盖所有 worktree）/ --dev（会话加载，不持久）。');
+    console.log('   （本 worktree 的 topology 已照常处理；pi 等其他宿主不受影响。）');
+    console.log('');
+  }
+
   if (opts.dryRun) console.log('✓ dry-run 完成：以上为将执行的计划，未改动任何文件或宿主。');
   else if (opts.dev) console.log('✓ dev 计划就绪：topology 已建；运行上面的会话级命令即用 dev 版 extension（会话内·不持久·不碰 marketplace，零全局污染）。');
+  else if (guardClaude && !effectiveHosts.some((h) => h.present)) console.log('✓ topology 已就绪；claude 项目级装被拦截（见上）。改指主 checkout 后用 broadcast 统一处理各 worktree 的 enablement，install 记录本身会传播全 worktree。');
   else console.log('✓ 接入完成。新开一个宿主会话即可看到 SessionStart / context 注入的候选场景菜单。');
 }
 
