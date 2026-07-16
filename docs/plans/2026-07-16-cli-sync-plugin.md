@@ -1838,3 +1838,181 @@ git commit -m "fix(plugin-sync): 按真机 gh 语义核定 gist provider"
 
 ## 执行交接
 计划完成，保存于 `docs/plans/2026-07-16-cli-sync-plugin.md`。执行见文首 REQUIRED SUB-SKILL。
+
+---
+
+## 修订 R1：冲突改 git 式三方合并（取代整文件 block）
+
+> 背景：用户要 **git 那种冲突比对**——不重叠改动自动并入，重叠处留 `<<<<<<< ======= >>>>>>>` 标记，像解 `git pull` 冲突那样手工消解。引擎 = `git merge-file`（独立 plumbing，**实测不需 `.git` 仓库**）。原「冲突→物化+block」改为「冲突→`merge`：干净自动应用、冲突留标记退 3」。`--force` 变为「跳过合并、硬覆盖你这侧」。以下改committed 代码，全程 TDD，每步 commit，末尾 `pnpm run check` 全绿。
+
+### 决策映射（新语义）
+| verdict | decidePush | decidePull |
+|---|---|---|
+| in-sync | noop | noop |
+| first-push | create | error |
+| local-ahead | push | force?pull:**merge** |
+| remote-ahead | force?push:**merge** | pull |
+| remote-only | (default merge) | pull |
+| diverged | force?push:**merge** | force?pull:**merge** |
+| first-contact | force?push:**merge** | force?pull:**merge** |
+| remote-missing | force?create:**merge** | error |
+| empty | (default merge) | error |
+
+**merge 落地**：`threeWayMerge(base 内容, 本地, 远端)` →
+- **clean**（0 冲突）：写合并结果到本地（先 `.bak`）→ `validate` → **push**：上传合并结果、base=合并结果；**pull**：base=远端 R、base.yaml=R。
+- **conflicts>0**：先 `.bak` → 把带标记的合并结果写本地 → 物化 `.remote`/`.base` + `--analyze` → 退 `3`，**不** validate/上传/推进 base。
+
+### R1-a：新增 `lib/merge.mjs`（TDD）
+
+- [ ] 失败测试（追加 `tests/plugin-sync.test.mjs`）：
+
+```js
+import { threeWayMerge } from '../plugins/x-kb-sync/lib/merge.mjs';
+
+test('merge：注入 runGit → 断言 git merge-file -p -L 三标签 的 args，clean=status0', () => {
+  let seen = null;
+  const runGit = (args) => { seen = args; return { status: 0, stdout: 'MERGED', stderr: '', error: null }; };
+  const r = threeWayMerge({ base: 'B', local: 'L', remote: 'R', runGit });
+  assert.equal(r.clean, true);
+  assert.equal(r.conflicts, 0);
+  assert.equal(r.merged, 'MERGED');
+  assert.equal(seen[0], 'merge-file');
+  assert.ok(seen.includes('-p'));
+  assert.deepEqual(seen.filter((_, i) => seen[i - 1] === '-L'), ['LOCAL', 'BASE', 'REMOTE']);
+});
+
+test('merge：注入 runGit status>0 → conflicts 数、clean=false、merged 带标记', () => {
+  const runGit = () => ({ status: 2, stdout: '<<<<<<< LOCAL\nx\n=======\ny\n>>>>>>> REMOTE\n', stderr: '', error: null });
+  const r = threeWayMerge({ base: 'B', local: 'L', remote: 'R', runGit });
+  assert.equal(r.clean, false);
+  assert.equal(r.conflicts, 2);
+  assert.match(r.merged, /<<<<<<< LOCAL/);
+});
+
+test('merge：真跑 git（不在 .git 仓库内）——不重叠自动合并 clean', () => {
+  const r = threeWayMerge({ base: 'a\nb\nc\n', local: 'a\nB2\nc\n', remote: 'a\nb\nC2\n' });
+  assert.equal(r.clean, true);
+  assert.equal(r.merged, 'a\nB2\nC2\n');
+});
+
+test('merge：真跑 git——重叠改动留 <<<<<<< ======= >>>>>>> 标记', () => {
+  const r = threeWayMerge({ base: 'a\nb\nc\n', local: 'a\nMINE\nc\n', remote: 'a\nYOURS\nc\n' });
+  assert.equal(r.clean, false);
+  assert.ok(r.conflicts >= 1);
+  assert.match(r.merged, /<<<<<<< LOCAL[\s\S]*=======[\s\S]*>>>>>>> REMOTE/);
+});
+```
+
+- [ ] 实现 `plugins/x-kb-sync/lib/merge.mjs`：
+
+```js
+/**
+ * @file merge.mjs — git 式三方合并（复用 git merge-file，独立 plumbing，不需 .git 仓库）。
+ * 不重叠改动自动并入，重叠处留 <<<<<<< ======= >>>>>>> 标记；退出码=冲突数。runGit 注入缝。
+ */
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+function defaultRunGit(args) {
+  const r = spawnSync('git', args, { encoding: 'utf-8' });
+  return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '', error: r.error ?? null };
+}
+
+/**
+ * @param {{ base: string|Buffer|null, local: string|Buffer, remote: string|Buffer, runGit?: Function }} a
+ * @returns {{ merged: string, conflicts: number, clean: boolean }}
+ */
+export function threeWayMerge({ base, local, remote, runGit }) {
+  const run = runGit ?? defaultRunGit;
+  const dir = mkdtempSync(join(tmpdir(), 'kbsync-merge-'));
+  try {
+    const lp = join(dir, 'local'), bp = join(dir, 'base'), rp = join(dir, 'remote');
+    writeFileSync(lp, local);
+    writeFileSync(bp, base ?? '');
+    writeFileSync(rp, remote);
+    const r = run(['merge-file', '-p', '-L', 'LOCAL', '-L', 'BASE', '-L', 'REMOTE', lp, bp, rp]);
+    if (r.error) throw new Error(`git merge-file 启动失败: ${r.error.message}（需 git 在 PATH）`);
+    if ((r.status == null || r.status < 0) && !r.stdout) throw new Error(`git merge-file 异常: ${r.stderr || 'unknown'}`);
+    const conflicts = r.status > 0 ? r.status : 0;
+    return { merged: r.stdout, conflicts, clean: conflicts === 0 };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+```
+
+- [ ] 绿 + commit `feat(plugin-sync): merge（git merge-file 三方合并·不需 .git）`
+
+### R1-b：`lib/conflict.mjs` decide 改判 `merge`（TDD）
+
+把 `decidePush`/`decidePull` 里原返回 `'conflict'` 的分支改成 `'merge'`（逻辑同上表）；返回类型注释 `'conflict'` → `'merge'`。**更新 conflict 测试**：把 `decidePush`/`decidePull` 断言里的 `'conflict'` 期望改成 `'merge'`（全 verdict×force 覆盖不变）。绿 + commit `refactor(plugin-sync): 决策 conflict→merge（交三方合并处理）`。
+
+### R1-c：`lib/commands/push.mjs` merge 分支（TDD）
+
+`runPush` deps 加 `validate, runGit`；顶部加 `import { threeWayMerge } from '../merge.mjs';` 与 `import { backupFile, sha256, writeFileAtomic } from '../util.mjs';`（sha256 已在，合并进去）。把 `if (action === 'conflict') {…}` 整块换成：
+
+```js
+  if (action === 'merge') {
+    const baseBytes = readBaseCache(topoDir);
+    const { merged, conflicts, clean } = threeWayMerge({ base: baseBytes, local: localBytes, remote: remote.content, runGit });
+    backupFile(topoPath);
+    writeFileAtomic(topoPath, merged);
+    if (!clean) {
+      const files = materializeConflict({ topoPath, localBytes, remoteBytes: remote.content, baseBytes });
+      if (analyzeCmd) runAnalyzeCmd(analyzeCmd, { topoPath, files });
+      return { exitCode: 3, json: { status: 'conflict', verdict, conflicts, provider: 'gist', gist_id: gistId, files, hashes: { local: localHash, remote: remoteHash, base: state.base_hash ?? null }, hint: `${conflicts} 处冲突已写进本地（git 标记）；解完重跑 push，或 --force 覆盖远端` }, lines: [`合并冲突（${conflicts} 处，git 标记写入 ${files.local}）`, `  → 解冲突后重跑 push，或 --force`] };
+    }
+    const v = validate();
+    if (v.status !== 0) return { exitCode: v.status || 1, json: { status: 'validate-failed', verdict, stderr: v.stderr }, lines: [`⚠ 合并结果未过 x-kb validate：`, v.stderr, `  已写本地（.bak 存原文件）`] };
+    const res = provider.push({ content: merged, filename, gistId });
+    writeState(topoDir, { provider: 'gist', gist_id: res.id, remote_filename: res.filename, repo_id: repoId ?? state.repo_id ?? null, repo_url: repoUrl ?? state.repo_url ?? null, base_hash: sha256(merged), base_synced_at: now(), remote_updated_at: res.updatedAt ?? now() });
+    writeBaseCache(topoDir, merged);
+    return { exitCode: 0, json: { status: 'ok', action: 'merge', verdict, conflicts: 0, gist_id: res.id, url: res.url }, lines: [`已合并两端改动并推上 gist: ${res.url}`] };
+  }
+```
+
+**更新 push 测试**：删「remote-ahead 无 force → 冲突物化 exit 3」旧例；换两例（注入假 `runGit` + `validate=()=>({status:0,stderr:''})`）：
+- **clean merge**：remote-ahead（本地==base、远端改），`runGit` 回 `{status:0, stdout:'MERGEDCONTENT'}` → 断言 exit 0、`provider.push` 收到 `content:'MERGEDCONTENT'`、state.base_hash==sha256('MERGEDCONTENT')、本地被写成 MERGEDCONTENT、有 `.bak`。
+- **conflict merge**：diverged，`runGit` 回 `{status:1, stdout:'<<<<<<< LOCAL\\n…\\n>>>>>>> REMOTE\\n'}` → 断言 exit 3、本地文件含 `<<<<<<<`、`.bak` 存原、`provider.push` 未被调用、`.remote` 物化存在。
+- `--force`（diverged + force）→ 硬覆盖远端：断言走 `provider.push`（content=本地）、不调 runGit。
+
+绿 + commit `feat(plugin-sync): push merge 分支（干净自动上传合并·冲突留标记退 3）`。
+
+### R1-d：`lib/commands/pull.mjs` merge 分支（TDD）
+
+`runPull` deps 加 `runGit`；顶部加 `import { threeWayMerge } from '../merge.mjs';`。把 `if (action === 'conflict') {…}` 整块换成：
+
+```js
+  if (action === 'merge') {
+    const baseBytes = readBaseCache(topoDir);
+    const { merged, conflicts, clean } = threeWayMerge({ base: baseBytes, local: localBytes ?? '', remote: remote.content, runGit });
+    const bak = backupFile(topoPath);
+    writeFileAtomic(topoPath, merged);
+    if (!clean) {
+      const files = materializeConflict({ topoPath, localBytes: localBytes ?? '', remoteBytes: remote.content, baseBytes });
+      if (analyzeCmd) runAnalyzeCmd(analyzeCmd, { topoPath, files });
+      return { exitCode: 3, json: { status: 'conflict', verdict, conflicts, provider: 'gist', gist_id: gistId, files, hashes: { local: localHash, remote: remoteHash, base: state.base_hash ?? null }, backup: bak, hint: `${conflicts} 处冲突已写进本地（git 标记）；解完重跑 pull，或 --force 覆盖本地` }, lines: [`合并冲突（${conflicts} 处，git 标记写入 ${files.local}）`, `  → 解冲突后重跑，或 --force`] };
+    }
+    const v = validate();
+    if (v.status !== 0) return { exitCode: v.status || 1, json: { status: 'validate-failed', verdict, stderr: v.stderr, backup: bak }, lines: [`⚠ 合并结果未过 validate：`, v.stderr, bak ? `  原文件备份: ${bak}` : ''] };
+    writeState(topoDir, { provider: 'gist', gist_id: gistId, remote_filename: remote.filename ?? filename, repo_id: repoId ?? state.repo_id ?? null, repo_url: repoUrl ?? state.repo_url ?? null, base_hash: remoteHash, base_synced_at: now(), remote_updated_at: remote.updatedAt });
+    writeBaseCache(topoDir, remote.content);
+    return { exitCode: 0, json: { status: 'ok', action: 'merge', verdict, conflicts: 0, gist_id: gistId, backup: bak }, lines: [`已合并远端改动到本地${bak ? `（原文件备份 ${bak}）` : ''}`] };
+  }
+```
+
+**更新 pull 测试**：删「local-ahead 无 force → 冲突 exit 3 不覆盖」旧例；换两例（注入 `runGit`）：
+- **clean merge**：local-ahead（本地改、远端==base），`runGit` 回 `{status:0,stdout:'MERGED'}`、`validate` 回 `{status:0}` → 断言 exit 0、本地被写成 MERGED、`.bak` 存原、state.base_hash==remoteHash。
+- **conflict merge**：diverged，`runGit` 回 `{status:1, stdout:'<<<…>>>'}` → 断言 exit 3、本地含标记、`.bak` 存原、不推进 base（state 不变）。
+- 保留：id 缺失、id 不一致、`--force` 硬覆盖本地、validate 失败保 `.bak`（force 路径不经合并）。
+
+绿 + commit `feat(plugin-sync): pull merge 分支（干净自动应用·冲突留标记退 3）`。
+
+### R1-e：bin 传 `validate` 给 `runPush`（Task 12 微调）
+
+`plugins/x-kb-sync/bin/x-kb-sync.mjs` 的 `case 'push'`：给 `runPush({…})` 补 `validate`（`runPull` 已有）。两者都**不**必传 `runGit`（`threeWayMerge` 缺省用真 git）。e2e 不变（push 首推=create 不走 merge）。绿。
+
+### R1 收口
+`node tests/plugin-sync.test.mjs` 全绿 + `pnpm run check` 全绿。commit `test(plugin-sync): 更新 push/pull 冲突用例为 merge 语义` 若测试单独提交。
