@@ -16,6 +16,9 @@ import { locateTopology } from '../plugins/x-kb-sync/lib/locate.mjs';
 import { mkdirSync } from 'node:fs';
 import { analyze, decidePush, decidePull } from '../plugins/x-kb-sync/lib/conflict.mjs';
 import { readState, writeState, clearState, readBaseCache, writeBaseCache, sidecarDir } from '../plugins/x-kb-sync/lib/state.mjs';
+import { GhError } from '../plugins/x-kb-sync/lib/gh.mjs';
+import { makeGistProvider } from '../plugins/x-kb-sync/lib/providers/gist.mjs';
+import { getProvider } from '../plugins/x-kb-sync/lib/providers/index.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const kbRoot = resolve(__dirname, '..');
@@ -180,6 +183,63 @@ test('state：write→read round-trip；base 缓存字节一致；clear 后归�
     assert.equal(readState(d), null);
     assert.equal(existsSync(sidecarDir(d)), false);
   } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+const okGh = (stdout) => () => ({ status: 0, stdout, stderr: '', error: null });
+
+test('gist.push：无 gist_id → gist create（secret，含 --filename），解析出 id/url', () => {
+  let seen = null;
+  const runGh = (args, opts) => { seen = { args, opts }; return { status: 0, stdout: 'https://gist.github.com/u/abc123\n', stderr: '', error: null }; };
+  const p = makeGistProvider({ runGh });
+  const r = p.push({ content: 'DATA', filename: 'kb-topology.yaml', gistId: null });
+  assert.equal(r.id, 'abc123');
+  assert.match(r.url, /abc123/);
+  assert.match(seen.args.join(' '), /gist create/);
+  assert.match(seen.args.join(' '), /--filename kb-topology\.yaml/);
+  assert.ok(!seen.args.includes('--public'), 'private=secret 默认，不得 --public');
+  assert.equal(seen.opts.input, 'DATA', '内容走 stdin');
+});
+
+test('gist.push：有 gist_id → gist edit <id>', () => {
+  let seen = null;
+  const runGh = (args) => { seen = args; return { status: 0, stdout: '', stderr: '', error: null }; };
+  const p = makeGistProvider({ runGh });
+  p.push({ content: 'D', filename: 'kb-topology.yaml', gistId: 'g9' });
+  assert.match(seen.join(' '), /gist edit g9/);
+});
+
+test('gist.pull：gh api → 取 files[name].content + updated_at', () => {
+  const api = JSON.stringify({ updated_at: '2026-07-16T00:00:00Z', html_url: 'https://gist.github.com/u/g1', files: { 'kb-topology.yaml': { content: 'REMOTE' } } });
+  const p = makeGistProvider({ runGh: okGh(api) });
+  const r = p.pull({ gistId: 'g1', filename: 'kb-topology.yaml' });
+  assert.equal(r.content, 'REMOTE');
+  assert.equal(r.updatedAt, '2026-07-16T00:00:00Z');
+});
+
+test('gist.pull：记录文件名缺但仅一个文件 → 回退用之并回填 filename', () => {
+  const api = JSON.stringify({ updated_at: 't', html_url: 'u', files: { 'kb-topology.yaml': { content: 'R' } } });
+  const p = makeGistProvider({ runGh: okGh(api) });
+  const r = p.pull({ gistId: 'g1', filename: 'no-such.yaml' });
+  assert.equal(r.content, 'R');
+  assert.equal(r.filename, 'kb-topology.yaml');
+});
+
+test('gh 失败 → 抛 GhError（带 status + stderr）', () => {
+  const runGh = () => ({ status: 4, stdout: '', stderr: 'gh: not logged in', error: null });
+  const p = makeGistProvider({ runGh });
+  assert.throws(() => p.describe({ gistId: 'g1', filename: 'x' }), (e) => e instanceof GhError && e.status === 4 && /not logged in/.test(e.stderr));
+});
+
+test('gh 缺失（error ENOENT）→ GhError status 127', () => {
+  const runGh = () => ({ status: null, stdout: '', stderr: '', error: Object.assign(new Error('spawn gh ENOENT'), { code: 'ENOENT' }) });
+  const p = makeGistProvider({ runGh });
+  assert.throws(() => p.describe({ gistId: 'g1', filename: 'x' }), (e) => e instanceof GhError && e.status === 127);
+});
+
+test('getProvider：默认 gist；未知名抛错', () => {
+  assert.ok(getProvider('gist', { runGh: okGh('{}') }));
+  assert.ok(getProvider(undefined, { runGh: okGh('{}') }));
+  assert.throws(() => getProvider('dropbox', { runGh: okGh('{}') }), /provider/i);
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);
