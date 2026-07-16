@@ -31,7 +31,8 @@ function sendJson(res, code, obj) {
 function send404(res) { res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }); res.end('not found'); }
 function sendFile(res, filePath) {
   if (!filePath || !existsSync(filePath) || !statSync(filePath).isFile()) return send404(res);
-  res.writeHead(200, { 'content-type': mime(filePath) });
+  // no-cache：开发态改 client.mjs/index.html 后普通刷新即生效（本地服务，perf 无虞）。
+  res.writeHead(200, { 'content-type': mime(filePath), 'cache-control': 'no-cache' });
   res.end(readFileSync(filePath));
 }
 /** 防目录穿越：解析后须仍在 baseDir 内。 */
