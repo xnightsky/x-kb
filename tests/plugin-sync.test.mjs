@@ -21,6 +21,7 @@ import { makeGistProvider } from '../plugins/x-kb-sync/lib/providers/gist.mjs';
 import { getProvider } from '../plugins/x-kb-sync/lib/providers/index.mjs';
 import { normalizeRepoUrl, deriveRepoId, topologyFilename } from '../plugins/x-kb-sync/lib/repo-id.mjs';
 import { materializeConflict, runAnalyzeCmd } from '../plugins/x-kb-sync/lib/materialize.mjs';
+import { runStatus } from '../plugins/x-kb-sync/lib/commands/status.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const kbRoot = resolve(__dirname, '..');
@@ -312,6 +313,30 @@ test('runAnalyzeCmd：spawn 收到位置参 <local> <remote> [<base>] + 环境�
   assert.equal(seen.opts.env.X_KB_SYNC_BASE, '/B');
   assert.equal(seen.opts.env.X_KB_SYNC_TOPOLOGY, '/T');
   assert.equal(seen.opts.stdio, 'inherit');
+});
+
+test('status：未关联 → not-linked，exit 0', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-status-'));
+  try {
+    writeFileSync(join(d, '.kb-topology.yaml'), 'L');
+    const provider = { describe: () => { throw new Error('should not call'); } };
+    const r = runStatus({ topoDir: d, topoPath: join(d, '.kb-topology.yaml'), provider, json: true });
+    assert.equal(r.exitCode, 0);
+    assert.equal(r.json.verdict, 'not-linked');
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('status：已关联且远端一致 → in-sync', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-status2-'));
+  try {
+    const topoPath = join(d, '.kb-topology.yaml');
+    writeFileSync(topoPath, 'SAME');
+    writeState(d, { provider: 'gist', gist_id: 'g1', remote_filename: 'kb-topology.yaml', base_hash: sha256('SAME') });
+    const provider = { pull: () => ({ content: 'SAME', filename: 'kb-topology.yaml', updatedAt: 't' }), webUrl: () => 'u' };
+    const r = runStatus({ topoDir: d, topoPath, provider, json: true });
+    assert.equal(r.json.verdict, 'in-sync');
+    assert.equal(r.json.gist_id, 'g1');
+  } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);
