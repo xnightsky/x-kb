@@ -535,7 +535,7 @@ x-kb attention --json
 # → {"mode":"disabled"}
 ```
 
-宿主入口当前不同：Claude Code 项目级插件随包只提供 `/kb:routing-status`，开关总闸请直接运行上述 `x-kb enable` / `x-kb disable`；Pi 交互态提供 `/kb-on` / `/kb-off`。安装与能力边界分别见 [Claude Code 接入](setup/claude-code.md) 和 [Pi 接入](setup/pi.md)。
+开关总闸直接运行 `x-kb enable` / `x-kb disable`；`x-kb flow list` 查看活跃链路状态（`--mine` 只列本会话，当前仅 Pi 支持该过滤键）。安装与能力边界分别见 [Claude Code 接入](setup/claude-code.md) 和 [Pi 接入](setup/pi.md)。
 
 ---
 
@@ -575,7 +575,7 @@ trace 条目样例（一行一条 JSONL）：
 
 与 `enable`/`disable` 同为**幂等文档级写**（`yaml.parseDocument` 定点改 `cli.trace.enable`、安全写+备份、展开 `extends` 后重校验、失败回滚），只改运行时文件、不动 base 真相源。落盘全程 best-effort：观测失败绝不影响召回本身。**注意与 `cli.enable` 无关**——总闸关时召回本身静默，trace 只在召回实际发生时才有条目。
 
-Claude Code 项目级插件当前未随包提供 trace slash 命令，请直接运行 `x-kb trace-on` / `x-kb trace-off`；Pi 交互态提供 `/kb-trace-on` / `/kb-trace-off`。与 debt 子系统的注入日志（`KB_DEBT_LOG`/`inject.log`，记的是「路由债再同步注入」）互不相关：那是注入债日志，这是召回 trace。
+直接运行 `x-kb trace-on` / `x-kb trace-off`。与 debt 子系统的注入日志（`KB_DEBT_LOG`/`inject.log`，记的是「路由债再同步注入」）互不相关：那是注入债日志，这是召回 trace。
 
 ---
 

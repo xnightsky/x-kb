@@ -11,7 +11,7 @@ Pi 是 x-kb 当前提供原生适配的宿主之一。它通过进程内 extensi
 | 路由债提醒 | 达到阈值后，在下一次 `context` 注入 |
 | flow 物理硬闸 | 当前不支持 |
 | flow 停滞催办 | 当前不支持 |
-| 宿主命令 | 交互态提供 status/on/off/trace |
+| CLI 动词 | 直接运行 `x-kb flow list --mine` / `enable` / `disable` / `trace-on` / `trace-off` |
 
 Pi adapter 不是 Claude Code 的进程外 hook。两者共享 bootstrap 正文渲染与路由债核心，但事件模型和能力边界不同。Pi 0.80.6 会自动发现用户级 `~/.agents/skills`；adapter 不依赖该 skill，而是直接从 CLI 取得 core。
 
@@ -60,26 +60,26 @@ core 失败但场景可用时投递 menu-only 降级；总闸关闭、场景为�
 
 Pi 当前没有 CC 的 `PreToolUse(Bash)` 物理硬闸，也没有 flow 停滞实例催办。需要推进或校验 flow 时，直接使用 `x-kb flow`、`x-kb attention` 与 `x-kb run-node`。
 
-## 交互命令
+## CLI 动词
 
-交互态 Pi 注册以下命令，直接运行对应 x-kb CLI，不经过模型往返：
+Pi 已移除 /kb-* slash 命令，开关与状态查询改用 CLI 动词直接调用，不经过模型往返：
 
-| Pi 命令 | 对应 CLI |
+| Pi CLI 动词 | 对应 CLI |
 |---|---|
-| `/kb-status` | `x-kb flow list --mine` |
-| `/kb-on` | `x-kb enable` |
-| `/kb-off` | `x-kb disable` |
-| `/kb-trace-on` | `x-kb trace-on` |
-| `/kb-trace-off` | `x-kb trace-off` |
+| `x-kb flow list --mine` | 本会话 KB 链路状态 |
+| `x-kb enable` | 开启 KB 路由总闸（cli.enable:true） |
+| `x-kb disable` | 关闭 KB 路由总闸（cli.enable:false） |
+| `x-kb trace-on` | 开启召回 trace（每次召回追加 JSONL） |
+| `x-kb trace-off` | 关闭召回 trace（回默认态） |
 
-`pi -p` 等 headless 模式没有交互 slash 输入面，请直接运行对应 CLI。
+`pi -p` 等 headless 模式同样适用上述 CLI 动词。
 
 ## 验证
 
 1. 在目标仓运行 `x-kb validate` 与 `x-kb enable`。
-2. 启动一个新的交互 Pi 会话，运行 `/kb-status`；无实例时应报告当前会话没有活跃 flow。
-3. 运行 `/kb-off` 后执行 `x-kb scenarios`，应无场景输出；再运行 `/kb-on` 恢复。
-4. 需要审计 bootstrap 注入时，运行 `/kb-trace-on` 后新开会话；首次 context 触发的 core/scenarios 召回应记为 `source=hook`、`event=context`。
+2. 启动一个新的交互 Pi 会话，运行 `x-kb flow list --mine`；无实例时应报告当前会话没有活跃 flow。
+3. 运行 `x-kb disable` 后执行 `x-kb scenarios`，应无场景输出；再运行 `x-kb enable` 恢复。
+4. 需要审计 bootstrap 注入时，运行 `x-kb trace-on` 后新开会话；首次 context 触发的 core/scenarios 召回应记为 `source=hook`、`event=context`。
 
 ## 升级
 

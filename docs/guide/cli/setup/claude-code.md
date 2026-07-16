@@ -10,7 +10,7 @@ Claude Code 是 x-kb 当前提供原生适配的宿主之一。项目级插件�
 | flow 物理硬闸 | `PreToolUse(Bash)` 拦截未过闸的标准 `x-kb flow next` |
 | 路由债提醒 | `Stop` 检查；默认仅记账，`KB_DEBT_EMIT=1` 才输出 staleness 提醒 |
 | flow 停滞催办 | `Stop` 检查；默认开启，`KB_FLOW_NUDGE=0` 可关闭 |
-| 宿主命令 | 当前插件随包仅提供 `/kb:routing-status` |
+| CLI 动词 | 直接运行 `x-kb flow list` / `enable` / `disable` / `trace-on` / `trace-off` |
 
 插件不会替 AI 选择场景。完整 bootstrap 到达后，由 AI 按任务语义选择，第一条主动 x-kb 命令直接运行 `x-kb scenario <id> --json`，再原样执行返回的 `next_action`。
 
@@ -96,21 +96,16 @@ x-kb run-node <node> --on <instance>
 - 路由债：默认只记账；设置 `KB_DEBT_EMIT=1` 后，超过阈值才注入 staleness 提醒。
 - flow 停滞：同一实例连续多个 Stop 检查点没有推进时，提示继续推进、修订或中止；设置 `KB_FLOW_NUDGE=0` 可关闭。
 
-## 宿主命令
+## CLI 动词
 
-当前项目级插件随包提供：
-
-```text
-/kb:routing-status
-```
-
-它读取当前活跃 flow 并报告实例状态。开关与 trace 命令当前未随插件打包，请直接运行 CLI：
+/kb-* slash 命令已全部移除，开关与状态查询改用 CLI 动词直接调用：
 
 ```bash
-x-kb enable
-x-kb disable
-x-kb trace-on
-x-kb trace-off
+x-kb flow list          # 查看活跃链路状态
+x-kb enable             # 开启 KB 路由总闸
+x-kb disable            # 关闭 KB 路由总闸
+x-kb trace-on           # 开启召回 trace
+x-kb trace-off          # 关闭召回 trace
 ```
 
 ## 验证
@@ -118,7 +113,7 @@ x-kb trace-off
 1. 在目标仓运行 `x-kb validate`，确认运行时拓扑有效。
 2. 运行 `x-kb enable`，确保场景 bootstrap 未被总闸关闭。
 3. 在目标仓启动一个新的 Claude Code 会话；`SessionStart` 只在新会话时触发。
-4. 在会话中运行 `/kb:routing-status`，无活跃实例时应报告当前无活跃 KB 链路。
+4. 在会话中运行 `x-kb flow list`，无活跃实例时应报告当前无活跃 KB 链路。
 5. 需要审计召回来源时，先运行 `x-kb trace-on`，再启动新会话；SessionStart 触发的召回应记为 `source=hook`。
 
 ## 升级

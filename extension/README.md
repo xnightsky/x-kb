@@ -11,7 +11,6 @@ extension/
 ├── core/kb-debt-core.mjs   # 纯函数 evaluateKbDebt({volume,kbSync})：两 harness 共用的「债的数学」（休眠→arm→漂移→提醒）
 ├── claude/                 # Claude Code adapter = 项目级插件（菜单事件 + PreToolUse + Stop）
 │   ├── .claude-plugin/plugin.json + ../.claude-plugin/marketplace.json
-│   ├── commands/routing-status.md  # /kb:routing-status（plugin.json 的 commands 字段指到这）
 │   ├── hooks/hooks.json    # SessionStart / PreToolUse(Bash) / Stop
 │   ├── kb-hook-events.mjs  # 菜单与 deny 决策纯函数
 │   └── kb-debt-hook.mjs    # 进程外 adapter：按 hook_event_name 分发

@@ -104,7 +104,7 @@ x-kb disable   # → ✓ KB 路由已禁用（cli.enable: false）→ <路径>
 x-kb enable    # → ✓ KB 路由已启用（cli.enable: true）→ <路径>
 ```
 
-Claude Code 项目级插件当前未随包提供 `/kb-off` / `/kb-on`，请直接运行 CLI；Pi 交互态提供对应 slash 命令。完整语义见 [`concepts.md`](concepts.md)、[`commands.md`](commands.md) 的 `enable`/`disable` 一节，以及 [`setup.md`](setup.md) 的宿主导航。
+所有宿主都直接运行 `x-kb enable` / `x-kb disable` 开关总闸。完整语义见 [`concepts.md`](concepts.md)、[`commands.md`](commands.md) 的 `enable`/`disable` 一节，以及 [`setup.md`](setup.md) 的宿主导航。
 
 ## 一句话总结
 

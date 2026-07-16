@@ -3,7 +3,7 @@
 项目内部知识体系:**默认入口 kb-routing**(可再入调度器) + 成员 **召回(recall)**、**计划落地(plan)**、**外部源(websearch / ext-deepwiki / ext-context7 / ext-notion)**、**文档园丁(curate)**、**诊断(doctor)**。
 成员本身是纯 Markdown 指令 skill,不含运行时代码;路由决策收口在 kb-routing(判断零读取、先宣告后带目录分发、强提示词随任何调用走、AI 可自主直调=留白),成员靠 handoff 互相交接,外部源公共协议在 `docs/external-sources-protocol.md`,路径使用默认约定值(由 `cli/lib/kb-paths.mjs` `DEFAULT_PATHS` 维护),外侧可通过显式上下文/CLI 参数覆盖。
 
-> **两层看 x-kb**:上面是**概念层**(纯 Markdown skill 族 + 路由/召回/落地语义);其下还有一层**确定性编排层**——`x-kb` CLI(入口 `cli/kb-cli.mjs`,`package.json` 声明 `bin: x-kb`)读 `.kb-topology.yaml` 把拓扑投影成场景菜单/编排链/校验/渲染;`extension/` 给 Claude Code 与 pi 注入候选场景与路由债提醒;`cli.enable` 总闸(`x-kb enable|disable`,或 Claude slash `/kb-on` `/kb-off`)一键开关整个 KB 路由。**分工哲学:AI 选语义,CLI 只做确定性计算。**
+> **两层看 x-kb**:上面是**概念层**(纯 Markdown skill 族 + 路由/召回/落地语义);其下还有一层**确定性编排层**——`x-kb` CLI(入口 `cli/kb-cli.mjs`,`package.json` 声明 `bin: x-kb`)读 `.kb-topology.yaml` 把拓扑投影成场景菜单/编排链/校验/渲染;`extension/` 给 Claude Code 与 pi 注入候选场景与路由债提醒;`cli.enable` 总闸(`x-kb enable|disable`)一键开关整个 KB 路由。**分工哲学:AI 选语义,CLI 只做确定性计算。**
 >
 > **「怎么用 CLI」的真相源不在本文**:动词全集看自说明书 `x-kb skills get core`,拓扑维护看 `x-kb skills get topology`。本 README 只给概览与概念图,动词/参数细节以那两条命令为准——避免文档动词表再度漂移。
 
@@ -47,7 +47,7 @@
 ### 图 2 — 编排层:同一拓扑的确定性投影(CLI / extension 投影)
 
 ```
-  ┌─ cli.enable 总闸 ── x-kb enable|disable (Claude slash /kb-on /kb-off) ──┐
+  ┌─ cli.enable 总闸 ── x-kb enable|disable ──┐
   │  关闭 → 整个 KB 路由不召回(总闸罩住下方全部投影)                          │
   └─────────────────────────────────┬──────────────────────────────────────┘
                                      ▼
