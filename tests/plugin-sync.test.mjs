@@ -765,7 +765,8 @@ test('unlink：删 sidecar，exit 0；再 status 为 not-linked', () => {
 import { chmodSync, mkdirSync as mkd, symlinkSync } from 'node:fs';
 
 if (process.platform !== 'win32') {
-  // 造一个假 gh：create 回 URL、api 回 JSON、edit 成功
+  // 造一个假 gh：gist create/edit/api 照旧；另加 repo provider 的探针 —— /user、store 仓探测（404→自动建仓）、
+  // contents 探测（404→首推 PUT 无 sha）、PUT 落地。
   const mkFakeGh = (work) => {
     const bin = join(work, 'bin');
     mkd(bin, { recursive: true });
@@ -774,6 +775,11 @@ if (process.platform !== 'win32') {
 const a = process.argv.slice(2);
 if (a[0]==='gist' && a[1]==='create') { console.log('https://gist.github.com/u/fakeid'); process.exit(0); }
 if (a[0]==='gist' && a[1]==='edit') { process.exit(0); }
+if (a[0]==='api' && a[1]==='/user') { console.log('octofake'); process.exit(0); }
+if (a[0]==='api' && a.length===2 && a[1].startsWith('/repos/') && !a[1].includes('/contents/')) { console.error('gh: Not Found (HTTP 404)'); process.exit(1); }
+if (a[0]==='repo' && a[1]==='create') { process.exit(0); }
+if (a[0]==='api' && a.length===2 && a[1].includes('/contents/')) { console.error('gh: Not Found (HTTP 404)'); process.exit(1); }
+if (a[0]==='api' && a[1]==='-X' && a[2]==='PUT') { console.log('{}'); process.exit(0); }
 if (a[0]==='api') { console.log(JSON.stringify({ updated_at:'t', html_url:'https://gist.github.com/u/fakeid', files:{ 'kb-topology.yaml':{ content:'REMOTE' } } })); process.exit(0); }
 process.exit(0);
 `, 'utf-8');
@@ -812,6 +818,26 @@ process.exit(0);
       });
       assert.equal(r.status, 0, r.stderr);
       assert.match(r.stdout, /not-linked/);
+    } finally { rmSync(work, { recursive: true, force: true }); }
+  });
+
+  test('e2e：x-kb-sync push --provider repo（首推）→ 建 store 仓 + PUT 无 sha，exit 0，state.provider=repo', () => {
+    const work = mkdtempSync(join(tmpdir(), 'kbsync-e2e3-'));
+    try {
+      mkd(join(work, '.git'), { recursive: true });
+      writeFileSync(join(work, '.kb-topology.yaml'), 'LOCAL');
+      const ghBin = mkFakeGh(work);
+      const r = spawnSync(process.execPath, [pluginBin, 'push', '--provider', 'repo', '--json'], {
+        encoding: 'utf-8', cwd: work,
+        env: { ...process.env, PATH: `${ghBin}:${process.env.PATH}`, X_KB_DIR: '' },
+      });
+      assert.equal(r.status, 0, r.stderr);
+      const out = JSON.parse(r.stdout);
+      assert.equal(out.provider, 'repo');
+      assert.equal(out.owner, 'octofake');
+      assert.equal(out.store, 'x-kb-sync-store');
+      assert.match(out.remote_path, /^kb-topology-.*\.yaml$/);
+      assert.equal(readState(work).provider, 'repo');
     } finally { rmSync(work, { recursive: true, force: true }); }
   });
 }
