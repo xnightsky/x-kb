@@ -31,8 +31,7 @@
 
 ## 待办
 
-- [ ] 各跑几次出稳定率（N=1×2 只是方向）
-- [ ] 多跑几次出稳定率（N=1 不足以下结论）
+- [x] 出稳定率 ✅（隔离自动化实跑 pi/deepseek-v4-flash · N=5 → **2/5**）：consume **5/5**（批量披露铁稳）、routingHit 4/5、!verbFumble 3/5、**auditLine 2/5（最弱）**。→ 核心 consume 机制稳，拖稳定率的是 `[kb-routing]` 审计行注入力度（下一个该动的杠杆）。
 - [ ] 设计取舍：path 节点是否 resolve 成内联以抗挑食（token 权衡）
 - [ ] N1 `tracked` carrier / 渐进批量（宿主探测 + `kb_ref` + tracked+flow 共存）
 - [ ] 定义「x-kb → x-basalt chat」明确触发流程：拓扑加召回节点（`script`/`run-node` 跑 `x-basalt chat --quiet`），让 `xbasalt-recall` 从「只看不做」变确定性执行，不靠模型猜动词
