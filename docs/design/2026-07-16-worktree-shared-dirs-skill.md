@@ -15,7 +15,7 @@ skills-def/dev/
     └── SKILL.md
 ```
 
-`SKILL.md` 是唯一行为真相源；`install.md` 说明如何用 project skill 相对软链安装到 `.agents/skills` 与 `.claude/skills`。安装软链提交后，新 clone 与 linked worktree 会随 checkout 获得 skill，宿主在开发任务匹配 description 时自动召回。
+`SKILL.md` 是唯一行为真相源；`install.md` 说明如何用 `npx skills` 从本地 `skills-def/dev` 安装到 project scope 的 Codex 与 Claude Code skill 目录。project 安装产物提交后，新 clone 与 linked worktree 会随 checkout 获得 skill，宿主在开发任务匹配 description 时自动召回。
 
 ## 行为
 
@@ -42,7 +42,7 @@ Agent 在完成仓库规则读取后、开始探索或编码前：
 - Skill 的触发描述覆盖探索、编码、测试与验证任务。
 - 指令能从任意 linked worktree 定位主 checkout，不依赖 `.worktrees/` 固定布局。
 - 缺失项被链接；已有项与主源缺失都不产生破坏性变更。
-- 安装文档说明 project 目录、相对软链、提交后随 worktree 分发、重启会话生效及安全卸载。
+- 安装文档说明 `npx skills` 的 project 安装、刷新、检查、安全卸载，以及提交后随 worktree 分发和重启会话生效。
 
 ## 非目标
 
