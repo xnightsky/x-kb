@@ -18,9 +18,11 @@
 <D>/.kb-topology.yaml.bak        # pull 覆盖前备份（可见）
 <D>/.kb-topology.yaml.remote     # 冲突物化的远端（可见·外挂入料）
 <D>/.kb-topology.yaml.base       # 冲突物化的祖先（可见·外挂入料）
-<D>/.kb-sync/state.json          # { provider, gist_id, remote_filename, base_hash, base_synced_at, remote_updated_at }
+<D>/.kb-sync/state.json          # { provider, gist_id, remote_filename, repo_id, repo_url, base_hash, base_synced_at, remote_updated_at }
 <D>/.kb-sync/base.yaml           # 上次同步一致内容缓存
 ```
+
+`remote_filename` = gist 内文件名 = `kb-topology.<repoId>.yaml`，`<repoId>` 由本仓 remote URL 派生（见 Task 6b）。首推时算出记入 state；之后 push/pull 以 state 记录为准。
 
 **函数签名契约**（后续任务必须与此一致）：
 - `sha256(input: string|Buffer): string`（hex），`writeFileAtomic(path, data): void`，`backupFile(path): string|null` — 均在 `lib/util.mjs`。
@@ -30,8 +32,9 @@
 - `readState(dir)`/`writeState(dir, state)`/`clearState(dir)`/`readBaseCache(dir)`/`writeBaseCache(dir, bytes)`/`sidecarDir(dir)` — `lib/state.mjs`。
 - `runGh(args, { input, env, cwd }={}): { status, stdout, stderr, error }` + `class GhError extends Error { status; stderr }` — `lib/gh.mjs`。
 - `makeGistProvider({ runGh }): { push, pull, describe, webUrl }` — `lib/providers/gist.mjs`；`getProvider(name, deps)` 默认 `gist` — `lib/providers/index.mjs`。
+- `normalizeRepoUrl(url): string`、`deriveRepoId({ cwd, runGit }): { id, slug, url, source }`、`topologyFilename(repoId): string`（=`kb-topology.<repoId>.yaml`）— `lib/repo-id.mjs`（Task 6b）。
 - `materializeConflict({ topoPath, localBytes, remoteBytes, baseBytes }): { local, remote, base|null }` + `runAnalyzeCmd(cmd, { topoPath, files, spawn }): void` — `lib/materialize.mjs`。
-- 命令处理器 `run(deps): { exitCode, json, lines }`（不直接 `console.log`，由 bin 打印）— `lib/commands/{push,pull,status,open,unlink}.mjs`。
+- 命令处理器 `run(deps): { exitCode, json, lines }`（不直接 `console.log`，由 bin 打印）— `lib/commands/{push,pull,status,open,unlink}.mjs`。push/pull 的 deps 含 `defaultFilename`（缺省回退 `'kb-topology.yaml'`）与 `repoId`/`repoUrl`（写进 state）。
 
 **退出码**：`0` 成功/no-op；`1` 一般错误（文件缺失、pull 无 id）；`2` 用法错误；`3` 冲突（专用，供外部编排分支）；gh 失败透传 gh 的 status。
 
@@ -561,9 +564,11 @@ Expected: FAIL — `Cannot find module .../lib/state.mjs`
 ```js
 /**
  * @file state.mjs — 同步机器态 sidecar（<dir>/.kb-sync/）：state.json + base.yaml 缓存。
+ * 写用 writeFileAtomic（tmp+rename，防半截）；读 fail-closed 到 null。
  */
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { writeFileAtomic } from './util.mjs';
 
 const SIDECAR = '.kb-sync';
 const STATE_FILE = 'state.json';
@@ -583,7 +588,7 @@ export function readState(dir) {
 export function writeState(dir, state) {
   const sd = sidecarDir(dir);
   mkdirSync(sd, { recursive: true });
-  writeFileSync(join(sd, STATE_FILE), JSON.stringify(state, null, 2) + '\n');
+  writeFileAtomic(join(sd, STATE_FILE), JSON.stringify(state, null, 2) + '\n');
 }
 
 /** 删除整个 sidecar（含 base 缓存）。@param {string} dir */
@@ -591,17 +596,18 @@ export function clearState(dir) {
   rmSync(sidecarDir(dir), { recursive: true, force: true });
 }
 
-/** @param {string} dir @returns {Buffer|null} */
+/** @param {string} dir @returns {Buffer|null}（读失败 fail-closed 到 null） */
 export function readBaseCache(dir) {
   const p = join(sidecarDir(dir), BASE_FILE);
-  return existsSync(p) ? readFileSync(p) : null;
+  if (!existsSync(p)) return null;
+  try { return readFileSync(p); } catch { return null; }
 }
 
 /** @param {string} dir @param {Buffer|string} bytes */
 export function writeBaseCache(dir, bytes) {
   const sd = sidecarDir(dir);
   mkdirSync(sd, { recursive: true });
-  writeFileSync(join(sd, BASE_FILE), bytes);
+  writeFileAtomic(join(sd, BASE_FILE), bytes);
 }
 ```
 
@@ -818,6 +824,126 @@ Run: `node tests/plugin-sync.test.mjs` → PASS
 ```bash
 git add plugins/x-kb-sync/lib/gh.mjs plugins/x-kb-sync/lib/providers/ tests/plugin-sync.test.mjs
 git commit -m "feat(plugin-sync): gh 缝 + gist provider + 注册表"
+```
+
+---
+
+## Task 6b: `lib/repo-id.mjs`（repo-url → 精简 id → gist 文件名）
+
+**Files:**
+- Create: `plugins/x-kb-sync/lib/repo-id.mjs`
+- Test: `tests/plugin-sync.test.mjs`（追加）
+
+- [ ] **Step 1: 追加失败测试**
+
+```js
+import { normalizeRepoUrl, deriveRepoId, topologyFilename } from '../plugins/x-kb-sync/lib/repo-id.mjs';
+
+test('repo-id：normalizeRepoUrl 归一 ssh/https 到同一 host/path', () => {
+  const want = 'github.com/user/repo';
+  assert.equal(normalizeRepoUrl('git@github.com:user/repo.git'), want);
+  assert.equal(normalizeRepoUrl('https://github.com/user/repo.git'), want);
+  assert.equal(normalizeRepoUrl('https://github.com/User/Repo/'), want);
+  assert.equal(normalizeRepoUrl('ssh://git@github.com/user/repo.git'), want);
+});
+
+test('repo-id：deriveRepoId 有 remote → slug-hash8，https/ssh 同 id，source=remote', () => {
+  const runGitHttps = () => ({ status: 0, stdout: 'https://github.com/user/repo.git\n' });
+  const runGitSsh = () => ({ status: 0, stdout: 'git@github.com:user/repo.git\n' });
+  const a = deriveRepoId({ cwd: '/x', runGit: runGitHttps });
+  const b = deriveRepoId({ cwd: '/x', runGit: runGitSsh });
+  assert.equal(a.id, b.id, 'https 与 ssh 同一仓派生同 id');
+  assert.match(a.id, /^repo-[0-9a-f]{8}$/);
+  assert.equal(a.slug, 'repo');
+  assert.equal(a.source, 'remote');
+  assert.equal(a.url, 'github.com/user/repo');
+});
+
+test('repo-id：无 remote → 回退仓根 basename + path hash，source=path，url=null', () => {
+  const runGitNone = () => ({ status: 1, stdout: '', stderr: 'fatal: no such remote' });
+  const r = deriveRepoId({ cwd: '/home/me/myproj', runGit: runGitNone });
+  assert.equal(r.source, 'path');
+  assert.equal(r.url, null);
+  assert.match(r.id, /^myproj-[0-9a-f]{8}$/);
+});
+
+test('repo-id：topologyFilename → kb-topology.<id>.yaml（非点开头）', () => {
+  assert.equal(topologyFilename('repo-3f9a1c2d'), 'kb-topology.repo-3f9a1c2d.yaml');
+});
+```
+
+- [ ] **Step 2: 跑测试确认失败**
+
+Run: `node tests/plugin-sync.test.mjs`
+Expected: FAIL — `Cannot find module .../lib/repo-id.mjs`
+
+- [ ] **Step 3: 实现 `lib/repo-id.mjs`**
+
+```js
+/**
+ * @file repo-id.mjs — 从本仓 remote URL 派生精简 id，拼成 gist 内文件名 kb-topology.<id>.yaml。
+ *
+ * 收益：远端文件自识别属于哪个仓、防拉错仓、前向兼容「一 gist 多仓」、非点名绕开 GitHub dotfile 坑。
+ * git 经注入 runGit 缝，便于确定性测试。
+ */
+import { spawnSync } from 'node:child_process';
+import { basename, resolve } from 'node:path';
+import { sha256 } from './util.mjs';
+
+/** 归一 ssh/https 等 remote URL 到 `host/path`（小写、无协议/无 git@/无尾 .git/无尾斜杠）。 */
+export function normalizeRepoUrl(url) {
+  let s = String(url).trim();
+  s = s.replace(/^ssh:\/\//, '').replace(/^https?:\/\//, '').replace(/^git:\/\//, '');
+  s = s.replace(/^git@/, '');
+  s = s.replace(/^([^/:]+):/, '$1/'); // scp 式 host:path → host/path
+  s = s.replace(/\.git$/, '').replace(/\/+$/, '');
+  return s.toLowerCase();
+}
+
+/** slug = 末段仓名清洗成 [a-z0-9-]。 */
+function slugify(s) {
+  const seg = s.split('/').filter(Boolean).pop() || 'repo';
+  return seg.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '') || 'repo';
+}
+
+/** 默认 git 缝：读 origin remote URL。 */
+function defaultRunGit(args, cwd) {
+  const r = spawnSync('git', args, { cwd, encoding: 'utf-8' });
+  return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
+}
+
+/**
+ * @param {{ cwd: string, runGit?: Function }} ctx
+ * @returns {{ id: string, slug: string, url: string|null, source: 'remote'|'path' }}
+ */
+export function deriveRepoId({ cwd, runGit }) {
+  const run = runGit ?? ((args) => defaultRunGit(args, cwd));
+  const r = run(['config', '--get', 'remote.origin.url'], cwd);
+  const raw = r.status === 0 ? (r.stdout || '').trim() : '';
+  if (raw) {
+    const url = normalizeRepoUrl(raw);
+    const slug = slugify(url);
+    return { id: `${slug}-${sha256(url).slice(0, 8)}`, slug, url, source: 'remote' };
+  }
+  // 回退：无 origin → 机器本地的 path 派生（换机不保证同 id，文档明示）。
+  const root = resolve(cwd);
+  const slug = slugify(basename(root));
+  return { id: `${slug}-${sha256(root).slice(0, 8)}`, slug, url: null, source: 'path' };
+}
+
+/** @param {string} repoId @returns {string} gist 内文件名 */
+export function topologyFilename(repoId) {
+  return `kb-topology.${repoId}.yaml`;
+}
+```
+
+- [ ] **Step 4: 跑测试确认通过 + Commit**
+
+Run: `node tests/plugin-sync.test.mjs` → PASS
+
+```bash
+git add plugins/x-kb-sync/lib/repo-id.mjs tests/plugin-sync.test.mjs
+git commit -m "feat(plugin-sync): repo-id（repo-url 派生精简 id → gist 文件名）"
 ```
 
 ---
@@ -1138,10 +1264,11 @@ import { sha256 } from '../util.mjs';
 const DEFAULT_FILENAME = 'kb-topology.yaml';
 
 /**
- * @param {{ topoDir, topoPath, provider, force, analyzeCmd, now, json }} deps
+ * @param {{ topoDir, topoPath, provider, force, analyzeCmd, now, json, defaultFilename?, repoId?, repoUrl? }} deps
+ *   defaultFilename —— bin 由 repo-id 算出的 kb-topology.<id>.yaml（缺省回退 DEFAULT_FILENAME）；repoId/repoUrl 写进 state。
  * @returns {{ exitCode, json, lines }}
  */
-export function runPush({ topoDir, topoPath, provider, force, analyzeCmd, now, json }) {
+export function runPush({ topoDir, topoPath, provider, force, analyzeCmd, now, json, defaultFilename, repoId, repoUrl }) {
   if (!existsSync(topoPath)) {
     return { exitCode: 1, json: { error: 'topology-missing', path: topoPath }, lines: [`本地拓扑不存在: ${topoPath}`] };
   }
@@ -1149,7 +1276,7 @@ export function runPush({ topoDir, topoPath, provider, force, analyzeCmd, now, j
   const localHash = sha256(localBytes);
   const state = readState(topoDir) ?? {};
   const gistId = state.gist_id ?? null;
-  const filename = state.remote_filename ?? DEFAULT_FILENAME;
+  const filename = state.remote_filename ?? defaultFilename ?? DEFAULT_FILENAME;
 
   const remote = gistId ? provider.pull({ gistId, filename }) : { missing: true };
   const remoteHash = remote.missing ? null : sha256(remote.content);
@@ -1173,6 +1300,7 @@ export function runPush({ topoDir, topoPath, provider, force, analyzeCmd, now, j
   const res = provider.push({ content: localBytes, filename, gistId: action === 'create' ? null : gistId });
   writeState(topoDir, {
     provider: 'gist', gist_id: res.id, remote_filename: res.filename,
+    repo_id: repoId ?? state.repo_id ?? null, repo_url: repoUrl ?? state.repo_url ?? null,
     base_hash: localHash, base_synced_at: now(), remote_updated_at: res.updatedAt ?? now(),
   });
   writeBaseCache(topoDir, localBytes);
@@ -1293,11 +1421,11 @@ const DEFAULT_FILENAME = 'kb-topology.yaml';
 function parseGistId(arg) { return arg.includes('/') ? arg.split('/').filter(Boolean).pop() : arg; }
 
 /**
- * @param {{ topoDir, topoPath, provider, gistArg, force, analyzeCmd, validate, now, json }} deps
- *   validate(): { status:number, stderr:string } —— 注入的 `x-kb validate` 缝。
+ * @param {{ topoDir, topoPath, provider, gistArg, force, analyzeCmd, validate, now, json, defaultFilename?, repoId?, repoUrl? }} deps
+ *   validate(): { status:number, stderr:string } —— 注入的 `x-kb validate` 缝；defaultFilename/repoId/repoUrl 同 push。
  * @returns {{ exitCode, json, lines }}
  */
-export function runPull({ topoDir, topoPath, provider, gistArg, force, analyzeCmd, validate, now, json }) {
+export function runPull({ topoDir, topoPath, provider, gistArg, force, analyzeCmd, validate, now, json, defaultFilename, repoId, repoUrl }) {
   const state = readState(topoDir) ?? {};
   const argId = gistArg ? parseGistId(gistArg) : null;
   const gistId = argId ?? state.gist_id ?? null;
@@ -1307,7 +1435,7 @@ export function runPull({ topoDir, topoPath, provider, gistArg, force, analyzeCm
   if (argId && state.gist_id && argId !== state.gist_id && !force) {
     return { exitCode: 1, json: { error: 'gist-id-mismatch', arg: argId, recorded: state.gist_id }, lines: [`参数 gist(${argId}) 与已关联(${state.gist_id})不一致；确认请加 --force`] };
   }
-  const filename = state.remote_filename ?? DEFAULT_FILENAME;
+  const filename = state.remote_filename ?? defaultFilename ?? DEFAULT_FILENAME;
   const remote = provider.pull({ gistId, filename });
   const remoteHash = sha256(remote.content);
   const localExists = existsSync(topoPath);
@@ -1342,6 +1470,7 @@ export function runPull({ topoDir, topoPath, provider, gistArg, force, analyzeCm
   }
   writeState(topoDir, {
     provider: 'gist', gist_id: gistId, remote_filename: remote.filename ?? filename,
+    repo_id: repoId ?? state.repo_id ?? null, repo_url: repoUrl ?? state.repo_url ?? null,
     base_hash: remoteHash, base_synced_at: now(), remote_updated_at: remote.updatedAt,
   });
   writeBaseCache(topoDir, remote.content);
@@ -1536,6 +1665,7 @@ import { spawnSync } from 'node:child_process';
 import { locateTopology } from '../lib/locate.mjs';
 import { runGh, GhError } from '../lib/gh.mjs';
 import { getProvider } from '../lib/providers/index.mjs';
+import { deriveRepoId, topologyFilename } from '../lib/repo-id.mjs';
 import { runPush } from '../lib/commands/push.mjs';
 import { runPull } from '../lib/commands/pull.mjs';
 import { runStatus } from '../lib/commands/status.mjs';
@@ -1553,6 +1683,9 @@ const positional = rest.filter((a, i) => !a.startsWith('-') && rest[i - 1] !== '
 
 const { dir: topoDir, path: topoPath } = locateTopology({ env: process.env, cwd: process.cwd() });
 const provider = getProvider('gist', { runGh });
+// repo-url 派生精简 id → gist 内文件名（默认，首推时落 state；之后以 state.remote_filename 为准）。
+const { id: repoId, url: repoUrl } = deriveRepoId({ cwd: process.cwd() });
+const defaultFilename = topologyFilename(repoId);
 const now = () => new Date().toISOString();
 // x-kb validate 缝：继承 cwd/env（内置动词，不受递归哨兵限制）。
 const validate = () => {
@@ -1568,8 +1701,8 @@ function emit(result) {
 
 try {
   switch (sub) {
-    case 'push':   emit(runPush({ topoDir, topoPath, provider, force, analyzeCmd, now, json })); break;
-    case 'pull':   emit(runPull({ topoDir, topoPath, provider, gistArg: positional[0] ?? null, force, analyzeCmd, validate, now, json })); break;
+    case 'push':   emit(runPush({ topoDir, topoPath, provider, force, analyzeCmd, now, json, defaultFilename, repoId, repoUrl })); break;
+    case 'pull':   emit(runPull({ topoDir, topoPath, provider, gistArg: positional[0] ?? null, force, analyzeCmd, validate, now, json, defaultFilename, repoId, repoUrl })); break;
     case 'status': emit(runStatus({ topoDir, topoPath, provider, json })); break;
     case 'open':   emit(runOpen({ topoDir, provider, runGh, json })); break;
     case 'unlink': emit(runUnlink({ topoDir, json })); break;
@@ -1632,6 +1765,7 @@ Expected: 三行都被列出（= 已忽略）
 - 一句话 + 安装（`cd plugins/x-kb-sync && npm link` 挂 PATH；需 `gh` 且 `gh auth login`）。
 - 五个子命令用法与示例（push/pull/status/open/unlink，`--force`/`--analyze`/`--json`）。
 - 冲突模型：三方分析五态表 + `--force` 方向与保底（gist revision / `.bak`）+ 冲突物化文件（`.remote`/`.base`）与退出码 `3`。
+- **gist 文件名 = `kb-topology.<repoId>.yaml`**：`<repoId>` 由 repo-url 派生（自识别属于哪个仓 / 防拉错仓 / 一 gist 多仓前向兼容）；无 remote 的仓 id 是机器本地的、跨机 pull 需显式给 `<gist-id|url>`。
 - **隐私告示**：private gist 不加密，别放密钥。
 - 与内部「sync 标记」无关（不同轴）。
 
@@ -1692,7 +1826,7 @@ git commit -m "fix(plugin-sync): 按真机 gh 语义核定 gist provider"
 ## Self-Review（写完计划的对账）
 
 **Spec 覆盖：**
-- 载体/布局 → Task 1；定位 → Task 3；sidecar+base 缓存 → Task 5；三方冲突分析（五态+决策）→ Task 4，push/pull 消费 → Task 9/10；`--force` 两向+保底 → Task 9/10；冲突物化+退出码 3+`--json` 契约 → Task 7/9/10；`--analyze` 外挂钩子 → Task 7；provider 缝 → Task 6；gh 认证透传 → Task 6（GhError）+ Task 12（bin catch）；隐私告示 → Task 1（help）+ Task 13；dotfile 真机 tell → Task 6 注 + Task 14；status/open/unlink → Task 8/11；validate 复核 → Task 10；不写 sync 标记（天然，独立进程）→ 无需代码，README 注（Task 13）；测试纳入 check → Task 1 接线 + 各任务追加；worktree 隔离 → 已在 `.worktrees/feat-cli-sync-plugin`。全部有对应任务。
+- 载体/布局 → Task 1；定位 → Task 3；sidecar+base 缓存 → Task 5；三方冲突分析（五态+决策）→ Task 4，push/pull 消费 → Task 9/10；`--force` 两向+保底 → Task 9/10；冲突物化+退出码 3+`--json` 契约 → Task 7/9/10；`--analyze` 外挂钩子 → Task 7；provider 缝 → Task 6；**repo-url 派生精简 id → gist 文件名 → Task 6b，经 bin defaultFilename 注入 push/pull（Task 12/9/10），state 存 repo_id/repo_url**；gh 认证透传 → Task 6（GhError）+ Task 12（bin catch）；隐私告示 → Task 1（help）+ Task 13；gh gist create/edit 真机语义 tell → Task 6 注 + Task 14；status/open/unlink → Task 8/11；validate 复核 → Task 10；不写 sync 标记（天然，独立进程）→ 无需代码，README 注（Task 13）；测试纳入 check → Task 1 接线 + 各任务追加；worktree 隔离 → 已在 `.worktrees/feat-cli-sync-plugin`。全部有对应任务。
 - **命名遮蔽**风险仅文档层（Task 13 README 注），无代码任务——符合设计（低风险、标注即可）。
 
 **占位扫描：** 无 TBD/TODO；每个代码步给了完整代码；Task 13 Step 3/4 README/指南为文档，给了要点清单而非代码（合理）。

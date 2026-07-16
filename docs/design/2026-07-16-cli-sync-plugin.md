@@ -60,14 +60,31 @@ date: 2026-07-16
 ├── .kb-topology.yaml.remote      # 冲突时物化的远端内容（可见·外挂分析入料）
 ├── .kb-topology.yaml.base        # 冲突时物化的共同祖先（可见·外挂分析入料，缺 base 缓存则不产）
 └── .kb-sync/
-    ├── state.json                # { provider, gist_id, remote_filename, base_hash, base_synced_at, remote_updated_at }
+    ├── state.json                # { provider, gist_id, remote_filename, repo_id, repo_url, base_hash, base_synced_at, remote_updated_at }
     └── base.yaml                 # 上次同步一致内容的缓存（= base_hash 对应字节，供三方外挂合并）
 ```
 
 - `state.json` 的 **`base_hash`** 是冲突分析的支点（= 上次成功同步时双方一致内容的 sha256）。
+- `remote_filename` 是 gist 内那个文件的名字，**由 repo-url 派生的精简 id 拼成**（见下一节），首推时算出并记入 state；之后 push/pull 一律以 state 记录为准。
 - `base.yaml` 缓存 base 的**内容**（不止 hash），使冲突时能给外挂真正的三方（base/local/remote）而非两方。
 - **不**把 gist_id 塞进拓扑 YAML：会污染可 `extends`/可共享的配置，且会被同步进 gist 形成自引用。
 - **自仓 gitignore**：`.gitignore` 追加 `.kb-sync/`、`.kb-topology.yaml.bak`、`.kb-topology.yaml.remote`、`.kb-topology.yaml.base`。消费方 X_KB_DIR（`.tmp/.x-kb`）本已整体 ignored。
+
+## gist 内文件名 = repo-url 派生的精简 id（`lib/repo-id.mjs`）
+gist 里那个拓扑文件**不叫**泛化的 `kb-topology.yaml`，而叫 `kb-topology.<repoId>.yaml`——`<repoId>` 是从本仓 remote URL 派生的**精简 id**。三重收益：
+
+1. **自识别**：打开 gist 一眼看出这份拓扑属于哪个仓（泛名做不到）。
+2. **防拉错仓**：pull 按这个带 id 的文件名在 gist 里精确匹配；当前仓派生的 id 与 gist 里的文件对不上 → 立刻暴露「指错了 gist」，而非把 A 仓拓扑静默灌进 B 仓。
+3. **前向兼容「一 gist 多仓」**：即便 v1 是一仓一 gist，带 id 的文件名让将来把多仓拓扑并进同一 gist（各占一个文件）零改造。
+4. **顺带绕开 dotfile 坑**：`kb-topology.<id>.yaml` 非点开头，GitHub 改写点开头文件名的历史行为对它天然无关。
+
+**派生（`deriveRepoId({ cwd, runGit })`）：**
+- 取 `git config --get remote.origin.url`（注入 `runGit` 缝，便于测试）。
+- **归一** `normalizeRepoUrl(url)`：剥协议 / `git@` / 尾 `.git` / 尾斜杠，`ssh` 的 `host:path` 归一成 `host/path`，小写——使同一仓的 **https 与 ssh 两种 URL 派生同一 id**（换机 clone 方式不同也能 pull 到正解）。
+- **精简 id** = `<slug>-<hash8>`：`slug` = 仓名末段清洗成 `[a-z0-9-]`（人可读）；`hash8` = `sha256(归一url).slice(0,8)`（抗碰撞）。例：`x-kb-3f9a1c2d` → 文件名 `kb-topology.x-kb-3f9a1c2d.yaml`。
+- **无 remote 回退**（本地仓无 origin）：用仓根 basename + `sha256(仓根绝对路径).slice(0,8)`，`source='path'`。**诚实标注**：path 派生是**机器本地**的，换机不保证同 id——文档明示此限，无 remote 的仓跨机 pull 需显式给 `<gist-id|url>`。
+
+**落点：**`remote_filename = kb-topology.<repoId>.yaml`。首推时 `deriveRepoId` 算出，连同 `repo_id`/`repo_url` 记入 `state.json`；bin 层算一次经 `defaultFilename` 注入各命令，命令内 `state.remote_filename ?? defaultFilename`。provider 仍只收 `filename` 参数，与 id 派生解耦。
 
 ## 冲突分析机制（push/pull 前置闸，核心）
 
@@ -157,7 +174,7 @@ interface Provider {
 private gist **只是不公开、并不加密**：有 URL 即可读，可能被缓存/索引。**别把密钥/凭据放进拓扑再同步**。（对齐环境安全约束：发往外部服务即已发布。）
 
 ### 落地期真机 tell（仓库文化，实现时实测标注）
-GitHub Gist 历史上会改写以 `.` 开头的文件名。落地时实测 `gh gist create .kb-topology.yaml` 实际存成什么名：若被改写，则映射为非点名（如 `kb-topology.yaml`）记入 `state.json.remote_filename`，push/pull 都据此定位远端文件。**真机核定，不臆测。**
+远端文件名用非点名 `kb-topology.<repoId>.yaml`（见「repo-url 派生精简 id」节），已绕开 GitHub 改写点开头文件名的历史坑。仍需真机核定的是：`gh gist create --filename <name> -`（stdin）实际存成的文件名是否恰为传入名，以及 `gh gist edit <id> --filename <name> -` 从 stdin 改写指定文件的确切 flag 语义。**真机核定，不臆测**（provider 全经注入 `runGh`，单测只断言调用 args，真连语义在收口任务实测）。
 
 ## 与既有机制的边界
 - **不写 KB sync 标记**：插件是独立进程，天然不碰 `writeSyncMarker()`（`cli/domain/kb-flow.mjs`）。命名「x-kb sync」与内部「sync 标记」（hook 债信号）是**两条正交轴**，插件永不写后者。
@@ -169,6 +186,7 @@ GitHub Gist 历史上会改写以 `.` 开头的文件名。落地时实测 `gh g
 - `conflict.mjs`（纯函数）：六态 verdict 全覆盖（含 base 未知的 first-push/first-contact）。
 - `state.mjs`：读写 round-trip、缺字段容错、base.yaml 缓存一致。
 - `locate.mjs`：`X_KB_DIR` 绝对/相对、回退找 `.git`。
+- `repo-id.mjs`：`normalizeRepoUrl` 归一 ssh/https 同仓同串、`deriveRepoId` 有 remote → `slug-hash8`（https/ssh 同 id）、无 remote 回退 path 派生、`topologyFilename` 拼 `kb-topology.<id>.yaml`。
 - push：注入假 `runGh` → 首推 create、非首推 edit、`in-sync` no-op、冲突物化（产 remote/base 文件 + 退出码 3 + `--json` 契约）、`--force` 越闸。
 - pull：快进备份+原子写+调 validate、冲突物化、id 缺失/不一致、validate 失败保 `.bak`。
 - `--analyze <cmd>`：注入桩 cmd → 断言收到位置参与环境变量，插件在其退出后退出。
