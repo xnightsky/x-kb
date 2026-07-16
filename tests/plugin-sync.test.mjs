@@ -500,17 +500,38 @@ test('pull：无 id 且无 state → exit 1', () => {
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
-test('pull：local-ahead 无 force → 冲突 exit 3，不覆盖本地', () => {
+test('pull：local-ahead 无 force → 三方合并 clean → 自动应用，推进 base=远端', () => {
   const d = mkdtempSync(join(tmpdir(), 'kbsync-pull3-'));
   try {
     const topoPath = join(d, '.kb-topology.yaml');
     writeFileSync(topoPath, 'LOCALCHANGED');
     writeState(d, { provider: 'gist', gist_id: 'g1', remote_filename: 'kb-topology.yaml', base_hash: sha256('BASE') });
+    writeBaseCache(d, Buffer.from('BASE'));
     const provider = { pull: () => ({ content: 'BASE', filename: 'kb-topology.yaml', updatedAt: 't' }), webUrl: () => 'u' }; // 远端==base（未改）
-    const r = runPull({ topoDir: d, topoPath, provider, gistArg: null, force: false, analyzeCmd: null, validate: okValidate, now: () => 't', json: true });
+    const runGit = () => ({ status: 0, stdout: 'MERGED', stderr: '', error: null });
+    const r = runPull({ topoDir: d, topoPath, provider, gistArg: null, force: false, analyzeCmd: null, validate: okValidate, runGit, now: () => 't', json: true });
+    assert.equal(r.exitCode, 0);
+    assert.equal(rf(topoPath, 'utf-8'), 'MERGED');
+    assert.equal(rf(topoPath + '.bak', 'utf-8'), 'LOCALCHANGED', '覆盖前备份');
+    assert.equal(readState(d).base_hash, sha256('BASE'), 'pull base 推进为远端内容 R');
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('pull：diverged 无 force → 三方合并冲突 → 本地留标记退 3，.bak 存原，不推进 base', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-pull3b-'));
+  try {
+    const topoPath = join(d, '.kb-topology.yaml');
+    writeFileSync(topoPath, 'LOCALCHANGED');
+    writeState(d, { provider: 'gist', gist_id: 'g1', remote_filename: 'kb-topology.yaml', base_hash: sha256('BASE') });
+    writeBaseCache(d, Buffer.from('BASE'));
+    const provider = { pull: () => ({ content: 'REMOTECHANGED', filename: 'kb-topology.yaml', updatedAt: 't' }), webUrl: () => 'u' };
+    const runGit = () => ({ status: 1, stdout: '<<<<<<< LOCAL\nLOCALCHANGED\n=======\nREMOTECHANGED\n>>>>>>> REMOTE\n', stderr: '', error: null });
+    const r = runPull({ topoDir: d, topoPath, provider, gistArg: null, force: false, analyzeCmd: null, validate: okValidate, runGit, now: () => 't', json: true });
     assert.equal(r.exitCode, 3);
-    assert.equal(r.json.verdict, 'local-ahead');
-    assert.equal(rf(topoPath, 'utf-8'), 'LOCALCHANGED', '冲突不覆盖本地');
+    assert.equal(r.json.verdict, 'diverged');
+    assert.match(rf(topoPath, 'utf-8'), /<<<<<<</);
+    assert.equal(rf(topoPath + '.bak', 'utf-8'), 'LOCALCHANGED');
+    assert.equal(readState(d).base_hash, sha256('BASE'), '冲突不推进 base');
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
