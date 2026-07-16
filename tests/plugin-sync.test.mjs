@@ -133,7 +133,11 @@ test('decidePush：可快进 vs 冲突 vs force', () => {
   assert.equal(decidePush('diverged', false), 'conflict');
   assert.equal(decidePush('diverged', true), 'push');
   assert.equal(decidePush('first-contact', false), 'conflict');
+  assert.equal(decidePush('first-contact', true), 'push');
+  assert.equal(decidePush('remote-missing', false), 'conflict');
   assert.equal(decidePush('remote-missing', true), 'create');
+  assert.equal(decidePush('remote-only', false), 'conflict');
+  assert.equal(decidePush('empty', false), 'conflict');
 });
 
 test('decidePull：可快进 vs 冲突 vs error', () => {
@@ -143,7 +147,11 @@ test('decidePull：可快进 vs 冲突 vs error', () => {
   assert.equal(decidePull('local-ahead', false), 'conflict');
   assert.equal(decidePull('local-ahead', true), 'pull');
   assert.equal(decidePull('diverged', false), 'conflict');
+  assert.equal(decidePull('diverged', true), 'pull');
+  assert.equal(decidePull('first-contact', false), 'conflict');
+  assert.equal(decidePull('first-contact', true), 'pull');
   assert.equal(decidePull('first-push', false), 'error');
+  assert.equal(decidePull('remote-missing', false), 'error');
   assert.equal(decidePull('empty', false), 'error');
 });
 
