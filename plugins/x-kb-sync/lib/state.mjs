@@ -1,8 +1,9 @@
 /**
  * @file state.mjs — 同步机器态 sidecar（<dir>/.kb-sync/）：state.json + base.yaml 缓存。
  */
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { writeFileAtomic } from './util.mjs';
 
 const SIDECAR = '.kb-sync';
 const STATE_FILE = 'state.json';
@@ -22,7 +23,7 @@ export function readState(dir) {
 export function writeState(dir, state) {
   const sd = sidecarDir(dir);
   mkdirSync(sd, { recursive: true });
-  writeFileSync(join(sd, STATE_FILE), JSON.stringify(state, null, 2) + '\n');
+  writeFileAtomic(join(sd, STATE_FILE), JSON.stringify(state, null, 2) + '\n');
 }
 
 /** 删除整个 sidecar（含 base 缓存）。@param {string} dir */
@@ -33,12 +34,13 @@ export function clearState(dir) {
 /** @param {string} dir @returns {Buffer|null} */
 export function readBaseCache(dir) {
   const p = join(sidecarDir(dir), BASE_FILE);
-  return existsSync(p) ? readFileSync(p) : null;
+  if (!existsSync(p)) return null;
+  try { return readFileSync(p); } catch { return null; }
 }
 
 /** @param {string} dir @param {Buffer|string} bytes */
 export function writeBaseCache(dir, bytes) {
   const sd = sidecarDir(dir);
   mkdirSync(sd, { recursive: true });
-  writeFileSync(join(sd, BASE_FILE), bytes);
+  writeFileAtomic(join(sd, BASE_FILE), bytes);
 }

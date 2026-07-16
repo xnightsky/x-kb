@@ -137,7 +137,9 @@ test('decidePush：可快进 vs 冲突 vs force', () => {
   assert.equal(decidePush('remote-missing', false), 'conflict');
   assert.equal(decidePush('remote-missing', true), 'create');
   assert.equal(decidePush('remote-only', false), 'conflict');
+  assert.equal(decidePush('remote-only', true), 'conflict');
   assert.equal(decidePush('empty', false), 'conflict');
+  assert.equal(decidePush('empty', true), 'conflict');
 });
 
 test('decidePull：可快进 vs 冲突 vs error', () => {
@@ -151,8 +153,11 @@ test('decidePull：可快进 vs 冲突 vs error', () => {
   assert.equal(decidePull('first-contact', false), 'conflict');
   assert.equal(decidePull('first-contact', true), 'pull');
   assert.equal(decidePull('first-push', false), 'error');
+  assert.equal(decidePull('first-push', true), 'error');
   assert.equal(decidePull('remote-missing', false), 'error');
+  assert.equal(decidePull('remote-missing', true), 'error');
   assert.equal(decidePull('empty', false), 'error');
+  assert.equal(decidePull('empty', true), 'error');
 });
 
 test('state：无 sidecar → readState null / readBaseCache null', () => {
