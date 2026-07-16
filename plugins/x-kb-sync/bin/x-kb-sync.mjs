@@ -49,6 +49,61 @@ if (!sub || sub.startsWith('-')) {
   process.exit(2);
 }
 
-// 子命令分发在 Task 12 接入；此处占位。
-process.stderr.write(`未知 sync 子命令: ${sub}\n`);
-process.exit(2);
+import { spawnSync } from 'node:child_process';
+import { locateTopology } from '../lib/locate.mjs';
+import { runGh, GhError } from '../lib/gh.mjs';
+import { getProvider } from '../lib/providers/index.mjs';
+import { deriveRepoId, topologyFilename } from '../lib/repo-id.mjs';
+import { runPush } from '../lib/commands/push.mjs';
+import { runPull } from '../lib/commands/pull.mjs';
+import { runStatus } from '../lib/commands/status.mjs';
+import { runOpen } from '../lib/commands/open.mjs';
+import { runUnlink } from '../lib/commands/unlink.mjs';
+
+// —— flag 解析（极简，够用）——
+const rest = argv.slice(1);
+const has = (f) => rest.includes(f);
+const valOf = (f) => { const i = rest.indexOf(f); return i >= 0 ? rest[i + 1] : null; };
+const json = has('--json');
+const force = has('--force');
+const analyzeCmd = valOf('--analyze');
+const positional = rest.filter((a, i) => !a.startsWith('-') && rest[i - 1] !== '--analyze');
+
+const { dir: topoDir, path: topoPath } = locateTopology({ env: process.env, cwd: process.cwd() });
+const provider = getProvider('gist', { runGh });
+// repo-url 派生精简 id → gist 内文件名（默认，首推时落 state；之后以 state.remote_filename 为准）。
+const { id: repoId, url: repoUrl } = deriveRepoId({ cwd: process.cwd() });
+const defaultFilename = topologyFilename(repoId);
+const now = () => new Date().toISOString();
+// x-kb validate 缝：继承 cwd/env（内置动词，不受递归哨兵限制）。
+const validate = () => {
+  const r = spawnSync('x-kb', ['validate'], { encoding: 'utf-8', cwd: process.cwd(), env: process.env });
+  return { status: r.error ? 1 : (r.status ?? 1), stderr: (r.stderr ?? '') + (r.error ? String(r.error.message) : '') };
+};
+
+function emit(result) {
+  if (json) process.stdout.write(JSON.stringify(result.json) + '\n');
+  else for (const l of result.lines) { if (l) process.stdout.write(l + '\n'); }
+  process.exit(result.exitCode);
+}
+
+try {
+  switch (sub) {
+    case 'push':   emit(runPush({ topoDir, topoPath, provider, force, analyzeCmd, now, json, defaultFilename, repoId, repoUrl })); break;
+    case 'pull':   emit(runPull({ topoDir, topoPath, provider, gistArg: positional[0] ?? null, force, analyzeCmd, validate, now, json, defaultFilename, repoId, repoUrl })); break;
+    case 'status': emit(runStatus({ topoDir, topoPath, provider, json })); break;
+    case 'open':   emit(runOpen({ topoDir, provider, runGh, json })); break;
+    case 'unlink': emit(runUnlink({ topoDir, json })); break;
+    default:
+      process.stderr.write(`未知 sync 子命令: ${sub}\n${HELP}`);
+      process.exit(2);
+  }
+} catch (e) {
+  if (e instanceof GhError) {
+    if (e.stderr) process.stderr.write(e.stderr.endsWith('\n') ? e.stderr : e.stderr + '\n');
+    process.stderr.write('（如未登录: gh auth login）\n');
+    process.exit(e.status || 1);
+  }
+  process.stderr.write(`x-kb sync 失败: ${e.message}\n`);
+  process.exit(1);
+}

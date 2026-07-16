@@ -517,5 +517,59 @@ test('unlink：删 sidecar，exit 0；再 status 为 not-linked', () => {
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
+import { chmodSync, mkdirSync as mkd, symlinkSync } from 'node:fs';
+
+if (process.platform !== 'win32') {
+  // 造一个假 gh：create 回 URL、api 回 JSON、edit 成功
+  const mkFakeGh = (work) => {
+    const bin = join(work, 'bin');
+    mkd(bin, { recursive: true });
+    const gh = join(bin, 'gh');
+    writeFileSync(gh, `#!/usr/bin/env node
+const a = process.argv.slice(2);
+if (a[0]==='gist' && a[1]==='create') { console.log('https://gist.github.com/u/fakeid'); process.exit(0); }
+if (a[0]==='gist' && a[1]==='edit') { process.exit(0); }
+if (a[0]==='api') { console.log(JSON.stringify({ updated_at:'t', html_url:'https://gist.github.com/u/fakeid', files:{ 'kb-topology.yaml':{ content:'REMOTE' } } })); process.exit(0); }
+process.exit(0);
+`, 'utf-8');
+    chmodSync(gh, 0o755);
+    return bin;
+  };
+
+  test('e2e：x-kb-sync push（首推）→ 建 state + exit 0，gh create 被调', () => {
+    const work = mkdtempSync(join(tmpdir(), 'kbsync-e2e-'));
+    try {
+      mkd(join(work, '.git'), { recursive: true });
+      writeFileSync(join(work, '.kb-topology.yaml'), 'LOCAL');
+      const ghBin = mkFakeGh(work);
+      const r = spawnSync(process.execPath, [pluginBin, 'push', '--json'], {
+        encoding: 'utf-8', cwd: work,
+        env: { ...process.env, PATH: `${ghBin}:${process.env.PATH}`, X_KB_DIR: '' },
+      });
+      assert.equal(r.status, 0, r.stderr);
+      const out = JSON.parse(r.stdout);
+      assert.equal(out.gist_id, 'fakeid');
+    } finally { rmSync(work, { recursive: true, force: true }); }
+  });
+
+  test('e2e：经宿主 x-kb sync status → Git 剥名分发到插件（symlink 无扩展名）', () => {
+    const work = mkdtempSync(join(tmpdir(), 'kbsync-e2e2-'));
+    try {
+      mkd(join(work, '.git'), { recursive: true });
+      writeFileSync(join(work, '.kb-topology.yaml'), 'LOCAL');
+      const ghBin = mkFakeGh(work);
+      chmodSync(pluginBin, 0o755);
+      symlinkSync(pluginBin, join(ghBin, 'x-kb-sync'));
+      const realCli = join(kbRoot, 'cli', 'kb-cli.mjs');
+      const r = spawnSync(process.execPath, [realCli, 'sync', 'status', '--json'], {
+        encoding: 'utf-8', cwd: work,
+        env: { ...process.env, PATH: `${ghBin}:${process.env.PATH}`, KB_CLI_PATH: '', X_KB_DIR: '' },
+      });
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(r.stdout, /not-linked/);
+    } finally { rmSync(work, { recursive: true, force: true }); }
+  });
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
