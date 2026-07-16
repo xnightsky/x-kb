@@ -1890,9 +1890,10 @@ test('merge：注入 runGit status>0 → conflicts 数、clean=false、merged �
 });
 
 test('merge：真跑 git（不在 .git 仓库内）——不重叠自动合并 clean', () => {
-  const r = threeWayMerge({ base: 'a\nb\nc\n', local: 'a\nB2\nc\n', remote: 'a\nb\nC2\n' });
+  // 两处改动须隔开足够上下文：相邻单行改动 git 会判重叠冲突。此处改 line2 与 line5。
+  const r = threeWayMerge({ base: 'a\nb\nc\nd\ne\n', local: 'a\nB2\nc\nd\ne\n', remote: 'a\nb\nc\nd\nE2\n' });
   assert.equal(r.clean, true);
-  assert.equal(r.merged, 'a\nB2\nC2\n');
+  assert.equal(r.merged, 'a\nB2\nc\nd\nE2\n');
 });
 
 test('merge：真跑 git——重叠改动留 <<<<<<< ======= >>>>>>> 标记', () => {
