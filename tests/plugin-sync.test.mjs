@@ -20,6 +20,7 @@ import { GhError } from '../plugins/x-kb-sync/lib/gh.mjs';
 import { makeGistProvider } from '../plugins/x-kb-sync/lib/providers/gist.mjs';
 import { getProvider } from '../plugins/x-kb-sync/lib/providers/index.mjs';
 import { normalizeRepoUrl, deriveRepoId, topologyFilename } from '../plugins/x-kb-sync/lib/repo-id.mjs';
+import { materializeConflict, runAnalyzeCmd } from '../plugins/x-kb-sync/lib/materialize.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const kbRoot = resolve(__dirname, '..');
@@ -273,6 +274,44 @@ test('repo-id：无 remote → 回退仓根 basename + path hash，source=path�
 
 test('repo-id：topologyFilename → kb-topology.<id>.yaml（非点开头）', () => {
   assert.equal(topologyFilename('repo-3f9a1c2d'), 'kb-topology.gh-repo-3f9a1c2d.yaml');
+});
+
+test('materialize：写 .remote / .base（有 base）兄弟文件，返回路径', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-mat-'));
+  try {
+    const topoPath = join(d, '.kb-topology.yaml');
+    writeFileSync(topoPath, 'LOCAL');
+    const f = materializeConflict({ topoPath, localBytes: 'LOCAL', remoteBytes: 'REMOTE', baseBytes: Buffer.from('BASE') });
+    assert.equal(f.local, topoPath);
+    assert.equal(rf(f.remote, 'utf-8'), 'REMOTE');
+    assert.equal(rf(f.base, 'utf-8'), 'BASE');
+    assert.equal(f.remote, topoPath + '.remote');
+    assert.equal(f.base, topoPath + '.base');
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('materialize：无 base 缓存 → base=null，不产 .base', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-mat2-'));
+  try {
+    const topoPath = join(d, '.kb-topology.yaml');
+    writeFileSync(topoPath, 'LOCAL');
+    const f = materializeConflict({ topoPath, localBytes: 'LOCAL', remoteBytes: 'REMOTE', baseBytes: null });
+    assert.equal(f.base, null);
+    assert.equal(existsSync(topoPath + '.base'), false);
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('runAnalyzeCmd：spawn 收到位置参 <local> <remote> [<base>] + 环境变量', () => {
+  let seen = null;
+  const files = { local: '/L', remote: '/R', base: '/B' };
+  runAnalyzeCmd('mytool', { topoPath: '/T', files, spawn: (cmd, args, opts) => { seen = { cmd, args, opts }; return { status: 0 }; } });
+  assert.equal(seen.cmd, 'mytool');
+  assert.deepEqual(seen.args, ['/L', '/R', '/B']);
+  assert.equal(seen.opts.env.X_KB_SYNC_LOCAL, '/L');
+  assert.equal(seen.opts.env.X_KB_SYNC_REMOTE, '/R');
+  assert.equal(seen.opts.env.X_KB_SYNC_BASE, '/B');
+  assert.equal(seen.opts.env.X_KB_SYNC_TOPOLOGY, '/T');
+  assert.equal(seen.opts.stdio, 'inherit');
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);
