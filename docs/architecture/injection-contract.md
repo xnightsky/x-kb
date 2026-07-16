@@ -11,7 +11,7 @@ status: active
 
 投递层有**两个 adapter**——Claude Code 走**进程外子进程**（`hooks.json` 声明、stdout 出 JSON），pi 走**进程内 extension**（`pi.on(event, handler)`）。**事件面不同，但注入语义必须一致**。注入只有**四类 + 一个闸**；每个 adapter 各维护一张事件表，随各自宿主版本就地校准。
 
-投递层还有**第二条面**：**slash command**（用户敲 `/x` 主动 pull 一个动作，≠ extension 主动 push 注入）。本文主体讲注入（push），命令面（pull）见末尾 [「另一条投递面：slash command」](#另一条投递面slash-command用户主动-pull--注入-push)。
+投递层曾有一条 **slash command 面**（用户敲 `/kb-*` 主动 pull 动作），已于 2026-07 全部移除，改为 CLI 动词直接调用（见下文[「已移除：slash command」](#已移除slash-command)）。本体讲注入（push）。
 
 ## 注入的四类 + 一个闸（adapter 中立）
 
@@ -89,6 +89,21 @@ async emitContext(messages) {
 - 原地 `event.messages.push()` **已生效**（`event.messages` 别名 `currentMessages`、无返回时保留被改的引用；mock 测试亦守此）；本项目 **`push` + `return` 双保险**——push 满足现行行为与测试，`return { messages }` 兼顾官方 `ContextEventResult` 契约，不赌单一路径。
 - handler 抛错被 `emitContext` 吞掉（`emitError`），不破 agent loop。
 
+## 会话键来源（`--mine` 按哪个变量隔离本会话）
+
+flow 状态按会话键存于 `tmpdir/kb-flow/<会话键>/`；`x-kb flow list --mine` 等按会话过滤的读取，会话键解析优先级（`cli/domain/kb-flow.mjs` `sessionKey`）：
+
+`KB_FLOW_SESSION` › `CLAUDE_CODE_SESSION_ID` › `'default'`
+
+| 宿主 | 提供的会话键变量 | 谁设、设成什么 |
+| --- | --- | --- |
+| Claude Code | `CLAUDE_CODE_SESSION_ID` | 宿主**原生**注入（总在 env，与插件无关） |
+| pi | `KB_FLOW_SESSION` | pi 扩展 `session_start` 设为 `pi-<sessionId>`（`extension/pi/index.mjs`；尊重外部已设值） |
+
+该变量在 `process.env` 里、被宿主的 bash 工具继承，故模型手敲 `x-kb flow list --mine` 与宿主内部读到的是同一会话键、同一份 flow 状态。
+
+> caveat：pi 的键由**扩展**在 `session_start` 写入，非 pi 二进制原生；裸 pi（未加载 x-kb 扩展）无此键，flow 全塌进 `'default'` 桶（多会话互相可见）。Claude 的 `CLAUDE_CODE_SESSION_ID` 是宿主原生。
+
 ## 契约不变量（两 adapter 都必须守）
 
 1. **启动上下文 = 每会话一份**，两 adapter 一致；**不得每回合重注**。CC 用 `SessionStart`，Pi 用首个 `context`；resume / 新进程重开随之重注。
@@ -110,52 +125,23 @@ async emitContext(messages) {
 | `nudge` | `Stop` ✅ | 无（已知分歧） |
 | flow-gate | `PreToolUse` ✅ | 无（已知分歧） |
 
-## 另一条投递面：slash command（用户主动 pull ≠ 注入 push）
+## 已移除：slash command
 
-前文全是**注入**：extension 挑时机主动 push 一段 context 进对话。投递层还有第二条面——**slash command**：用户敲 `/x` 主动**拉**一个动作。两者正交（系统在合适时机塞 vs 用户想要时点），但共享同一个 CLI（`x-kb`）与同一批只读计算，只是触发者不同。
+`/kb-*` slash 命令（Claude 的 `.claude/commands/` 与插件命令 `/kb:routing-status`、pi 的 `registerCommand`）**已全部移除**。
 
-> 校准依据同 pi adapter 段：本机 `@earendil-works/pi-coding-agent@0.80.3` 的 `dist/core/slash-commands.d.ts` + `extensions/types.d.ts`（S1 真身）。DeepWiki（S2）仅给「extension 支持 command / prompt template」的粗描述、无 API 细节（与其事件 registry 一样不作准），故本节全走 S1。
-
-### Claude Code：markdown 命令（已实现）
-
-CC 插件靠 `plugin.json` 的 `"commands": "./claude/commands/"` 声明一个目录；目录里每个 `*.md` = 一条命令，按**插件名加前缀**调用（`/kb:<文件名>`）。命令体是 markdown：frontmatter（`description` / `allowed-tools`）+ 正文（`` !`cmd` `` 内联跑 shell，把输出喂给模型转述）。
-
-| 命令 | 载体 | 干什么 | 归属 |
-| --- | --- | --- | --- |
-| `/kb:routing-status` | `extension/claude/commands/routing-status.md` | 跑 `x-kb flow list` → 让模型如实汇报活跃链状态 | **插件内**（随 kb 插件发布） |
-| `/kb-on`·`/kb-off`·`/kb-trace-on`·`/kb-trace-off` | `.claude/commands/*.md` | 切 `cli.enable` / `cli.trace` 总闸 | **仓本地 dev**（开发 x-kb 用，不随插件发） |
-
-> 关键区分：只有 `/kb:routing-status` 属**可发布投递物**（在插件契约内）；`kb-*` 那批是本仓 `.claude/commands/` 的开发期工具。`plugin.json` 里 "/kb:* 命令" 是描述性宣称，**当前实发仅一条**。
-
-### pi：三种来源都能进 slash（本次实发 5 条 · 走 extension）
-
-pi 的 slash 命令有三个来源（`SlashCommandSource = "extension" | "prompt" | "skill"`），外加内建（`/model` `/compact` `/resume` …）。输入管线里 **extension command 先被截获**（命中即 bypass、不进 agent loop），其次才做 skill / prompt template 展开。
-
-| 来源 | 怎么注册 | 载体 | 对标 CC | 备注 |
-| --- | --- | --- | --- | --- |
-| `extension` | `pi.registerCommand(name, {description?, getArgumentCompletions?, handler})` | **纯 JS**：`handler(args, ctx) => Promise<void>`，用 `ctx.ui.notify/select/confirm` 交互 | **无对应**（CC markdown 命令只能展开文本 + 跑 `!bash`） | 最能干：可自己 spawn `x-kb` 并渲染结果；`registerCommand` 仅交互模式可点 |
-| `prompt` | markdown prompt template：`/名` 展开 `名.md` 成一段 prompt | `.pi/prompts/*.md`、`~/.pi/agent/prompts/*.md`、包内 `prompts/` 或 `package.json#pi.prompts`、settings `prompts`、`--prompt-template`；extension 可在 `resources_discover` 事件返回 `{promptPaths}` **动态挂** | **= CC `commands/*.md`**（1:1 心智） | frontmatter `description` / `argument-hint`；参数 `$1` `$@` `$ARGUMENTS` `${@:N}` `${@:N:L}` |
-| `skill` | `/skill:名` 加载技能；extension 可在 `resources_discover` 返回 `{skillPaths}` | `SKILL.md` 目录 | ≈ CC skill | `enableSkillCommands` 开关 |
-
-**x-kb 实现（本次落地，全走 `extension` 源 · `pi.registerCommand`，见 `extension/pi/index.mjs`）**：
-
-| pi 命令 | x-kb 动作 | 对标 CC |
+| 宿主 | 原 slash 命令 | 替换为 |
 | --- | --- | --- |
-| `/kb-status` | `flow list --mine`（**本次新增** `--mine`：只列本会话链） | CC `/kb:routing-status` 的对应物（改名 `kb-status` + 只看本会话） |
-| `/kb-on` · `/kb-off` | `enable` / `disable`（`cli.enable` 总闸） | CC 仓本地 `/kb-on` · `/kb-off` |
-| `/kb-trace-on` · `/kb-trace-off` | `trace-on` / `trace-off`（召回 trace） | CC 仓本地 `/kb-trace-on` · `/kb-trace-off` |
+| Claude Code（插件） | `/kb:routing-status` | `x-kb flow list` |
+| Claude Code（仓本地 dev） | `/kb-on`·`/kb-off`·`/kb-trace-on`·`/kb-trace-off` | `x-kb enable`·`disable`·`trace-on`·`trace-off` |
+| Pi | `/kb-status`·`/kb-on`·`/kb-off`·`/kb-trace-on`·`/kb-trace-off` | `x-kb flow list --mine`·`enable`·`disable`·`trace-on`·`trace-off` |
 
-- **全 `registerCommand`（非 prompt template）**：handler 直 spawn x-kb、`ctx.ui.notify` 直印，零模型往返（`/kb-status` 是读、切闸是确定性动作，都不必绕模型）。`prompt` 源本次未用；skill 由 Pi 自动发现 `~/.agents/skills`，无需 extension 重挂。
-- **pi 会话隔离（配套）**：pi 不给子进程注 session id → flow 状态本会塌进 `'default'` 桶（多 pi 会话互相看到）。adapter 在 `session_start` 用 `ctx.sessionManager.getSessionId()` 注 `process.env.KB_FLOW_SESSION=pi-<sid>`（**尊重外部已设值**）；pi 单进程内 bash 工具继承 env，模型跑的 `flow start/next` 与 `/kb-status` 读取同键 → `--mine` 才真按 pi 会话过滤。
-- **发布路径**：命令随 extension 自带（写在 `extension/pi/index.mjs`），**不依赖用户手拷** `.pi/`。
-- **交互态限定**（S1 实证）：slash 解析只在**交互编辑器**里做；headless `pi -p` 单发直接走 `session.prompt(原文)`（`dist/modes/print-mode.js`），**不过命令/模板解析**——`/kb-on` 当 `-p` 原文会被当普通用户消息发出，不执行。故 headless 下的投递主力仍是注入线（menu / staleness）；命令面与注入面**不重叠、互补**。
+所有开关与状态查询改用对应 CLI 动词直接调用（`x-kb enable` / `disable` / `trace-on` / `trace-off` / `flow list --mine`）。详情见 [`docs/guide/cli/commands.md`](../guide/cli/commands.md)。
 
 ## 已知分歧 & 演进
 
 - **staleness 默认开关不对称**：CC 侧 `Stop` staleness 受 `KB_DEBT_EMIT` 闸门、**默认关**；pi 侧 `context` staleness `evaluateKbDebt` 命中即注、**默认开**（arm 后越阈）。本次不动，记此差异。
 - **pi 无 `nudge` / flow-gate（指当前 adapter 未实现，非能力缺失）**：x-kb pi adapter 目前不发停滞催办、无硬闸。**能力上 pi 具备**：硬闸可挂 `tool_call`*（`ToolCallEventResult.block`）；停滞催办 / 强制续跑可从 `agent_end`（更准是 `agent_settled`，续跑后才 fire）命令式调 `ExtensionActions.sendMessage(deliverAs:"followUp")` → pi `agent.continue()` 起新一轮（S1：`dist/core/extensions/types.d.ts@0.80.7`；runtime `_handlePostAgentRun`→`agent.continue()` 经 deepwiki 佐证）。但两宿主都无法替模型发起 tool call，续跑仍是「续命+重注」非「保证 pump」——力度取舍见 [scenario-consume-form](../design/2026-07-15-scenario-consume-form.md)。均属后续增量。
 - **Pi skill 发现已核实，不是根治点**：0.80.6 的 package manager 会同时自动发现 `~/.pi/agent/skills` 与用户级 `~/.agents/skills`，resource loader 还会按真实路径去重。x-kb 入口已安装到 `~/.agents/skills` 时，再用 `resources_discover` 返回同一路径没有新增语义；行为回放也证明“skill 已可见”不等于弱模型会加载。根治切口应放在 `scenario --json` 的确定性 `next_action` 与 flow dispatch，而不是复制或重复挂载 skill。
-- **pi slash command 已补（本次）**：pi 发 `/kb-status`（`flow list --mine`）+ `/kb-on|off|trace-on|trace-off`，全走 `extension`（`registerCommand`）；配套新增 CLI `flow list --mine` 与 `session_start` 注 `KB_FLOW_SESSION=pi-<sid>` 做 pi 会话隔离。`prompt` 源仍留作演进，skill 走 Pi 原生共享发现。
 
 ## 当前落地
 
