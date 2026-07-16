@@ -24,6 +24,8 @@ import { materializeConflict, runAnalyzeCmd } from '../plugins/x-kb-sync/lib/mat
 import { runStatus } from '../plugins/x-kb-sync/lib/commands/status.mjs';
 import { runPush } from '../plugins/x-kb-sync/lib/commands/push.mjs';
 import { runPull } from '../plugins/x-kb-sync/lib/commands/pull.mjs';
+import { runOpen } from '../plugins/x-kb-sync/lib/commands/open.mjs';
+import { runUnlink } from '../plugins/x-kb-sync/lib/commands/unlink.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const kbRoot = resolve(__dirname, '..');
@@ -481,6 +483,37 @@ test('pull：gistArg 与 state 记录不一致且无 force → 拒绝 exit 1', (
     const r = runPull({ topoDir: d, topoPath, provider, gistArg: 'gDIFFERENT', force: false, analyzeCmd: null, validate: okValidate, now: () => 't', json: true });
     assert.equal(r.exitCode, 1);
     assert.match(r.lines.join(' '), /不一致|--force/);
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('open：已关联 → 调 gh gist view --web，exit 0', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-open-'));
+  try {
+    writeState(d, { provider: 'gist', gist_id: 'g1', remote_filename: 'kb-topology.yaml' });
+    let seen = null;
+    const provider = { webUrl: () => 'https://gist.github.com/g1' };
+    const runGh = (args) => { seen = args; return { status: 0, stdout: '', stderr: '', error: null }; };
+    const r = runOpen({ topoDir: d, provider, runGh, json: false });
+    assert.equal(r.exitCode, 0);
+    assert.match(seen.join(' '), /gist view g1 --web/);
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('open：未关联 → exit 1', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-open2-'));
+  try {
+    const r = runOpen({ topoDir: d, provider: { webUrl: () => 'u' }, runGh: () => ({ status: 0 }), json: false });
+    assert.equal(r.exitCode, 1);
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('unlink：删 sidecar，exit 0；再 status 为 not-linked', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-unlink-'));
+  try {
+    writeState(d, { provider: 'gist', gist_id: 'g1', remote_filename: 'kb-topology.yaml' });
+    const r = runUnlink({ topoDir: d, json: true });
+    assert.equal(r.exitCode, 0);
+    assert.equal(readState(d), null);
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
