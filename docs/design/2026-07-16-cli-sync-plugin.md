@@ -208,3 +208,58 @@ private gist **只是不公开、并不加密**：有 URL 即可读，可能被�
 
 ## 落地隔离
 全部改动在 `.worktrees/feat-cli-sync-plugin`（分支 `feat/cli-sync-plugin`）内做，不碰 main（仓库偏好）。
+
+---
+
+## R2：`repo` provider —— 可算稳定指针后端（新增，默认仍 gist）
+
+### 动机
+gist 的 id 是 GitHub 随机发的、**算不出**,create/update 只能靠本地 sidecar 记的 `gist_id`;sidecar 在 `X_KB_DIR`(gitignored、每机一份)不跨机 → **换机/新克隆会 create 出重复 gist**。GitHub gist API 也没有「按文件名/属性查」的端点,发现只能 `LIST 全量 + 本地 filter`。
+
+repo 不一样:**`owner/repo/path` 可确定寻址,而三段都能本地算** → 一次 `GET …/contents/{path}` 判碰撞(200=update / 404=create),**O(1)、无 LIST、丢 sidecar 也能重算收敛到同一处**。这就是「可算的稳定指针」。
+
+### 可算稳定指针
+```
+owner = gh api /user .login        （或 X_KB_SYNC_OWNER 覆盖）
+store = x-kb-sync-store            （default 仓名；X_KB_SYNC_STORE 覆盖）
+path  = kb-topology-<repoId>.yaml  （repoId 由 repo-url 算出；repo 内不需 gh- 标签）
+指针  = /repos/{owner}/{store}/contents/{path}
+```
+一个 store 仓可放多仓的拓扑(每 repoId 一个文件)。
+
+### push（纯 GET，无 LIST）
+1. `GET /repos/{owner}/{store}` → **404 就自动建私有 store 仓**（`gh repo create {owner}/{store} --private`）。
+2. `GET …/contents/{path}`：
+   - **404** → 远端不存在 = `first-push` → `PUT`（无 sha）create。
+   - **200** → 响应带 `content`(base64) + blob `sha`;content = 远端 R → 三方合并 → `PUT`（带 sha）update。
+3. 合并/base/repo-id 全复用（`conflict.mjs`/`merge.mjs` 不动）。**保底 = repo 自带 git 版本历史**(覆盖可回退，比 gist revision 更强)。
+
+### pull
+`GET …/contents/{path}`（`Accept: raw`）取 R → 与本地三方合并（同 gist）。碰撞检测就是这一次 contents GET。
+
+### 泛化 provider 接口（命令层 provider 无关）
+把命令层对 gist 的两处直连抽成 provider 方法,ctx 传 `{ state, repoId, repoUrl, defaultFilename }`：
+```
+interface Provider {
+  fetch(ctx) → { content, updatedAt } | { missing: true }      // 取远端(gist:按id+名 / repo:按算出的path)
+  store(ctx, content) → { persist, url, updatedAt }            // create-or-update,provider 内部判;返回要落 state 的字段
+  isLinked(state) → boolean                                    // status 用(gist:有 gist_id / repo:有 store)
+  webUrl(ctx) → string
+}
+```
+- **gist 实现**：`fetch`=有 gist_id 才 GET;`store`=无 id create / 有 id edit;`persist`={provider:'gist', gist_id, remote_filename}。
+- **repo 实现**：`fetch`=GET 算出的 path(404=missing);`store`=确保 store 仓→GET sha→PUT create/update;`persist`={provider:'repo', store, remote_path}。**不存随机 id**。
+- 命令层 `push`/`pull`/`status` 只调 `fetch`/`store`/`isLinked`/`webUrl`;create vs update 由 provider 内部决定,命令不再区分。
+
+### provider 选择
+默认 `gist`(向后兼容)。`x-kb sync push --provider repo` 首次选 repo → `store()` 把 `provider:'repo'` 落进 state → 之后自动走 repo。选择优先级：`state.provider`（已关联）> `--provider` flag > 默认 `gist`。bin 层读 state 定 provider 名再 `getProvider(name, {runGh})`。
+
+### sidecar（repo 形态）
+`{ provider:'repo', store:'x-kb-sync-store', remote_path:'kb-topology-<repoId>.yaml', repo_id, repo_url, base_hash, base_synced_at, remote_updated_at }`。**无随机 id** —— 指针可重算,sidecar 纯缓存/加速。
+
+### 认证
+复用 gh。需 `repo` scope（建仓 + 写 contents），比 gist 的 `gist` scope 高。缺 scope → gh 报错原样透传。
+
+### 范围内/外
+- 内：`repo.mjs` provider、接口泛化、命令层去 gist 专属、`--provider` flag、provider 选择、TDD、真机验（建 store 仓那步显式确认）。
+- 外：store 仓的清理/GC、多 owner/org store、按内容搜（GitHub 不支持）、gist→repo 迁移器。

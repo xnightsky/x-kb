@@ -2017,3 +2017,148 @@ export function threeWayMerge({ base, local, remote, runGit }) {
 
 ### R1 收口
 `node tests/plugin-sync.test.mjs` 全绿 + `pnpm run check` 全绿。commit `test(plugin-sync): 更新 push/pull 冲突用例为 merge 语义` 若测试单独提交。
+
+---
+
+## 修订 R2：`repo` provider（可算稳定指针后端）+ 泛化 provider 接口
+
+> 目标：新增 repo 文件后端（`/repos/{owner}/{store}/contents/{path}`，三段全本地算 → 一次 GET 判碰撞、无 LIST、无随机 id）。默认仍 `gist`，`--provider repo` 或 `state.provider` 切换。为此把命令层对 gist 的直连抽成 provider 三方法 `describe/fetch/store`（ctx 传 `{state,repoId,repoUrl,defaultFilename}`）。全程 TDD，`pnpm run check` 绿。详见设计 doc「R2」节。
+
+### 泛化接口契约（gist 与 repo 都实现）
+```
+describe(ctx) → { linked:boolean, persistBase:{provider,...locator}, url:string|null }
+fetch(ctx)    → { content, updatedAt } | { missing:true }        // 取远端
+store(ctx, content) → { persist:{provider,...locator}, url, updatedAt }   // create-or-update，内部判
+webUrl(state) → string
+```
+`persistBase`/`persist` 同形（要 merge 进 state 的 provider+locator 字段）。命令层只调这四个，**不再碰 gist_id/filename**。
+
+### R2-a：泛化 `gist.mjs` 到 describe/fetch/store（TDD）
+把现有 `push/pull/describe` 收敛成：
+```js
+describe(ctx) {
+  const st = ctx.state ?? {};
+  const linked = !!st.gist_id;
+  return { linked, persistBase: { provider: 'gist', gist_id: st.gist_id ?? null, remote_filename: st.remote_filename ?? ctx.defaultFilename }, url: st.gist_id ? gistUrl(st.gist_id) : null };
+}
+fetch(ctx) {
+  const st = ctx.state ?? {};
+  if (!st.gist_id) return { missing: true };
+  const json = api(st.gist_id);
+  const f = pickFile(json, st.remote_filename ?? ctx.defaultFilename);
+  return { content: f.content, updatedAt: json.updated_at };
+}
+store(ctx, content) {
+  const st = ctx.state ?? {};
+  const filename = st.remote_filename ?? ctx.defaultFilename;
+  if (!st.gist_id) {
+    const r = ensureOk(runGh(['gist', 'create', '--filename', filename, '-'], { input: content }));
+    const url = r.stdout.trim().split(/\s+/).pop();
+    return { persist: { provider: 'gist', gist_id: url.split('/').pop(), remote_filename: filename }, url, updatedAt: null };
+  }
+  ensureOk(runGh(['gist', 'edit', st.gist_id, '--filename', filename, '-'], { input: content }));
+  return { persist: { provider: 'gist', gist_id: st.gist_id, remote_filename: filename }, url: gistUrl(st.gist_id), updatedAt: null };
+}
+webUrl(state) { return gistUrl(state.gist_id); }
+```
+更新 gist 单测断言到新方法（create/edit 的 args 断言不变，只是经 `store(ctx,content)`；`fetch`/`describe` 新增）。commit `refactor(plugin-sync): gist provider 泛化到 describe/fetch/store`。
+
+### R2-b：新增 `lib/providers/repo.mjs`（TDD）
+```js
+/**
+ * @file repo.mjs — repo 文件后端 provider（可算稳定指针）。
+ * 指针 /repos/{owner}/{store}/contents/{path}：owner=gh /user、store=env|default、path=kb-topology-<repoId>.yaml。
+ * store 仓缺失自动建私有；create/update 靠 contents GET 的 404/200 判；无随机 id、无 LIST。全部经注入 runGh。
+ */
+import { Buffer } from 'node:buffer';
+import { ensureOk, GhError } from '../gh.mjs';
+
+const DEFAULT_STORE = 'x-kb-sync-store';
+const is404 = (r) => r.status !== 0 && /404|not found/i.test(r.stderr || '');
+
+export function makeRepoProvider({ runGh, env = process.env }) {
+  const resolveOwner = (st) => st?.owner || env.X_KB_SYNC_OWNER || ensureOk(runGh(['api', '/user', '--jq', '.login'])).stdout.trim();
+  const resolveStore = (st) => st?.store || env.X_KB_SYNC_STORE || DEFAULT_STORE;
+  const resolvePath = (ctx) => ctx.state?.remote_path || `kb-topology-${ctx.repoId}.yaml`;
+  const webUrlOf = (owner, store, path) => `https://github.com/${owner}/${store}/blob/HEAD/${path}`;
+
+  // GET contents → {exists, content, sha}；404（文件或仓不存在）→ {exists:false}；其它错误抛。
+  const getContents = (owner, store, path) => {
+    const r = runGh(['api', `/repos/${owner}/${store}/contents/${path}`]);
+    if (r.status === 0) {
+      const j = JSON.parse(r.stdout);
+      return { exists: true, content: Buffer.from(j.content ?? '', 'base64').toString('utf-8'), sha: j.sha };
+    }
+    if (is404(r)) return { exists: false };
+    return ensureOk(r); // 抛 GhError
+  };
+  const ensureStoreRepo = (owner, store) => {
+    const r = runGh(['api', `/repos/${owner}/${store}`]);
+    if (r.status === 0) return;
+    if (is404(r)) { ensureOk(runGh(['repo', 'create', `${owner}/${store}`, '--private', '-d', 'x-kb-sync topology store'])); return; }
+    ensureOk(r);
+  };
+
+  return {
+    describe(ctx) {
+      const st = ctx.state ?? {};
+      const store = resolveStore(st);
+      const path = resolvePath(ctx);
+      const linked = !!(st.provider === 'repo' && st.store);
+      const url = linked && st.owner ? webUrlOf(st.owner, store, path) : null;
+      return { linked, persistBase: { provider: 'repo', owner: st.owner ?? null, store, remote_path: path }, url };
+    },
+    fetch(ctx) {
+      const owner = resolveOwner(ctx.state);
+      const store = resolveStore(ctx.state);
+      const path = resolvePath(ctx);
+      const cur = getContents(owner, store, path); // 这一次 GET = O(1) 碰撞检测
+      return cur.exists ? { content: cur.content, updatedAt: null } : { missing: true };
+    },
+    store(ctx, content) {
+      const owner = resolveOwner(ctx.state);
+      const store = resolveStore(ctx.state);
+      const path = resolvePath(ctx);
+      ensureStoreRepo(owner, store);
+      const cur = getContents(owner, store, path);
+      const body = JSON.stringify({ message: `x-kb-sync: ${path}`, content: Buffer.from(content).toString('base64'), ...(cur.exists ? { sha: cur.sha } : {}) });
+      ensureOk(runGh(['api', '-X', 'PUT', `/repos/${owner}/${store}/contents/${path}`, '--input', '-'], { input: body }));
+      return { persist: { provider: 'repo', owner, store, remote_path: path }, url: webUrlOf(owner, store, path), updatedAt: null };
+    },
+    webUrl(state) { return webUrlOf(state.owner ?? '<owner>', resolveStore(state), state.remote_path ?? ''); },
+  };
+}
+```
+测试（注入假 runGh，按 args 分派返回）：`describe` linked 判定；`fetch` 命中/404→missing；`store` 首推（仓 404→建仓 + contents 404→PUT 无 sha）、更新（contents 200→PUT 带 sha）、断言 PUT body base64 + message；GhError 透传。commit `feat(plugin-sync): repo provider（可算稳定指针·contents API·自动建 store 仓）`。
+
+### R2-c：`providers/index.mjs` 注册 repo
+```js
+import { makeGistProvider } from './gist.mjs';
+import { makeRepoProvider } from './repo.mjs';
+const REGISTRY = { gist: makeGistProvider, repo: makeRepoProvider };
+export function getProvider(name = 'gist', deps) {
+  const make = REGISTRY[name];
+  if (!make) throw new Error(`未知 provider: ${name}（现支持: ${Object.keys(REGISTRY).join(', ')}）`);
+  return make(deps);
+}
+```
+commit `feat(plugin-sync): provider 注册表加 repo`。
+
+### R2-d：命令层去 gist 专属，改用 ctx + describe/fetch/store（TDD）
+三命令统一构 `const ctx = { state, repoId, repoUrl, defaultFilename };`（state=readState）。触点替换：
+- **push**：`const remote = provider.fetch(ctx)`（替原 `gistId?provider.pull(...):missing`）；成功落地时 `const { persist, url, updatedAt } = provider.store(ctx, contentToStore); writeState(topoDir, { ...persist, repo_id: repoId ?? state.repo_id ?? null, repo_url: repoUrl ?? state.repo_url ?? null, base_hash: sha256(contentToStore), base_synced_at: now(), remote_updated_at: updatedAt ?? now() }); writeBaseCache(topoDir, contentToStore);`（`contentToStore` = 快进时 localBytes / merge 干净时 merged）。**create/push/merge-clean/force 都走这一条 store()**，不再区分 create vs edit。
+- **pull**：`const { linked, persistBase } = provider.describe(ctx)`；`const remote = provider.fetch(ctx)`；写本地后 `writeState(topoDir, { ...persistBase, repo_id..., repo_url..., base_hash: remoteHash, ... }); writeBaseCache(topoDir, remote.content)`。
+- **status**：`const d = provider.describe(ctx); if (!d.linked) return not-linked; const remote = provider.fetch(ctx); ... 用 d.url`。
+更新命令测试的假 provider 到 `{describe, fetch, store, webUrl}`。commit `refactor(plugin-sync): 命令层 provider 无关（describe/fetch/store）`。
+
+### R2-e：bin 选 provider + `--provider` flag
+```js
+const argProvider = valOf('--provider');
+const preState = readState(topoDir);           // 需 import { readState }
+const providerName = preState?.provider ?? argProvider ?? 'gist';
+const provider = getProvider(providerName, { runGh, env: process.env });
+```
+`--help` 补 `--provider gist|repo` 与 repo 需 `repo` scope 的说明。commit `feat(plugin-sync): bin 选 provider（state.provider > --provider > gist）`。
+
+### R2 收口
+`node tests/plugin-sync.test.mjs` 全绿 + `pnpm run check` 全绿。真机验（建真 store 仓）单独跟用户确认后再跑。
