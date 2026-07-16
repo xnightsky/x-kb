@@ -19,6 +19,7 @@ import { readState, writeState, clearState, readBaseCache, writeBaseCache, sidec
 import { GhError } from '../plugins/x-kb-sync/lib/gh.mjs';
 import { makeGistProvider } from '../plugins/x-kb-sync/lib/providers/gist.mjs';
 import { getProvider } from '../plugins/x-kb-sync/lib/providers/index.mjs';
+import { normalizeRepoUrl, deriveRepoId, topologyFilename } from '../plugins/x-kb-sync/lib/repo-id.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const kbRoot = resolve(__dirname, '..');
@@ -240,6 +241,38 @@ test('getProvider：默认 gist；未知名抛错', () => {
   assert.ok(getProvider('gist', { runGh: okGh('{}') }));
   assert.ok(getProvider(undefined, { runGh: okGh('{}') }));
   assert.throws(() => getProvider('dropbox', { runGh: okGh('{}') }), /provider/i);
+});
+
+test('repo-id：normalizeRepoUrl 归一 ssh/https 到同一 host/path', () => {
+  const want = 'github.com/user/repo';
+  assert.equal(normalizeRepoUrl('git@github.com:user/repo.git'), want);
+  assert.equal(normalizeRepoUrl('https://github.com/user/repo.git'), want);
+  assert.equal(normalizeRepoUrl('https://github.com/User/Repo/'), want);
+  assert.equal(normalizeRepoUrl('ssh://git@github.com/user/repo.git'), want);
+});
+
+test('repo-id：deriveRepoId 有 remote → slug-hash8，https/ssh 同 id，source=remote', () => {
+  const runGitHttps = () => ({ status: 0, stdout: 'https://github.com/user/repo.git\n' });
+  const runGitSsh = () => ({ status: 0, stdout: 'git@github.com:user/repo.git\n' });
+  const a = deriveRepoId({ cwd: '/x', runGit: runGitHttps });
+  const b = deriveRepoId({ cwd: '/x', runGit: runGitSsh });
+  assert.equal(a.id, b.id, 'https 与 ssh 同一仓派生同 id');
+  assert.match(a.id, /^repo-[0-9a-f]{8}$/);
+  assert.equal(a.slug, 'repo');
+  assert.equal(a.source, 'remote');
+  assert.equal(a.url, 'github.com/user/repo');
+});
+
+test('repo-id：无 remote → 回退仓根 basename + path hash，source=path，url=null', () => {
+  const runGitNone = () => ({ status: 1, stdout: '', stderr: 'fatal: no such remote' });
+  const r = deriveRepoId({ cwd: '/home/me/myproj', runGit: runGitNone });
+  assert.equal(r.source, 'path');
+  assert.equal(r.url, null);
+  assert.match(r.id, /^myproj-[0-9a-f]{8}$/);
+});
+
+test('repo-id：topologyFilename → kb-topology.<id>.yaml（非点开头）', () => {
+  assert.equal(topologyFilename('repo-3f9a1c2d'), 'kb-topology.repo-3f9a1c2d.yaml');
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);
