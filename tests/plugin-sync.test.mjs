@@ -21,6 +21,7 @@ import { makeGistProvider } from '../plugins/x-kb-sync/lib/providers/gist.mjs';
 import { getProvider } from '../plugins/x-kb-sync/lib/providers/index.mjs';
 import { normalizeRepoUrl, deriveRepoId, topologyFilename } from '../plugins/x-kb-sync/lib/repo-id.mjs';
 import { materializeConflict, runAnalyzeCmd } from '../plugins/x-kb-sync/lib/materialize.mjs';
+import { threeWayMerge } from '../plugins/x-kb-sync/lib/merge.mjs';
 import { runStatus } from '../plugins/x-kb-sync/lib/commands/status.mjs';
 import { runPush } from '../plugins/x-kb-sync/lib/commands/push.mjs';
 import { runPull } from '../plugins/x-kb-sync/lib/commands/pull.mjs';
@@ -317,6 +318,41 @@ test('runAnalyzeCmd：spawn 收到位置参 <local> <remote> [<base>] + 环境�
   assert.equal(seen.opts.env.X_KB_SYNC_BASE, '/B');
   assert.equal(seen.opts.env.X_KB_SYNC_TOPOLOGY, '/T');
   assert.equal(seen.opts.stdio, 'inherit');
+});
+
+test('merge：注入 runGit → 断言 git merge-file -p -L 三标签 的 args，clean=status0', () => {
+  let seen = null;
+  const runGit = (args) => { seen = args; return { status: 0, stdout: 'MERGED', stderr: '', error: null }; };
+  const r = threeWayMerge({ base: 'B', local: 'L', remote: 'R', runGit });
+  assert.equal(r.clean, true);
+  assert.equal(r.conflicts, 0);
+  assert.equal(r.merged, 'MERGED');
+  assert.equal(seen[0], 'merge-file');
+  assert.ok(seen.includes('-p'));
+  assert.deepEqual(seen.filter((_, i) => seen[i - 1] === '-L'), ['LOCAL', 'BASE', 'REMOTE']);
+});
+
+test('merge：注入 runGit status>0 → conflicts 数、clean=false、merged 带标记', () => {
+  const runGit = () => ({ status: 2, stdout: '<<<<<<< LOCAL\nx\n=======\ny\n>>>>>>> REMOTE\n', stderr: '', error: null });
+  const r = threeWayMerge({ base: 'B', local: 'L', remote: 'R', runGit });
+  assert.equal(r.clean, false);
+  assert.equal(r.conflicts, 2);
+  assert.match(r.merged, /<<<<<<< LOCAL/);
+});
+
+test('merge：真跑 git（不在 .git 仓库内）——不重叠自动合并 clean', () => {
+  // 两处单行改动需隔开足够上下文行，否则 git merge-file 会因行距过近判为冲突
+  // （实测：3 行文件相邻行各改一处 → git 判冲突；隔 2 行不变上下文 → 判 clean）。
+  const r = threeWayMerge({ base: 'a\nb\nc\nd\ne\n', local: 'a\nB2\nc\nd\ne\n', remote: 'a\nb\nc\nd\nE2\n' });
+  assert.equal(r.clean, true);
+  assert.equal(r.merged, 'a\nB2\nc\nd\nE2\n');
+});
+
+test('merge：真跑 git——重叠改动留 <<<<<<< ======= >>>>>>> 标记', () => {
+  const r = threeWayMerge({ base: 'a\nb\nc\n', local: 'a\nMINE\nc\n', remote: 'a\nYOURS\nc\n' });
+  assert.equal(r.clean, false);
+  assert.ok(r.conflicts >= 1);
+  assert.match(r.merged, /<<<<<<< LOCAL[\s\S]*=======[\s\S]*>>>>>>> REMOTE/);
 });
 
 test('status：未关联 → not-linked，exit 0', () => {
