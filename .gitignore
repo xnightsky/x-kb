@@ -3,7 +3,8 @@
 
 
 # ============ Node.js ============
-node_modules/
+# 无斜杠：同时忽略目录与「软链」形态的 node_modules（worktree 共享 node_modules 软链所需），任意深度生效
+node_modules
 *.log
 npm-debug.log*
 pnpm-debug.log*
