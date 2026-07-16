@@ -16,6 +16,75 @@ Claude Code 的 marketplace **按名字全局单例**，存于 `~/.claude/plugin
 
 > Pi 侧按**路径**记 settings（`-l` 项目 / 无 `-l` 全局），**无此全局冲突**。
 
+## 跨 worktree 接入：install 与 enablement 两条正交轴（Claude v2.1.200+）
+
+> 上一节的「规范源」是 marketplace **来源**（插件代码从哪来）；本节是安装/启用**机制**（装进哪、开关在哪）——两个正交的轴，别混。
+
+一个消费仓有多个 git worktree 时（主 checkout `<repo>` + 若干 worktree `<wt-a>`、`<wt-b>`），Claude v2.1.200+ 对 worktree 的处理可拆成两条互不相干的轴：
+
+**轴一：install 传播 = 自动、全 worktree**
+`claude plugin install` 的 install 记录落在 `~/.claude/plugins/`（全局），插件 bytes 在 `~/.claude/plugins/cache/`。Claude v2.1.200+ 能识别同 repo 的多个 worktree 共享同一份 `.git`，因此 install 记录一旦建立，对该 repo 的**所有 worktree 都生效**。在 `<repo>`、`<wt-a>` 或 `<wt-b>` 里执行 project-scope install，结果都一样：同 repo 的每个 worktree 都被视为"已安装"。
+
+**轴二：enablement 开关 = per-worktree 的 `.claude/settings.json`**
+插件是否真正加载，由执行 `claude` 时**当前目录**对应的 `.claude/settings.json` 里的 `enabledPlugins` 决定。每个 worktree 的 `.claude/settings.json` 是各自独立的文件（通常被 gitignore，不随 git 分发）。因此，install 传播到位 ≠ 插件在每个 worktree 都打开。
+
+> 一手依据：官方 `worktrees.md`（标 min-version 2.1.200）："Plugins installed at project scope from the main checkout also load in worktrees of the same repository..." 这里的 "load" 应理解为 install 记录的 worktree-aware 传播；enablement 仍由各自 worktree 的 settings 决定。
+
+### 原理：两条轴怎么交互
+
+1. **install 记录全局一份**：`~/.claude/plugins/` 与 git 状态无关，同 repo 的任一 worktree 执行 install 都会让整个 repo 的 worktree 获得 install 资格。
+2. **enablement 闸在每个 worktree 自己的 `.claude/settings.json`**：`<repo>/.claude/settings.json`、`<wt-a>/.claude/settings.json`、`<wt-b>/.claude/settings.json` 相互独立。claude 从磁盘读这些文件，**不理会 gitignore**（git 跟踪与否都读）。
+3. 所以：
+   - 若 `.claude/*.json` 被 gitignore，每个 worktree 必须各自补 `enabledPlugins: { "kb@x-kb": true }`。
+   - 若想让所有 worktree 自动生效，取消 gitignore 并 commit `.claude/settings.json`，git 会把 `enabledPlugins` checkout 进每个 worktree。
+
+```text
+   ~/.claude/plugins/                              ← install 记录：全局一份，worktree-aware
+   ~/.claude/plugins/cache/<mkt>/<plugin>/<ver>/   ← 插件 bytes：全局一份
+          ▲
+          │ 同一 repo 的任一 worktree install 后，记录对所有 worktree 生效
+          │
+  ┌───────┴──────────────────────────────────────────────────┐
+  │   一个 git 仓库（共享同一份 .git：对象库 + refs）         │
+  │                                                           │
+  │   <repo>/          主 checkout                            │
+  │     ├─ .claude/settings.json ── enabledPlugins: 插件 ✔   │  ← 只控制主 checkout
+  │     │                                                     │
+  │     │  各 worktree 的 .claude/settings.json 相互独立       │
+  │     │  （gitignore 时内容不共享，各自维护）                │
+  │     │                                                     │
+  │   <wt-a>/          worktree A                             │
+  │     ├─ .claude/settings.json ── enabledPlugins: 插件 ✔/✗  │  ← 只控制 <wt-a>
+  │     │                                                     │
+  │   <wt-b>/          worktree B                             │
+  │     └─ .claude/settings.json ── enabledPlugins: 插件 ✔/✗  │  ← 只控制 <wt-b>
+  └───────────────────────────────────────────────────────────┘
+```
+
+### 实验证据
+
+构造：一个 worktree `<wt-a>`，topology 经 `.tmp` symlink 共享，install 传播到位（`user-scope` 被关闭）。仅摘掉 `<wt-a>` 自己 `.claude/settings.json` 里的 `enabledPlugins`：
+
+- 摘掉 → 在该 worktree 起新 claude 会话，`SessionStart` 菜单从「有 x-kb 场景」变「无」。
+- 放回 → 菜单恢复。
+
+这说明 **install 传播与 enablement 是正交的两件事**：install 已经全局/全 worktree 存在，但插件是否出现取决于**本 worktree 的 `.claude/settings.json`**。
+
+### 实际影响
+
+- 想让每个 worktree 都自动打开：把 `.claude/settings.json` 解除 gitignore 并提交，让每个 worktree 通过 git checkout 得到 `enabledPlugins`。
+- 想让各 worktree 独立控制：保持 gitignore，每个 worktree 各自 `claude plugin install kb@x-kb --scope project`（或手工写 settings.json）。注意这并不会改变 install 状态（install 早已全 repo 传播），只是给本 worktree 写了 enablement 开关。
+- 最省事：`--scope user` 全局装一次，覆盖所有仓/所有 worktree（footprint 靠 topology 存在性守卫兜底）。
+
+### 脚本防守 + 一键铺开（`bin/setup-extension.mjs`）
+
+- **拦截**：对 worktree 目标做 `--host claude` 的持久 `--scope project` 装时**拦下**，提示改指主 checkout（或 `--scope user` / `--dev`）。pi 无 worktree 传播，此拦截只针对 claude。
+- **`--broadcast`**（仅 `--scope project`，从 repo 家族任一目录跑）**一键把家族铺齐**：
+  - claude 只装**主 checkout**（v2.1.200+ 的 install 记录自动传播全 worktree）；
+  - 对每个非主 worktree 先跑一次 `claude plugin uninstall --scope project`（幂等·未装即良性失败），**自动清掉先前错装进 worktree 的 claude project 装**；
+  - pi 逐 worktree `-l` 装（pi 无传播）；每 worktree 各建/校验 topology。
+- **已知 footgun**：`--refresh` 会先执行 `claude plugin disable kb@x-kb`，claude 的 disable 按插件 ID 生效、**不区分 scope**，会顺手关掉同一机器的 `user-scope` 兜底。在 `--broadcast` 场景下应避免带 `--refresh`，或明确提示 user-scope 兜底会被关掉。
+
 ## 迭代 loop ①：改源 → 强刷安装（测「持久装」这条真实路径）
 
 `claude plugin install` 对**同版本已装**是 no-op（不刷新）。改了 `extension/` 源又不想 bump 版本，用 **`--refresh`**（= `disable` busting 缓存 → `install` 重解析重拷）：

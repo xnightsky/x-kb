@@ -46,14 +46,26 @@ claude plugin install kb@x-kb --scope project
 
 ## 范围：project / user（跨 worktree 一次覆盖）
 
-scope 决定装多广（一键 `--scope`，或手工 `claude plugin install --scope`）：
+scope 决定装多广（一键 `--scope`，或手工 `claude plugin install --scope`）。对 Claude 而言，要分清两条正交的轴：
+
+| 轴 | 机制 | 落点 | 覆盖范围 |
+| --- | --- | --- | --- |
+| **install** | `claude plugin install` | `~/.claude/plugins/` + cache | v2.1.200+ 对同 repo 全部 worktree 生效 |
+| **enablement** | `.claude/settings.json` 里的 `enabledPlugins` | 各 worktree 自己的 `.claude/settings.json` | 只控制当前目录/worktree |
 
 | scope | 落点 | 覆盖范围 |
 | --- | --- | --- |
-| `project`（默认） | 该仓 `.claude/settings.json`（一个 projectPath） | **仅该目录** |
+| `project`（默认） | 该仓 `.claude/settings.json`（一个 projectPath） | 该目录；**enablement 只写这里** |
 | `user` | 用户级 settings（**无 projectPath**） | **所有仓 / 所有 worktree**，装一次遍地可见 |
 
-**跨一堆 worktree 用已发布的 x-kb → 直接 `--scope user` 装一次**，`repo` 及其全部 `.worktrees/*` 都可见，不必逐 worktree 装。pi 侧 `--scope user` = 全局装（`pi install <ext>`，无 `-l`）。claude/pi 的 user 级装与卸载均实测对称。
+**跨一堆 worktree 用 x-kb，两条路：**
+
+- **`--scope project` 装在「主 checkout」**：v2.1.200+ 的 install 记录会传播到同 repo 全部 worktree，但 **enablement（`enabledPlugins`）是 per-worktree 的**。如果消费仓把 `.claude/*.json` gitignore 了，每个 worktree 还要各自补 `enabledPlugins`，或取消 gitignore 并 commit `.claude/settings.json` 让 git 自动分发到所有 worktree。**建议从主 checkout 执行 install**，避免各 worktree 的 enablement 文件乱成多份——`bin/setup-extension.mjs` 对 worktree 目标的 claude 持久 project 装会**拦下**、改指主 checkout。原理/图/易错见 [`../extension-dev.md`](../extension-dev.md)「跨 worktree 接入」。
+- **`--scope user`**：全局装一次，`repo` 及全部 `.worktrees/*` 都可见（不想区分主/子 checkout 时用；footprint 靠 topology 存在性守卫兜底）。
+
+pi 侧 `--scope user` = 全局装（`pi install <ext>`，无 `-l`）；pi 按路径记 settings、无 worktree 传播。claude/pi 的 user 级装与卸载均实测对称。
+
+> **已知 footgun**：`--refresh` 会先做 `claude plugin disable kb@x-kb`，该 disable 按插件 ID 生效、**不区分 scope**，会顺手关掉同一机器的 `user-scope` 兜底。`--broadcast` 时应避免带 `--refresh`；单 worktree 强刷后若依赖 user-scope 兜底，需检查并重开。
 
 > **改 extension 源、迭代插件本身？** 那是开发者路径（marketplace 全局注册表的坑、`--refresh` 强刷 loop、`--dev` 会话加载），单独见 [`../extension-dev.md`](../extension-dev.md)——本页只管消费方接入。
 
