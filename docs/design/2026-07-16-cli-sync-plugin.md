@@ -86,70 +86,77 @@ gist 里那个拓扑文件**不叫**泛化的 `kb-topology.yaml`，而叫 `kb-to
 
 **落点：**`remote_filename = kb-topology.gh-<repoId>.yaml`（`topologyFilename(repoId)` 拼；`gh-` 前缀硬编码=当前唯一 provider）。首推时 `deriveRepoId` 算出，连同 `repo_id`/`repo_url` 记入 `state.json`；bin 层算一次经 `defaultFilename` 注入各命令，命令内 `state.remote_filename ?? defaultFilename`。provider 仍只收 `filename` 参数，与 id 派生解耦。
 
-## 冲突分析机制（push/pull 前置闸，核心）
+## 冲突分析 + git 式三方合并机制（push/pull 前置闸，核心）
 
-### 三方模型
+要的是 **git 那种冲突比对效果**：不重叠的改动自动并入，只在两边改同一处时留 `<<<<<<< / ======= / >>>>>>>` 标记，让人像解 `git pull` 冲突那样手工消解。**引擎复用 git 自己的 `git merge-file`（独立 plumbing，实测不需 `.git` 仓库）**，零自研 diff。
+
+### 三方输入
 | 记号 | 含义 | 来源 |
 |---|---|---|
-| **base** | 上次成功同步双方一致内容的 hash（共同祖先） | `state.json.base_hash` |
-| **L** | 当前本地 `.kb-topology.yaml` 的 hash | 现读现算（`node:crypto` sha256） |
-| **R** | 当前远端 gist 目标文件的 hash | `gh gist view <id>` 取内容现算 |
+| **base** | 上次成功同步双方一致的内容（共同祖先）。合并要**内容**（不止 hash） | `state.json.base_hash` + `.kb-sync/base.yaml` 缓存内容 |
+| **L** | 当前本地 `.kb-topology.yaml` | 现读现算（内容 + sha256） |
+| **R** | 当前远端 gist 目标文件 | `gh api gists/<id>` 取内容（+ sha256） |
 
-push 与 pull **都先抓一次远端算 R**——这就是「动手前的冲突分析」。
+push 与 pull **都先抓一次远端**——动手前先比对。
 
-### 判定表（纯函数 `analyze({base, local, remote}) → verdict`）
-| L vs base | R vs base | verdict | push | pull |
-|---|---|---|---|---|
-| = | = | `in-sync` | no-op | no-op |
-| ≠ | = | `local-ahead` | ✅ 快进推 | ⛔ 需 `--force`（会丢本地改） |
-| = | ≠ | `remote-ahead` | ⛔ 需 `--force`（会丢远端改） | ✅ 快进拉 |
-| ≠ | ≠ 且 L≠R | `diverged`（真冲突） | ⛔ 硬拦 | ⛔ 硬拦 |
-| base 未知 | 远端不存在 | `first-push` | ✅ create | — |
-| base 未知 | 远端有内容 | `first-contact` | ⛔ 当 diverged | 本地无→✅拉；有且异→⛔ |
+### 第一层：`analyze` 判 no-op / 快进 / 合并
+`analyze({base, local, remote})`（纯函数，输入 hash 或 null）仍出五态，`decidePush`/`decidePull` 把它映射成动作：
+| verdict | push | pull |
+|---|---|---|
+| `in-sync` | no-op | no-op |
+| `first-push` | create | — |
+| `local-ahead` | 快进推 | **merge**（除非 `--force` 硬覆盖本地） |
+| `remote-ahead` | **merge**（除非 `--force` 硬覆盖远端） | 快进拉 |
+| `diverged` | **merge** | **merge** |
+| `first-contact`（无 base） | **merge**（空 base） | 本地无→拉；有→**merge** |
+| `remote-missing`/`empty` | force?create:merge | error |
 
-一句话：**只在「你要动的那侧自 base 未变」才快进;对侧领先或双改一律拦。**
+（即：原来判 `conflict` 的格子改判 **`merge`** —— 交给第二层。）
 
-### 拦截时的两条出路
+### 第二层：`lib/merge.mjs` 用 `git merge-file` 做三方合并
+`threeWayMerge({ base, local, remote, runGit })`：三份内容写进 `os.tmpdir()` 三个临时文件，跑
+`git merge-file -p -L LOCAL -L BASE -L REMOTE <local> <base> <remote>`：
+- **stdout** = 合并结果；不重叠改动**自动并入**，重叠处留 `<<<<<<< LOCAL … ======= … >>>>>>> REMOTE` 标记。
+- **退出码** = 冲突数（`0`=干净）。无 base 缓存 → base 用**空文件**（两边差异全成标记）。
+- 返回 `{ merged, conflicts, clean }`；`runGit` 注入缝便于测试（真跑 git 二进制、临时目录、**不在 git 仓库内**）。
 
-**出路 A — `--force`（按方向覆盖，各有保底）**
-- `push --force`：认了丢远端改动、覆盖远端。**保底 = gist revision 历史**（`gh gist view <id> --rev <sha>` 找回）。
-- `pull --force`：认了丢本地改动、覆盖本地。**保底 = 覆盖前写 `.kb-topology.yaml.bak`**。
+### 合并落地：干净自动应用，冲突就地留标记
+- **干净（clean, 0 冲突）——自动应用（真 git 行为）**：
+  - `pull`：备份本地→`.bak` → 原子写合并结果到本地 → `x-kb validate` → 推进 `base_hash=R`、缓存 `base.yaml=R`。（本地随后 local-ahead，下次 push 快进上去。）
+  - `push`：备份 → 写合并结果到本地 → validate → `gh gist edit` 上传合并结果 → 推进 `base=合并结果`。（三方齐平 = in-sync。）
+- **有冲突（conflicts>0）——留标记，像 `git pull` 冲突后的工作区**：
+  - 备份本地→`.bak` → 把**带标记的合并结果**原子写进本地 `.kb-topology.yaml`。
+  - **不** validate（含标记非合法 YAML）、**不**推进 base、**不**上传/覆盖远端。
+  - 退**专用码 `3`** + `--json` 契约（含 `conflicts` 数、本地标记文件路径）。
+  - 提示：像解 git 冲突一样编辑本地消掉标记，再重跑 `push`/`pull`。
 
-**出路 B — 冲突物化，交任意外挂分析（"拿出来任意外挂分析"）**
-拦截时（`diverged` / 需 force 的两态）执行：
-1. 物化可见兄弟文件：`local`=原封不动的 `.kb-topology.yaml`、`remote`=`.kb-topology.yaml.remote`、`base`=`.kb-topology.yaml.base`（有缓存才产）。
-2. 以**专用冲突退出码 `3`** 退出（区别于 gh/usage 等一般失败），供外部编排 `if exit==3 then …` 精确分支。
-3. `--json` stdout 输出机器契约：
-   ```json
-   { "status": "conflict", "verdict": "diverged",
-     "provider": "gist", "gist_id": "…",
-     "files": { "local": "…", "remote": "…", "base": "…|null" },
-     "hashes": { "local": "…", "remote": "…", "base": "…" },
-     "hint": "…" }
-   ```
-   人类 stdout：清晰冲突说明 + 三份文件路径 + 下一步（`--force` 方向，或跑任意分析/合并工具后再 push）。
-4. **`--analyze <cmd>` 便捷钩子**：给了则物化后 spawn `<cmd>`（`stdio:'inherit'`），既按位置传 `<local> <remote> [<base>]`，也置环境变量 `X_KB_SYNC_TOPOLOGY/LOCAL/REMOTE/BASE`（避各家合并工具入参序不一）。`<cmd>` 退出后本插件即退出（不自动续跑）；用户用工具解决后自行 `push`/`push --force`。`<cmd>` 可为任意外部工具或另一个 x-kb 插件（如未来的 `x-kb-merge`）。
+### `--force` = 硬覆盖（跳过合并，取你这侧）
+- `push --force`：不合并，本地直接覆盖远端（丢远端改动；**保底 = gist revision 历史**）。
+- `pull --force`：不合并，远端直接覆盖本地（丢本地改动；**保底 = `.bak`**）。
 
-### 不做行级合并
-拓扑 YAML 带 `extends`/锚点/注释，机器行级合并易产坏文件。v1 只做**整文件** block+force，把合并交回人/外挂。与既有「手编+备份+validate」哲学一致。
+### 外挂分析仍在（可选增强，正交于 git 标记）
+冲突时除本地就地的标记文件外，仍物化 `.remote`/`.base` 兄弟文件供任意外部三方合并工具；`--analyze <cmd>` 把 `<local> <remote> [<base>]`（+ 环境变量 `X_KB_SYNC_TOPOLOGY/LOCAL/REMOTE/BASE`）交给外挂。**默认路径是 git 标记**（开箱即用），外挂是想换别的合并工具时的口子。
 
 ## push 流程
-1. `locate` 拓扑文件；不存在 → 错误退出。
-2. 读本地字节、算 L。读 `state.json`（可能无）。
-3. 有 gist_id → `provider.pull` 抓远端算 R；无 gist_id → `first-push`/`first-contact` 判定。
-4. `analyze` → `in-sync` no-op（退 0）；`local-ahead`/`first-push` 快进；其余按「冲突物化」处理（除非 `--force`）。
-5. 快进/`--force`：首推 `gh gist create`（无 `--public`=secret）解析 id/url；非首推 `gh gist edit <id>`。写临时后原子 rename 只针对本地写；gist 写由 gh 负责。
-6. 成功 → 更新 `state.json`（gist_id、base_hash=L、base_synced_at、remote_updated_at）+ 缓存 `base.yaml`=本地字节。
-7. 输出 gist url + verdict（`--json` 对应结构）。
+1. `locate` 拓扑；不存在 → 错误退出。读本地算 L，读 `state`（gist_id/base_hash/remote_filename/repo_id）。
+2. 有 gist_id → `provider.pull` 抓远端算 R；无 → `first-push`。
+3. `analyze` → `decidePush(verdict, force)`：
+   - `noop` → 退 0；`create`/`push`（快进）→ `gh gist create`（secret）/`gh gist edit` 上传本地；
+   - `merge` → `threeWayMerge(base 内容, 本地, 远端)`：干净则写合并结果到本地 + validate + 上传合并结果；冲突则备份 + 写标记到本地 + 退 3；
+   - `--force` → 硬覆盖远端（跳过合并）。
+4. 成功 → 更新 `state.json`（base_hash=已同步内容、时间戳、repo_id/repo_url）+ 缓存 `base.yaml`。
+5. 输出（`--json` 对应）。
 
 ## pull 流程
-1. 解析 gist_id（参数 > sidecar），无 → 错误。参数 id 与 sidecar 记录不一致且无 `--force` → 拒（防拉错 gist）。
-2. `provider.pull` 抓远端算 R；读本地算 L（本地可能不存在）；读 base。
-3. `analyze` → `in-sync` no-op；`remote-ahead`/本地无文件 快进；其余按「冲突物化」处理（除非 `--force`）。
-4. 快进/`--force`：本地存在则先 `.kb-topology.yaml.bak` 备份 → 临时文件写远端内容 → 原子 rename 覆盖。
-5. **`x-kb validate`**（内置动词，继承同 cwd/`X_KB_DIR`，不受递归哨兵限制）复核拉下来的文件；失败 → 大声告警 + 指明 `.bak` 完好，退非 0。
-6. 成功 → 更新 `state.json`（base_hash=R、时间戳）+ 缓存 `base.yaml`=远端字节。
-7. 输出 verdict（`--json` 对应）。
+1. 解析 gist_id（参数 > state），无 → 错误。参数 id 与记录不一致且无 `--force` → 拒（防拉错 gist）。
+2. `provider.pull` 抓远端算 R；读本地算 L（可能无）；读 base 内容。
+3. `analyze` → `decidePull(verdict, force)`：
+   - `noop` → 退 0；`pull`（快进：本地未变或本地无文件）→ 备份 + 原子写远端 + validate；
+   - `merge` → `threeWayMerge`：干净则备份 + 写合并结果 + validate + 推进 base=R；冲突则备份 + 写标记到本地 + 退 3；
+   - `--force` → 硬覆盖本地；`error` → 无可拉。
+4. 写本地前先 `.bak` 备份；写后 `x-kb validate`（冲突标记态跳过 validate）。失败 → 告警 + 指明 `.bak` 完好，退非 0。
+5. 成功 → 更新 `state.json`（base_hash、时间戳）+ 缓存 `base.yaml`。
+6. 输出（`--json` 对应）。
 
 ## status 流程
 只读复用 `analyze`：输出 `not-linked`（无 state）或五态之一 + gist id/url + 本地路径/存在性/hash/mtime + 远端 `updated_at`/revision。不写任何文件。
@@ -183,12 +190,13 @@ private gist **只是不公开、并不加密**：有 URL 即可读，可能被�
 - **蹦床协同**：外部回退活在实际处理命令的 CLI 里，天然在 `KB_CLI_PATH` 蹦床之后，无需特殊协调。
 
 ## 测试（纳入聚合 `check`，不留孤儿测试）
-- `conflict.mjs`（纯函数）：六态 verdict 全覆盖（含 base 未知的 first-push/first-contact）。
+- `conflict.mjs`（纯函数）：verdict 全覆盖 + `decidePush`/`decidePull` 把冲突态判成 `merge`（force 时硬覆盖）。
+- `merge.mjs`：注入假 `runGit` 断言 `git merge-file -p -L…` 的 args 组织；真跑 git 二进制断言**不重叠自动合并（clean）**与**重叠留 `<<<<<<< ======= >>>>>>>` 标记（conflicts>0）**，且**不在 git 仓库内**（临时目录）。
 - `state.mjs`：读写 round-trip、缺字段容错、base.yaml 缓存一致。
 - `locate.mjs`：`X_KB_DIR` 绝对/相对、回退找 `.git`。
 - `repo-id.mjs`：`normalizeRepoUrl` 归一 ssh/https 同仓同串、`deriveRepoId` 有 remote → `slug-hash8`（https/ssh 同 id）、无 remote 回退 path 派生、`topologyFilename` 拼 `kb-topology.gh-<id>.yaml`。
-- push：注入假 `runGh` → 首推 create、非首推 edit、`in-sync` no-op、冲突物化（产 remote/base 文件 + 退出码 3 + `--json` 契约）、`--force` 越闸。
-- pull：快进备份+原子写+调 validate、冲突物化、id 缺失/不一致、validate 失败保 `.bak`。
+- push：注入假 `runGh`/`runGit` → 首推 create、非首推 edit、`in-sync` no-op、`merge` 干净自动上传合并结果、`merge` 冲突写标记到本地 + 退 3 + `--json` 契约、`--force` 硬覆盖。
+- pull：快进备份+原子写+调 validate、`merge` 干净自动应用+推进 base、`merge` 冲突写标记退 3、id 缺失/不一致、validate 失败保 `.bak`。
 - `--analyze <cmd>`：注入桩 cmd → 断言收到位置参与环境变量，插件在其退出后退出。
 - 认证降级：`gh` 缺失/`runGh` 报错 → 透传 + 提示、`--json` stdout 不被污染。
 - 分发冒烟：`x-kb sync --help` 经 Git 式剥名路由到插件（复用外部子命令 fixture）。
@@ -196,7 +204,7 @@ private gist **只是不公开、并不加密**：有 URL 即可读，可能被�
 
 ## 分工 / 范围外
 - 核心 CLI 保持确定性、纯 Node、近零依赖、不维护插件清单。
-- 范围外（各自另议）：`diff`/`link`/`delete` 子命令、GitHub 以外 provider、插件市场/安装器/注册表、`--analyze` 之外的自动合并续跑、内建三方合并算法。
+- 三方合并复用 `git merge-file`（不自研 diff 算法、不在仓内跑）。范围外（各自另议）：`diff`/`link`/`delete` 子命令、GitHub 以外 provider、插件市场/安装器/注册表、冲突自动续跑（解完标记要用户重跑）、纯 JS diff3 实现。
 
 ## 落地隔离
 全部改动在 `.worktrees/feat-cli-sync-plugin`（分支 `feat/cli-sync-plugin`）内做，不碰 main（仓库偏好）。
