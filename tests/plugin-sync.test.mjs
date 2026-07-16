@@ -787,13 +787,14 @@ process.exit(0);
     return bin;
   };
 
-  test('e2e：x-kb-sync push（首推）→ 建 state + exit 0，gh create 被调', () => {
+  test('e2e：x-kb-sync push --provider gist（首推）→ 建 state + exit 0，gh create 被调', () => {
     const work = mkdtempSync(join(tmpdir(), 'kbsync-e2e-'));
     try {
       mkd(join(work, '.git'), { recursive: true });
       writeFileSync(join(work, '.kb-topology.yaml'), 'LOCAL');
       const ghBin = mkFakeGh(work);
-      const r = spawnSync(process.execPath, [pluginBin, 'push', '--json'], {
+      // 默认 provider 现为 repo，显式 --provider gist 保留 gist 首推覆盖。
+      const r = spawnSync(process.execPath, [pluginBin, 'push', '--provider', 'gist', '--json'], {
         encoding: 'utf-8', cwd: work,
         env: { ...process.env, PATH: `${ghBin}:${process.env.PATH}`, X_KB_DIR: '' },
       });

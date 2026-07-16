@@ -2022,7 +2022,7 @@ export function threeWayMerge({ base, local, remote, runGit }) {
 
 ## 修订 R2：`repo` provider（可算稳定指针后端）+ 泛化 provider 接口
 
-> 目标：新增 repo 文件后端（`/repos/{owner}/{store}/contents/{path}`，三段全本地算 → 一次 GET 判碰撞、无 LIST、无随机 id）。默认仍 `gist`，`--provider repo` 或 `state.provider` 切换。为此把命令层对 gist 的直连抽成 provider 三方法 `describe/fetch/store`（ctx 传 `{state,repoId,repoUrl,defaultFilename}`）。全程 TDD，`pnpm run check` 绿。详见设计 doc「R2」节。
+> 目标：新增 repo 文件后端（`/repos/{owner}/{store}/contents/{path}`，三段全本地算 → 一次 GET 判碰撞、无 LIST、无随机 id），并**改为默认后端**（gist 仍在，`--provider gist` 可选；bin 默认 repo，lib 级 getProvider 缺省仍 gist 为内部默认）。为此把命令层对 gist 的直连抽成 provider 三方法 `describe/fetch/store`（ctx 传 `{state,repoId,repoUrl,defaultFilename}`）。全程 TDD，`pnpm run check` 绿。详见设计 doc「R2」节。
 
 ### 泛化接口契约（gist 与 repo 都实现）
 ```

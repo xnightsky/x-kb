@@ -25,7 +25,7 @@ const HELP = `用法: x-kb sync <命令> [选项]
   open   [--json]                             浏览器打开已关联 gist
   unlink [--json]                             解除本地与远端的关联（不删远端数据）
 
---provider gist|repo: 选择远端后端，默认 gist（首推后记入 state，之后自动沿用，无需重复指定）。
+--provider gist|repo: 选择远端后端，默认 repo（首推后记入 state，之后自动沿用，无需重复指定）。
                        gist：私有 gist，随机 id，需 gh 的 gist scope。
                        repo：可算的稳定指针（owner/store 仓/kb-topology-<repoId>.yaml），
                              丢失本地 state 也能重算收敛；需 gh 的 repo scope（建仓+写 contents，权限高于 gist）。
@@ -78,9 +78,9 @@ const argProvider = valOf('--provider');
 const positional = rest.filter((a, i) => !a.startsWith('-') && rest[i - 1] !== '--analyze' && rest[i - 1] !== '--provider');
 
 const { dir: topoDir, path: topoPath } = locateTopology({ env: process.env, cwd: process.cwd() });
-// provider 选择：已关联（state.provider）> --provider flag > 默认 gist。已关联后 --provider 不再生效（防误切后端）。
+// provider 选择：已关联（state.provider）> --provider flag > 默认 repo（可算稳定指针）。已关联后 --provider 不再生效（防误切后端）。
 const preState = readState(topoDir);
-const providerName = preState?.provider ?? argProvider ?? 'gist';
+const providerName = preState?.provider ?? argProvider ?? 'repo';
 const provider = getProvider(providerName, { runGh, env: process.env });
 // repo-url 派生精简 id → 默认远端定位符（gist:文件名 / repo:provider 内部另算 path；首推时落 state，之后以 state 记录为准）。
 const { id: repoId, url: repoUrl } = deriveRepoId({ cwd: process.cwd() });

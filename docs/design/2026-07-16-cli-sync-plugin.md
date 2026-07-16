@@ -211,7 +211,7 @@ private gist **只是不公开、并不加密**：有 URL 即可读，可能被�
 
 ---
 
-## R2：`repo` provider —— 可算稳定指针后端（新增，默认仍 gist）
+## R2：`repo` provider —— 可算稳定指针后端（新增，且改为默认后端）
 
 ### 动机
 gist 的 id 是 GitHub 随机发的、**算不出**,create/update 只能靠本地 sidecar 记的 `gist_id`;sidecar 在 `X_KB_DIR`(gitignored、每机一份)不跨机 → **换机/新克隆会 create 出重复 gist**。GitHub gist API 也没有「按文件名/属性查」的端点,发现只能 `LIST 全量 + 本地 filter`。
@@ -252,7 +252,7 @@ interface Provider {
 - 命令层 `push`/`pull`/`status` 只调 `fetch`/`store`/`isLinked`/`webUrl`;create vs update 由 provider 内部决定,命令不再区分。
 
 ### provider 选择
-默认 `gist`(向后兼容)。`x-kb sync push --provider repo` 首次选 repo → `store()` 把 `provider:'repo'` 落进 state → 之后自动走 repo。选择优先级：`state.provider`（已关联）> `--provider` flag > 默认 `gist`。bin 层读 state 定 provider 名再 `getProvider(name, {runGh})`。
+默认 **`repo`**（可算稳定指针）；gist 仍在，`--provider gist` 可选。首推把 `provider` 落进 state → 之后自动沿用。选择优先级：`state.provider`（已关联）> `--provider` flag > 默认 `repo`。bin 层读 state 定 provider 名再 `getProvider(name, {runGh})`。（lib 级 `getProvider` 缺省参数仍 `gist`，纯内部默认；产品默认由 bin 定为 repo。）
 
 ### sidecar（repo 形态）
 `{ provider:'repo', store:'x-kb-sync-store', remote_path:'kb-topology-<repoId>.yaml', repo_id, repo_url, base_hash, base_synced_at, remote_updated_at }`。**无随机 id** —— 指针可重算,sidecar 纯缓存/加速。
