@@ -89,7 +89,7 @@ function emit(result) {
 
 try {
   switch (sub) {
-    case 'push':   emit(runPush({ topoDir, topoPath, provider, force, analyzeCmd, now, json, defaultFilename, repoId, repoUrl })); break;
+    case 'push':   emit(runPush({ topoDir, topoPath, provider, force, analyzeCmd, validate, now, json, defaultFilename, repoId, repoUrl })); break;
     case 'pull':   emit(runPull({ topoDir, topoPath, provider, gistArg: positional[0] ?? null, force, analyzeCmd, validate, now, json, defaultFilename, repoId, repoUrl })); break;
     case 'status': emit(runStatus({ topoDir, topoPath, provider, json })); break;
     case 'open':   emit(runOpen({ topoDir, provider, runGh, json })); break;
