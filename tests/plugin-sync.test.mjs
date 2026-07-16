@@ -12,6 +12,8 @@ import { fileURLToPath } from 'node:url';
 import { sha256, writeFileAtomic, backupFile } from '../plugins/x-kb-sync/lib/util.mjs';
 import { mkdtempSync, rmSync, writeFileSync, readFileSync as rf, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { locateTopology } from '../plugins/x-kb-sync/lib/locate.mjs';
+import { mkdirSync } from 'node:fs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const kbRoot = resolve(__dirname, '..');
@@ -77,6 +79,34 @@ test('util：backupFile 存在则复制到 .bak 返回路径；不存在返回 n
     const bak = backupFile(p);
     assert.equal(bak, p + '.bak');
     assert.equal(rf(bak, 'utf-8'), 'X');
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('locate：X_KB_DIR 绝对 → <X_KB_DIR>/.kb-topology.yaml', () => {
+  const r = locateTopology({ env: { X_KB_DIR: '/abs/kbdir' }, cwd: '/somewhere' });
+  assert.equal(r.dir, '/abs/kbdir');
+  assert.equal(r.path, '/abs/kbdir/.kb-topology.yaml');
+});
+
+test('locate：X_KB_DIR 相对 → 按 cwd 起的仓根解析', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-loc-'));
+  try {
+    mkdirSync(join(d, '.git'));
+    const r = locateTopology({ env: { X_KB_DIR: '.tmp/.x-kb' }, cwd: d });
+    assert.equal(r.dir, join(d, '.tmp/.x-kb'));
+    assert.equal(r.path, join(d, '.tmp/.x-kb', '.kb-topology.yaml'));
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('locate：无 X_KB_DIR → 向上找 .git 作仓根', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-loc2-'));
+  try {
+    mkdirSync(join(d, '.git'));
+    const nested = join(d, 'a', 'b');
+    mkdirSync(nested, { recursive: true });
+    const r = locateTopology({ env: {}, cwd: nested });
+    assert.equal(r.dir, d);
+    assert.equal(r.path, join(d, '.kb-topology.yaml'));
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
