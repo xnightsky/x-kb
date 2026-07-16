@@ -272,7 +272,7 @@ test('repo-id：无 remote → 回退仓根 basename + path hash，source=path�
 });
 
 test('repo-id：topologyFilename → kb-topology.<id>.yaml（非点开头）', () => {
-  assert.equal(topologyFilename('repo-3f9a1c2d'), 'kb-topology.repo-3f9a1c2d.yaml');
+  assert.equal(topologyFilename('repo-3f9a1c2d'), 'kb-topology.gh-repo-3f9a1c2d.yaml');
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

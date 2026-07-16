@@ -51,5 +51,5 @@ export function deriveRepoId({ cwd, runGit }) {
 
 /** @param {string} repoId @returns {string} gist 内文件名 */
 export function topologyFilename(repoId) {
-  return `kb-topology.${repoId}.yaml`;
+  return `kb-topology.gh-${repoId}.yaml`; // gh- = provider 标签（gist），未来他家后端换前缀
 }
