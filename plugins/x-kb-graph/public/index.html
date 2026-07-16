@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>x-kb 拓扑图</title>
+  <style>
+    :root { color-scheme: light dark; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 14px/1.5 system-ui, sans-serif; height: 100vh; display: flex; flex-direction: column; }
+    header { padding: 8px 14px; border-bottom: 1px solid #8884; display: flex; gap: 12px; align-items: center; }
+    header b { font-weight: 600; }
+    header .meta { opacity: .65; font-size: 12px; }
+    #graph { flex: 1; overflow: auto; position: relative; }
+    #fallback { padding: 14px; }
+    #fallback .machine { border: 1px solid #8884; border-radius: 8px; padding: 10px 12px; margin: 10px 0; }
+    #fallback .machine > b { display: block; margin-bottom: 6px; }
+    #fallback .st { font-family: ui-monospace, monospace; font-size: 12px; padding: 1px 0; }
+    #fallback .virt { opacity: .6; }
+    #fallback .gate::after { content: " ⛒"; }
+    .note { padding: 10px 14px; font-size: 12px; opacity: .7; }
+  </style>
+</head>
+<body>
+  <header>
+    <b>x-kb 拓扑图</b>
+    <span class="meta" id="meta">加载中…</span>
+  </header>
+  <div id="graph"></div>
+  <script type="module" src="/assets/client.mjs"></script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+{
+  "name": "@x-kb/graph",
+  "version": "0.1.0",
+  "private": true,
+  "description": "x-kb 拓扑图可视化扩展：起本地 HTTP 服务，用 maxGraph 渲染目标仓的有效拓扑。",
+  "type": "module",
+  "bin": {
+    "x-kb-graph": "./bin/x-kb-graph.mjs"
+  },
+  "dependencies": {
+    "@maxgraph/core": "^0.24.0",
+    "@skill/kb": "file:../.."
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
