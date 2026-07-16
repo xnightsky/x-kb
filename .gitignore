@@ -25,6 +25,12 @@ data/
 # 真相源模板见 .kb-topology.example.yaml（提交），消费者可加业务节点。
 .kb-topology.yaml
 
+# ============ x-kb-sync 工作文件（机器态 + 冲突物化 + 备份） ============
+.kb-sync/
+.kb-topology.yaml.bak
+.kb-topology.yaml.remote
+.kb-topology.yaml.base
+
 
 
 # ============ IDE ============

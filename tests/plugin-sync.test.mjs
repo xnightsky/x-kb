@@ -1,0 +1,651 @@
+#!/usr/bin/env node
+/**
+ * @file plugin-sync.test.mjs — x-kb-sync 插件：骨架 / 定位 / 冲突判定 / 状态 /
+ *   provider / 物化 / push·pull·status·open·unlink / 经宿主分发。
+ * 用法: node tests/plugin-sync.test.mjs （或 pnpm run test:plugin-sync）
+ */
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { sha256, writeFileAtomic, backupFile } from '../plugins/x-kb-sync/lib/util.mjs';
+import { mkdtempSync, rmSync, writeFileSync, readFileSync as rf, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { locateTopology } from '../plugins/x-kb-sync/lib/locate.mjs';
+import { mkdirSync } from 'node:fs';
+import { analyze, decidePush, decidePull } from '../plugins/x-kb-sync/lib/conflict.mjs';
+import { readState, writeState, clearState, readBaseCache, writeBaseCache, sidecarDir } from '../plugins/x-kb-sync/lib/state.mjs';
+import { GhError } from '../plugins/x-kb-sync/lib/gh.mjs';
+import { makeGistProvider } from '../plugins/x-kb-sync/lib/providers/gist.mjs';
+import { getProvider } from '../plugins/x-kb-sync/lib/providers/index.mjs';
+import { normalizeRepoUrl, deriveRepoId, topologyFilename } from '../plugins/x-kb-sync/lib/repo-id.mjs';
+import { materializeConflict, runAnalyzeCmd } from '../plugins/x-kb-sync/lib/materialize.mjs';
+import { threeWayMerge } from '../plugins/x-kb-sync/lib/merge.mjs';
+import { runStatus } from '../plugins/x-kb-sync/lib/commands/status.mjs';
+import { runPush } from '../plugins/x-kb-sync/lib/commands/push.mjs';
+import { runPull } from '../plugins/x-kb-sync/lib/commands/pull.mjs';
+import { runOpen } from '../plugins/x-kb-sync/lib/commands/open.mjs';
+import { runUnlink } from '../plugins/x-kb-sync/lib/commands/unlink.mjs';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const kbRoot = resolve(__dirname, '..');
+const pluginDir = join(kbRoot, 'plugins', 'x-kb-sync');
+const pluginBin = join(pluginDir, 'bin', 'x-kb-sync.mjs');
+const pkgVersion = JSON.parse(readFileSync(join(pluginDir, 'package.json'), 'utf-8')).version;
+
+let pass = 0;
+let fail = 0;
+const test = (n, fn) => {
+  try { fn(); pass++; console.log(`OK   ${n}`); }
+  catch (e) { fail++; console.log(`FAIL ${n}: ${e.message}`); }
+};
+const runNode = (args, opts = {}) => spawnSync(process.execPath, [pluginBin, ...args], { encoding: 'utf-8', ...opts });
+
+test('骨架：--x-kb-plugin-manifest → JSON（name=sync, apiVersion=1, 版本同包）', () => {
+  const r = runNode(['--x-kb-plugin-manifest']);
+  assert.equal(r.status, 0);
+  const m = JSON.parse(r.stdout);
+  assert.equal(m.name, 'sync');
+  assert.equal(m.apiVersion, 1);
+  assert.equal(m.version, pkgVersion);
+  assert.ok(Array.isArray(m.capabilities));
+});
+
+test('骨架：--help → exit 0，含子命令与隐私告示', () => {
+  const r = runNode(['--help']);
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /push/);
+  assert.match(r.stdout, /pull/);
+  assert.match(r.stdout, /不加密|private/);
+});
+
+test('骨架：裸调 → 打印用法，exit 2', () => {
+  const r = runNode([]);
+  assert.equal(r.status, 2);
+  assert.match(r.stdout + r.stderr, /用法|usage/i);
+});
+
+test('util：sha256 稳定且对 string/Buffer 一致', () => {
+  const a = sha256('hello');
+  assert.equal(a, sha256(Buffer.from('hello')));
+  assert.match(a, /^[0-9a-f]{64}$/);
+  assert.notEqual(a, sha256('world'));
+});
+
+test('util：writeFileAtomic 写入内容且不留 .tmp', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-util-'));
+  try {
+    const p = join(d, 'f.txt');
+    writeFileAtomic(p, 'DATA');
+    assert.equal(rf(p, 'utf-8'), 'DATA');
+    assert.equal(existsSync(p + '.tmp'), false);
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('util：backupFile 存在则复制到 .bak 返回路径；不存在返回 null', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-bak-'));
+  try {
+    const p = join(d, 'f.txt');
+    assert.equal(backupFile(p), null);
+    writeFileSync(p, 'X');
+    const bak = backupFile(p);
+    assert.equal(bak, p + '.bak');
+    assert.equal(rf(bak, 'utf-8'), 'X');
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('locate：X_KB_DIR 绝对 → <X_KB_DIR>/.kb-topology.yaml', () => {
+  const r = locateTopology({ env: { X_KB_DIR: '/abs/kbdir' }, cwd: '/somewhere' });
+  assert.equal(r.dir, '/abs/kbdir');
+  assert.equal(r.path, '/abs/kbdir/.kb-topology.yaml');
+});
+
+test('locate：X_KB_DIR 相对 → 按 cwd 起的仓根解析', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-loc-'));
+  try {
+    mkdirSync(join(d, '.git'));
+    const r = locateTopology({ env: { X_KB_DIR: '.tmp/.x-kb' }, cwd: d });
+    assert.equal(r.dir, join(d, '.tmp/.x-kb'));
+    assert.equal(r.path, join(d, '.tmp/.x-kb', '.kb-topology.yaml'));
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('locate：无 X_KB_DIR → 向上找 .git 作仓根', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-loc2-'));
+  try {
+    mkdirSync(join(d, '.git'));
+    const nested = join(d, 'a', 'b');
+    mkdirSync(nested, { recursive: true });
+    const r = locateTopology({ env: {}, cwd: nested });
+    assert.equal(r.dir, d);
+    assert.equal(r.path, join(d, '.kb-topology.yaml'));
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('analyze：五态 + 边界', () => {
+  assert.equal(analyze({ base: 'b', local: 'x', remote: 'x' }), 'in-sync');
+  assert.equal(analyze({ base: 'b', local: 'L', remote: 'b' }), 'local-ahead');
+  assert.equal(analyze({ base: 'b', local: 'b', remote: 'R' }), 'remote-ahead');
+  assert.equal(analyze({ base: 'b', local: 'L', remote: 'R' }), 'diverged');
+  assert.equal(analyze({ base: null, local: 'L', remote: 'R' }), 'first-contact');
+  assert.equal(analyze({ base: null, local: 'L', remote: null }), 'first-push');
+  assert.equal(analyze({ base: 'b', local: 'L', remote: null }), 'remote-missing');
+  assert.equal(analyze({ base: null, local: null, remote: 'R' }), 'remote-only');
+  assert.equal(analyze({ base: null, local: null, remote: null }), 'empty');
+});
+
+test('decidePush：可快进 vs 三方合并 vs force', () => {
+  assert.equal(decidePush('in-sync', false), 'noop');
+  assert.equal(decidePush('first-push', false), 'create');
+  assert.equal(decidePush('local-ahead', false), 'push');
+  assert.equal(decidePush('remote-ahead', false), 'merge');
+  assert.equal(decidePush('remote-ahead', true), 'push');
+  assert.equal(decidePush('diverged', false), 'merge');
+  assert.equal(decidePush('diverged', true), 'push');
+  assert.equal(decidePush('first-contact', false), 'merge');
+  assert.equal(decidePush('first-contact', true), 'push');
+  assert.equal(decidePush('remote-missing', false), 'merge');
+  assert.equal(decidePush('remote-missing', true), 'create');
+  assert.equal(decidePush('remote-only', false), 'merge');
+  assert.equal(decidePush('remote-only', true), 'merge');
+  assert.equal(decidePush('empty', false), 'merge');
+  assert.equal(decidePush('empty', true), 'merge');
+});
+
+test('decidePull：可快进 vs 三方合并 vs error', () => {
+  assert.equal(decidePull('in-sync', false), 'noop');
+  assert.equal(decidePull('remote-ahead', false), 'pull');
+  assert.equal(decidePull('remote-only', false), 'pull');
+  assert.equal(decidePull('local-ahead', false), 'merge');
+  assert.equal(decidePull('local-ahead', true), 'pull');
+  assert.equal(decidePull('diverged', false), 'merge');
+  assert.equal(decidePull('diverged', true), 'pull');
+  assert.equal(decidePull('first-contact', false), 'merge');
+  assert.equal(decidePull('first-contact', true), 'pull');
+  assert.equal(decidePull('first-push', false), 'error');
+  assert.equal(decidePull('first-push', true), 'error');
+  assert.equal(decidePull('remote-missing', false), 'error');
+  assert.equal(decidePull('remote-missing', true), 'error');
+  assert.equal(decidePull('empty', false), 'error');
+  assert.equal(decidePull('empty', true), 'error');
+});
+
+test('state：无 sidecar → readState null / readBaseCache null', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-st-'));
+  try {
+    assert.equal(readState(d), null);
+    assert.equal(readBaseCache(d), null);
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('state：write→read round-trip；base 缓存字节一致；clear 后归零', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-st2-'));
+  try {
+    writeState(d, { provider: 'gist', gist_id: 'g1', remote_filename: 'kb-topology.yaml', base_hash: 'h' });
+    assert.deepEqual(readState(d).gist_id, 'g1');
+    writeBaseCache(d, Buffer.from('BASE'));
+    assert.equal(readBaseCache(d).toString(), 'BASE');
+    assert.ok(existsSync(sidecarDir(d)));
+    clearState(d);
+    assert.equal(readState(d), null);
+    assert.equal(existsSync(sidecarDir(d)), false);
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+const okGh = (stdout) => () => ({ status: 0, stdout, stderr: '', error: null });
+
+test('gist.push：无 gist_id → gist create（secret，含 --filename），解析出 id/url', () => {
+  let seen = null;
+  const runGh = (args, opts) => { seen = { args, opts }; return { status: 0, stdout: 'https://gist.github.com/u/abc123\n', stderr: '', error: null }; };
+  const p = makeGistProvider({ runGh });
+  const r = p.push({ content: 'DATA', filename: 'kb-topology.yaml', gistId: null });
+  assert.equal(r.id, 'abc123');
+  assert.match(r.url, /abc123/);
+  assert.match(seen.args.join(' '), /gist create/);
+  assert.match(seen.args.join(' '), /--filename kb-topology\.yaml/);
+  assert.ok(!seen.args.includes('--public'), 'private=secret 默认，不得 --public');
+  assert.equal(seen.opts.input, 'DATA', '内容走 stdin');
+});
+
+test('gist.push：有 gist_id → gist edit <id>', () => {
+  let seen = null;
+  const runGh = (args) => { seen = args; return { status: 0, stdout: '', stderr: '', error: null }; };
+  const p = makeGistProvider({ runGh });
+  p.push({ content: 'D', filename: 'kb-topology.yaml', gistId: 'g9' });
+  assert.match(seen.join(' '), /gist edit g9/);
+});
+
+test('gist.pull：gh api → 取 files[name].content + updated_at', () => {
+  const api = JSON.stringify({ updated_at: '2026-07-16T00:00:00Z', html_url: 'https://gist.github.com/u/g1', files: { 'kb-topology.yaml': { content: 'REMOTE' } } });
+  const p = makeGistProvider({ runGh: okGh(api) });
+  const r = p.pull({ gistId: 'g1', filename: 'kb-topology.yaml' });
+  assert.equal(r.content, 'REMOTE');
+  assert.equal(r.updatedAt, '2026-07-16T00:00:00Z');
+});
+
+test('gist.pull：记录文件名缺但仅一个文件 → 回退用之并回填 filename', () => {
+  const api = JSON.stringify({ updated_at: 't', html_url: 'u', files: { 'kb-topology.yaml': { content: 'R' } } });
+  const p = makeGistProvider({ runGh: okGh(api) });
+  const r = p.pull({ gistId: 'g1', filename: 'no-such.yaml' });
+  assert.equal(r.content, 'R');
+  assert.equal(r.filename, 'kb-topology.yaml');
+});
+
+test('gh 失败 → 抛 GhError（带 status + stderr）', () => {
+  const runGh = () => ({ status: 4, stdout: '', stderr: 'gh: not logged in', error: null });
+  const p = makeGistProvider({ runGh });
+  assert.throws(() => p.describe({ gistId: 'g1', filename: 'x' }), (e) => e instanceof GhError && e.status === 4 && /not logged in/.test(e.stderr));
+});
+
+test('gh 缺失（error ENOENT）→ GhError status 127', () => {
+  const runGh = () => ({ status: null, stdout: '', stderr: '', error: Object.assign(new Error('spawn gh ENOENT'), { code: 'ENOENT' }) });
+  const p = makeGistProvider({ runGh });
+  assert.throws(() => p.describe({ gistId: 'g1', filename: 'x' }), (e) => e instanceof GhError && e.status === 127);
+});
+
+test('getProvider：默认 gist；未知名抛错', () => {
+  assert.ok(getProvider('gist', { runGh: okGh('{}') }));
+  assert.ok(getProvider(undefined, { runGh: okGh('{}') }));
+  assert.throws(() => getProvider('dropbox', { runGh: okGh('{}') }), /provider/i);
+});
+
+test('repo-id：normalizeRepoUrl 归一 ssh/https 到同一 host/path', () => {
+  const want = 'github.com/user/repo';
+  assert.equal(normalizeRepoUrl('git@github.com:user/repo.git'), want);
+  assert.equal(normalizeRepoUrl('https://github.com/user/repo.git'), want);
+  assert.equal(normalizeRepoUrl('https://github.com/User/Repo/'), want);
+  assert.equal(normalizeRepoUrl('ssh://git@github.com/user/repo.git'), want);
+});
+
+test('repo-id：deriveRepoId 有 remote → slug-hash8，https/ssh 同 id，source=remote', () => {
+  const runGitHttps = () => ({ status: 0, stdout: 'https://github.com/user/repo.git\n' });
+  const runGitSsh = () => ({ status: 0, stdout: 'git@github.com:user/repo.git\n' });
+  const a = deriveRepoId({ cwd: '/x', runGit: runGitHttps });
+  const b = deriveRepoId({ cwd: '/x', runGit: runGitSsh });
+  assert.equal(a.id, b.id, 'https 与 ssh 同一仓派生同 id');
+  assert.match(a.id, /^repo-[0-9a-f]{8}$/);
+  assert.equal(a.slug, 'repo');
+  assert.equal(a.source, 'remote');
+  assert.equal(a.url, 'github.com/user/repo');
+});
+
+test('repo-id：无 remote → 回退仓根 basename + path hash，source=path，url=null', () => {
+  const runGitNone = () => ({ status: 1, stdout: '', stderr: 'fatal: no such remote' });
+  const r = deriveRepoId({ cwd: '/home/me/myproj', runGit: runGitNone });
+  assert.equal(r.source, 'path');
+  assert.equal(r.url, null);
+  assert.match(r.id, /^myproj-[0-9a-f]{8}$/);
+});
+
+test('repo-id：topologyFilename → kb-topology.<id>.yaml（非点开头）', () => {
+  assert.equal(topologyFilename('repo-3f9a1c2d'), 'kb-topology.gh-repo-3f9a1c2d.yaml');
+});
+
+test('materialize：写 .remote / .base（有 base）兄弟文件，返回路径', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-mat-'));
+  try {
+    const topoPath = join(d, '.kb-topology.yaml');
+    writeFileSync(topoPath, 'LOCAL');
+    const f = materializeConflict({ topoPath, localBytes: 'LOCAL', remoteBytes: 'REMOTE', baseBytes: Buffer.from('BASE') });
+    assert.equal(f.local, topoPath);
+    assert.equal(rf(f.remote, 'utf-8'), 'REMOTE');
+    assert.equal(rf(f.base, 'utf-8'), 'BASE');
+    assert.equal(f.remote, topoPath + '.remote');
+    assert.equal(f.base, topoPath + '.base');
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('materialize：无 base 缓存 → base=null，不产 .base', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-mat2-'));
+  try {
+    const topoPath = join(d, '.kb-topology.yaml');
+    writeFileSync(topoPath, 'LOCAL');
+    const f = materializeConflict({ topoPath, localBytes: 'LOCAL', remoteBytes: 'REMOTE', baseBytes: null });
+    assert.equal(f.base, null);
+    assert.equal(existsSync(topoPath + '.base'), false);
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('runAnalyzeCmd：spawn 收到位置参 <local> <remote> [<base>] + 环境变量', () => {
+  let seen = null;
+  const files = { local: '/L', remote: '/R', base: '/B' };
+  runAnalyzeCmd('mytool', { topoPath: '/T', files, spawn: (cmd, args, opts) => { seen = { cmd, args, opts }; return { status: 0 }; } });
+  assert.equal(seen.cmd, 'mytool');
+  assert.deepEqual(seen.args, ['/L', '/R', '/B']);
+  assert.equal(seen.opts.env.X_KB_SYNC_LOCAL, '/L');
+  assert.equal(seen.opts.env.X_KB_SYNC_REMOTE, '/R');
+  assert.equal(seen.opts.env.X_KB_SYNC_BASE, '/B');
+  assert.equal(seen.opts.env.X_KB_SYNC_TOPOLOGY, '/T');
+  assert.equal(seen.opts.stdio, 'inherit');
+});
+
+test('merge：注入 runGit → 断言 git merge-file -p -L 三标签 的 args，clean=status0', () => {
+  let seen = null;
+  const runGit = (args) => { seen = args; return { status: 0, stdout: 'MERGED', stderr: '', error: null }; };
+  const r = threeWayMerge({ base: 'B', local: 'L', remote: 'R', runGit });
+  assert.equal(r.clean, true);
+  assert.equal(r.conflicts, 0);
+  assert.equal(r.merged, 'MERGED');
+  assert.equal(seen[0], 'merge-file');
+  assert.ok(seen.includes('-p'));
+  assert.deepEqual(seen.filter((_, i) => seen[i - 1] === '-L'), ['LOCAL', 'BASE', 'REMOTE']);
+});
+
+test('merge：注入 runGit status>0 → conflicts 数、clean=false、merged 带标记', () => {
+  const runGit = () => ({ status: 2, stdout: '<<<<<<< LOCAL\nx\n=======\ny\n>>>>>>> REMOTE\n', stderr: '', error: null });
+  const r = threeWayMerge({ base: 'B', local: 'L', remote: 'R', runGit });
+  assert.equal(r.clean, false);
+  assert.equal(r.conflicts, 2);
+  assert.match(r.merged, /<<<<<<< LOCAL/);
+});
+
+test('merge：真跑 git（不在 .git 仓库内）——不重叠自动合并 clean', () => {
+  // 两处单行改动需隔开足够上下文行，否则 git merge-file 会因行距过近判为冲突
+  // （实测：3 行文件相邻行各改一处 → git 判冲突；隔 2 行不变上下文 → 判 clean）。
+  const r = threeWayMerge({ base: 'a\nb\nc\nd\ne\n', local: 'a\nB2\nc\nd\ne\n', remote: 'a\nb\nc\nd\nE2\n' });
+  assert.equal(r.clean, true);
+  assert.equal(r.merged, 'a\nB2\nc\nd\nE2\n');
+});
+
+test('merge：真跑 git——重叠改动留 <<<<<<< ======= >>>>>>> 标记', () => {
+  const r = threeWayMerge({ base: 'a\nb\nc\n', local: 'a\nMINE\nc\n', remote: 'a\nYOURS\nc\n' });
+  assert.equal(r.clean, false);
+  assert.ok(r.conflicts >= 1);
+  assert.match(r.merged, /<<<<<<< LOCAL[\s\S]*=======[\s\S]*>>>>>>> REMOTE/);
+});
+
+test('status：未关联 → not-linked，exit 0', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-status-'));
+  try {
+    writeFileSync(join(d, '.kb-topology.yaml'), 'L');
+    const provider = { describe: () => { throw new Error('should not call'); } };
+    const r = runStatus({ topoDir: d, topoPath: join(d, '.kb-topology.yaml'), provider, json: true });
+    assert.equal(r.exitCode, 0);
+    assert.equal(r.json.verdict, 'not-linked');
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('status：已关联且远端一致 → in-sync', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-status2-'));
+  try {
+    const topoPath = join(d, '.kb-topology.yaml');
+    writeFileSync(topoPath, 'SAME');
+    writeState(d, { provider: 'gist', gist_id: 'g1', remote_filename: 'kb-topology.yaml', base_hash: sha256('SAME') });
+    const provider = { pull: () => ({ content: 'SAME', filename: 'kb-topology.yaml', updatedAt: 't' }), webUrl: () => 'u' };
+    const r = runStatus({ topoDir: d, topoPath, provider, json: true });
+    assert.equal(r.json.verdict, 'in-sync');
+    assert.equal(r.json.gist_id, 'g1');
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+const fixedNow = () => '2026-07-16T00:00:00Z';
+const okValidate = () => ({ status: 0, stderr: '' });
+
+test('push：首推（无 state）→ create，写 state + base 缓存，exit 0', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-push-'));
+  try {
+    const topoPath = join(d, '.kb-topology.yaml');
+    writeFileSync(topoPath, 'HELLO');
+    let created = null;
+    const provider = { pull: () => ({ missing: true }), push: (a) => { created = a; return { id: 'g1', url: 'https://gist.github.com/u/g1', filename: 'kb-topology.yaml', updatedAt: 't' }; } };
+    const r = runPush({ topoDir: d, topoPath, provider, force: false, analyzeCmd: null, now: fixedNow, json: true });
+    assert.equal(r.exitCode, 0);
+    assert.equal(created.gistId, null);
+    const st = readState(d);
+    assert.equal(st.gist_id, 'g1');
+    assert.equal(st.base_hash, sha256('HELLO'));
+    assert.equal(readBaseCache(d).toString(), 'HELLO');
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('push：in-sync → no-op（不调 provider.push）', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-push2-'));
+  try {
+    const topoPath = join(d, '.kb-topology.yaml');
+    writeFileSync(topoPath, 'SAME');
+    writeState(d, { provider: 'gist', gist_id: 'g1', remote_filename: 'kb-topology.yaml', base_hash: sha256('SAME') });
+    let pushed = false;
+    const provider = { pull: () => ({ content: 'SAME', filename: 'kb-topology.yaml', updatedAt: 't' }), push: () => { pushed = true; } };
+    const r = runPush({ topoDir: d, topoPath, provider, force: false, analyzeCmd: null, now: fixedNow, json: true });
+    assert.equal(r.exitCode, 0);
+    assert.equal(r.json.verdict, 'in-sync');
+    assert.equal(pushed, false);
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('push：remote-ahead 无 force → 三方合并 clean → 自动应用+上传合并结果，推进 base', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-push3-'));
+  try {
+    const topoPath = join(d, '.kb-topology.yaml');
+    writeFileSync(topoPath, 'BASECONTENT'); // 本地==base（未改）
+    writeState(d, { provider: 'gist', gist_id: 'g1', remote_filename: 'kb-topology.yaml', base_hash: sha256('BASECONTENT') });
+    writeBaseCache(d, Buffer.from('BASECONTENT'));
+    let pushed = null;
+    const provider = { pull: () => ({ content: 'REMOTECHANGED', filename: 'kb-topology.yaml', updatedAt: 't' }), push: (a) => { pushed = a; return { id: 'g1', url: 'u', filename: 'kb-topology.yaml', updatedAt: 't2' }; }, webUrl: () => 'u' };
+    const runGit = () => ({ status: 0, stdout: 'MERGEDCONTENT', stderr: '', error: null });
+    const r = runPush({ topoDir: d, topoPath, provider, force: false, analyzeCmd: null, validate: okValidate, runGit, now: fixedNow, json: true });
+    assert.equal(r.exitCode, 0);
+    assert.equal(pushed.content, 'MERGEDCONTENT');
+    assert.equal(readState(d).base_hash, sha256('MERGEDCONTENT'));
+    assert.equal(rf(topoPath, 'utf-8'), 'MERGEDCONTENT');
+    assert.equal(rf(topoPath + '.bak', 'utf-8'), 'BASECONTENT');
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('push：diverged 无 force → 三方合并冲突 → 本地留标记退 3，.bak 存原，不上传', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-push3b-'));
+  try {
+    const topoPath = join(d, '.kb-topology.yaml');
+    writeFileSync(topoPath, 'LOCALNEW');
+    writeState(d, { provider: 'gist', gist_id: 'g1', remote_filename: 'kb-topology.yaml', base_hash: sha256('OLDBASE') });
+    writeBaseCache(d, Buffer.from('OLDBASE'));
+    const provider = { pull: () => ({ content: 'REMOTENEW', filename: 'kb-topology.yaml', updatedAt: 't' }), push: () => { throw new Error('should not push'); }, webUrl: () => 'u' };
+    const runGit = () => ({ status: 1, stdout: '<<<<<<< LOCAL\nLOCALNEW\n=======\nREMOTENEW\n>>>>>>> REMOTE\n', stderr: '', error: null });
+    const r = runPush({ topoDir: d, topoPath, provider, force: false, analyzeCmd: null, validate: okValidate, runGit, now: fixedNow, json: true });
+    assert.equal(r.exitCode, 3);
+    assert.equal(r.json.status, 'conflict');
+    assert.equal(r.json.verdict, 'diverged');
+    assert.match(rf(topoPath, 'utf-8'), /<<<<<<</);
+    assert.equal(rf(topoPath + '.bak', 'utf-8'), 'LOCALNEW');
+    assert.ok(r.json.files.remote.endsWith('.remote'));
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('push：diverged + --force → 覆盖远端（调 provider.push edit），推进 base', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-push4-'));
+  try {
+    const topoPath = join(d, '.kb-topology.yaml');
+    writeFileSync(topoPath, 'LOCALNEW');
+    writeState(d, { provider: 'gist', gist_id: 'g1', remote_filename: 'kb-topology.yaml', base_hash: sha256('OLDBASE') });
+    let pushed = null;
+    const provider = { pull: () => ({ content: 'REMOTENEW', filename: 'kb-topology.yaml', updatedAt: 't' }), push: (a) => { pushed = a; return { id: 'g1', url: 'u', filename: 'kb-topology.yaml', updatedAt: 't2' }; }, webUrl: () => 'u' };
+    const r = runPush({ topoDir: d, topoPath, provider, force: true, analyzeCmd: null, now: fixedNow, json: true });
+    assert.equal(r.exitCode, 0);
+    assert.equal(pushed.gistId, 'g1');
+    assert.equal(readState(d).base_hash, sha256('LOCALNEW'));
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('push：本地文件缺失 → exit 1', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-push5-'));
+  try {
+    const provider = { pull: () => ({ missing: true }), push: () => { throw new Error('no'); } };
+    const r = runPush({ topoDir: d, topoPath: join(d, '.kb-topology.yaml'), provider, force: false, analyzeCmd: null, now: fixedNow, json: true });
+    assert.equal(r.exitCode, 1);
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('pull：remote-ahead → 备份本地 + 原子覆盖 + validate，推进 base', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-pull-'));
+  try {
+    const topoPath = join(d, '.kb-topology.yaml');
+    writeFileSync(topoPath, 'OLDLOCAL'); // == base（本地未改）
+    writeState(d, { provider: 'gist', gist_id: 'g1', remote_filename: 'kb-topology.yaml', base_hash: sha256('OLDLOCAL') });
+    const provider = { pull: () => ({ content: 'NEWREMOTE', filename: 'kb-topology.yaml', updatedAt: 't' }), webUrl: () => 'u' };
+    const r = runPull({ topoDir: d, topoPath, provider, gistArg: null, force: false, analyzeCmd: null, validate: okValidate, now: () => 't', json: true });
+    assert.equal(r.exitCode, 0);
+    assert.equal(rf(topoPath, 'utf-8'), 'NEWREMOTE');
+    assert.equal(rf(topoPath + '.bak', 'utf-8'), 'OLDLOCAL', '覆盖前备份');
+    assert.equal(readState(d).base_hash, sha256('NEWREMOTE'));
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('pull：无 id 且无 state → exit 1', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-pull2-'));
+  try {
+    const provider = { pull: () => { throw new Error('no'); } };
+    const r = runPull({ topoDir: d, topoPath: join(d, '.kb-topology.yaml'), provider, gistArg: null, force: false, analyzeCmd: null, validate: okValidate, now: () => 't', json: true });
+    assert.equal(r.exitCode, 1);
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('pull：local-ahead 无 force → 三方合并 clean → 自动应用，推进 base=远端', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-pull3-'));
+  try {
+    const topoPath = join(d, '.kb-topology.yaml');
+    writeFileSync(topoPath, 'LOCALCHANGED');
+    writeState(d, { provider: 'gist', gist_id: 'g1', remote_filename: 'kb-topology.yaml', base_hash: sha256('BASE') });
+    writeBaseCache(d, Buffer.from('BASE'));
+    const provider = { pull: () => ({ content: 'BASE', filename: 'kb-topology.yaml', updatedAt: 't' }), webUrl: () => 'u' }; // 远端==base（未改）
+    const runGit = () => ({ status: 0, stdout: 'MERGED', stderr: '', error: null });
+    const r = runPull({ topoDir: d, topoPath, provider, gistArg: null, force: false, analyzeCmd: null, validate: okValidate, runGit, now: () => 't', json: true });
+    assert.equal(r.exitCode, 0);
+    assert.equal(rf(topoPath, 'utf-8'), 'MERGED');
+    assert.equal(rf(topoPath + '.bak', 'utf-8'), 'LOCALCHANGED', '覆盖前备份');
+    assert.equal(readState(d).base_hash, sha256('BASE'), 'pull base 推进为远端内容 R');
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('pull：diverged 无 force → 三方合并冲突 → 本地留标记退 3，.bak 存原，不推进 base', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-pull3b-'));
+  try {
+    const topoPath = join(d, '.kb-topology.yaml');
+    writeFileSync(topoPath, 'LOCALCHANGED');
+    writeState(d, { provider: 'gist', gist_id: 'g1', remote_filename: 'kb-topology.yaml', base_hash: sha256('BASE') });
+    writeBaseCache(d, Buffer.from('BASE'));
+    const provider = { pull: () => ({ content: 'REMOTECHANGED', filename: 'kb-topology.yaml', updatedAt: 't' }), webUrl: () => 'u' };
+    const runGit = () => ({ status: 1, stdout: '<<<<<<< LOCAL\nLOCALCHANGED\n=======\nREMOTECHANGED\n>>>>>>> REMOTE\n', stderr: '', error: null });
+    const r = runPull({ topoDir: d, topoPath, provider, gistArg: null, force: false, analyzeCmd: null, validate: okValidate, runGit, now: () => 't', json: true });
+    assert.equal(r.exitCode, 3);
+    assert.equal(r.json.verdict, 'diverged');
+    assert.match(rf(topoPath, 'utf-8'), /<<<<<<</);
+    assert.equal(rf(topoPath + '.bak', 'utf-8'), 'LOCALCHANGED');
+    assert.equal(readState(d).base_hash, sha256('BASE'), '冲突不推进 base');
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('pull：validate 失败 → exit 非0，.bak 完好', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-pull4-'));
+  try {
+    const topoPath = join(d, '.kb-topology.yaml');
+    writeFileSync(topoPath, 'OLDLOCAL');
+    writeState(d, { provider: 'gist', gist_id: 'g1', remote_filename: 'kb-topology.yaml', base_hash: sha256('OLDLOCAL') });
+    const provider = { pull: () => ({ content: 'BADYAML', filename: 'kb-topology.yaml', updatedAt: 't' }), webUrl: () => 'u' };
+    const failValidate = () => ({ status: 1, stderr: 'schema error' });
+    const r = runPull({ topoDir: d, topoPath, provider, gistArg: null, force: false, analyzeCmd: null, validate: failValidate, now: () => 't', json: true });
+    assert.notEqual(r.exitCode, 0);
+    assert.equal(rf(topoPath + '.bak', 'utf-8'), 'OLDLOCAL');
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('pull：gistArg 与 state 记录不一致且无 force → 拒绝 exit 1', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-pull5-'));
+  try {
+    const topoPath = join(d, '.kb-topology.yaml');
+    writeFileSync(topoPath, 'L');
+    writeState(d, { provider: 'gist', gist_id: 'g1', remote_filename: 'kb-topology.yaml', base_hash: sha256('L') });
+    const provider = { pull: () => { throw new Error('should not pull'); } };
+    const r = runPull({ topoDir: d, topoPath, provider, gistArg: 'gDIFFERENT', force: false, analyzeCmd: null, validate: okValidate, now: () => 't', json: true });
+    assert.equal(r.exitCode, 1);
+    assert.match(r.lines.join(' '), /不一致|--force/);
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('open：已关联 → 调 gh gist view --web，exit 0', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-open-'));
+  try {
+    writeState(d, { provider: 'gist', gist_id: 'g1', remote_filename: 'kb-topology.yaml' });
+    let seen = null;
+    const provider = { webUrl: () => 'https://gist.github.com/g1' };
+    const runGh = (args) => { seen = args; return { status: 0, stdout: '', stderr: '', error: null }; };
+    const r = runOpen({ topoDir: d, provider, runGh, json: false });
+    assert.equal(r.exitCode, 0);
+    assert.match(seen.join(' '), /gist view g1 --web/);
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('open：未关联 → exit 1', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-open2-'));
+  try {
+    const r = runOpen({ topoDir: d, provider: { webUrl: () => 'u' }, runGh: () => ({ status: 0 }), json: false });
+    assert.equal(r.exitCode, 1);
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('unlink：删 sidecar，exit 0；再 status 为 not-linked', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-unlink-'));
+  try {
+    writeState(d, { provider: 'gist', gist_id: 'g1', remote_filename: 'kb-topology.yaml' });
+    const r = runUnlink({ topoDir: d, json: true });
+    assert.equal(r.exitCode, 0);
+    assert.equal(readState(d), null);
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+import { chmodSync, mkdirSync as mkd, symlinkSync } from 'node:fs';
+
+if (process.platform !== 'win32') {
+  // 造一个假 gh：create 回 URL、api 回 JSON、edit 成功
+  const mkFakeGh = (work) => {
+    const bin = join(work, 'bin');
+    mkd(bin, { recursive: true });
+    const gh = join(bin, 'gh');
+    writeFileSync(gh, `#!/usr/bin/env node
+const a = process.argv.slice(2);
+if (a[0]==='gist' && a[1]==='create') { console.log('https://gist.github.com/u/fakeid'); process.exit(0); }
+if (a[0]==='gist' && a[1]==='edit') { process.exit(0); }
+if (a[0]==='api') { console.log(JSON.stringify({ updated_at:'t', html_url:'https://gist.github.com/u/fakeid', files:{ 'kb-topology.yaml':{ content:'REMOTE' } } })); process.exit(0); }
+process.exit(0);
+`, 'utf-8');
+    chmodSync(gh, 0o755);
+    return bin;
+  };
+
+  test('e2e：x-kb-sync push（首推）→ 建 state + exit 0，gh create 被调', () => {
+    const work = mkdtempSync(join(tmpdir(), 'kbsync-e2e-'));
+    try {
+      mkd(join(work, '.git'), { recursive: true });
+      writeFileSync(join(work, '.kb-topology.yaml'), 'LOCAL');
+      const ghBin = mkFakeGh(work);
+      const r = spawnSync(process.execPath, [pluginBin, 'push', '--json'], {
+        encoding: 'utf-8', cwd: work,
+        env: { ...process.env, PATH: `${ghBin}:${process.env.PATH}`, X_KB_DIR: '' },
+      });
+      assert.equal(r.status, 0, r.stderr);
+      const out = JSON.parse(r.stdout);
+      assert.equal(out.gist_id, 'fakeid');
+    } finally { rmSync(work, { recursive: true, force: true }); }
+  });
+
+  test('e2e：经宿主 x-kb sync status → Git 剥名分发到插件（symlink 无扩展名）', () => {
+    const work = mkdtempSync(join(tmpdir(), 'kbsync-e2e2-'));
+    try {
+      mkd(join(work, '.git'), { recursive: true });
+      writeFileSync(join(work, '.kb-topology.yaml'), 'LOCAL');
+      const ghBin = mkFakeGh(work);
+      chmodSync(pluginBin, 0o755);
+      symlinkSync(pluginBin, join(ghBin, 'x-kb-sync'));
+      const realCli = join(kbRoot, 'cli', 'kb-cli.mjs');
+      const r = spawnSync(process.execPath, [realCli, 'sync', 'status', '--json'], {
+        encoding: 'utf-8', cwd: work,
+        env: { ...process.env, PATH: `${ghBin}:${process.env.PATH}`, KB_CLI_PATH: '', X_KB_DIR: '' },
+      });
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(r.stdout, /not-linked/);
+    } finally { rmSync(work, { recursive: true, force: true }); }
+  });
+}
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

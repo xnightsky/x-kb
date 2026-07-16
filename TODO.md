@@ -2,6 +2,39 @@
 
 > 运行态记录：真机验证发现 + 待办。正式测试报告见 `docs/report/`。
 
+---
+
+## 工作记录 — feat/cli-sync-plugin（x-kb-sync 拓扑云同步插件）
+
+> 状态截至 2026-07-16（收工存档）。设计 `docs/design/2026-07-16-cli-sync-plugin.md`；计划 `docs/plans/2026-07-16-cli-sync-plugin.md`（14 Task，每步含完整可跑代码，照做即可）。worktree `.worktrees/feat-cli-sync-plugin`。
+
+**目标**：外部子命令插件 `x-kb-sync`，把当前库 `.kb-topology.yaml` 经 `gh` push/pull 同步到私有 gist，push/pull 前跑三方冲突分析，冲突可 `--force` 或物化交任意外挂分析。
+
+### 已完成（代码，`node tests/plugin-sync.test.mjs` = 25 passed，均已提交）
+- **Batch A**：插件骨架（manifest/help/裸调）+ 接进 `check`；`util`（sha256/原子写/备份）；`locate`（X_KB_DIR/仓根定位）。
+- **Batch B**：`conflict`（三方 `analyze` + `decidePush`/`decidePull` 纯函数）；`state`（sidecar `.kb-sync/` state.json + base.yaml 缓存）。review 加固：sidecar 原子写、`readBaseCache` 容错、决策全 verdict×force 用例。
+- **Batch C**：`gh` 缝（`runGh`/`GhError`/`ensureOk`）；`gist` provider（create/edit + `gh api` pull/describe + webUrl）；providers 注册表；`repo-id`（repo-url 派生精简 id）。review 修 Task 6 edit 分支去二次 `api()`（原计划自撞测试）。
+- **两处设计追加（已并进代码+设计+计划）**：
+  1. push/pull **三方冲突分析闸**（五态判定；冲突 `exit 3` + 物化 `.remote`/`.base` + `--json` 契约）；冲突除 `--force` 外可 `--analyze <cmd>` 交任意外挂。
+  2. gist 文件名 = `kb-topology.gh-<repoId>.yaml`（`gh-`=provider 标签；`<repoId>` 由 repo-url 派生：自识别 / 防拉错仓 / 一 gist 多仓前向兼容；非点名顺带绕开 dotfile 坑）。
+
+### 待办（下次继续，按计划 Task 顺序；两段审查已切「一次性到底 + 末尾终审」档）
+- [ ] Task 7 `materialize`（冲突物化 + `--analyze` 钩子）
+- [ ] Task 8 `status` 命令
+- [ ] Task 9 `push` 命令（核心）
+- [ ] Task 10 `pull` 命令（核心：备份 + 原子写 + `x-kb validate`）
+- [ ] Task 11 `open` / `unlink` 命令
+- [ ] Task 12 bin 分发接线（含 repo-id → defaultFilename 线程化）+ 经宿主 e2e
+- [ ] Task 13 `.gitignore` 工作文件 + 插件 README + `docs/guide/cli/sync-plugin.md`
+- [ ] Task 14 真机核 `gh gist create/edit-from-stdin` 语义（需 `gh auth`）+ `pnpm run check` 全绿
+- [ ] 整分支终审（Batch C code-review 未跑，并入终审）+ 合并决策 `feat/cli-sync-plugin` → main
+
+### 恢复方式
+- 跑测试：`node tests/plugin-sync.test.mjs`（当前 25 passed）；全量：`pnpm run check`。
+- 已落模块：`plugins/x-kb-sync/{package.json,bin/x-kb-sync.mjs,lib/{util,locate,conflict,state,gh,repo-id}.mjs,lib/providers/{gist,index}.mjs}`；待落：`lib/materialize.mjs`、`lib/commands/{status,push,pull,open,unlink}.mjs`、bin 真分发。
+
+---
+
 ## 真机验证记录
 
 ### pi · N=1 · 2026-07-15（「前端单元测试要注意什么？」→ consumer-fe-unittest）
