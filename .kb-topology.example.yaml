@@ -47,10 +47,16 @@ cli:
       kind: prompt
       path: docs/fragments/recall-cheatsheet.md
 
+    # 拓扑自进化（可选）：退化成提示词的 topology-evolve skill，随 x-kb 一同分发。
+    # path 相对 x-kb 安装根解析 → 命中随装的 skills-data；跨仓消费者复制本条也有效（目标在 x-kb 安装内，无需 ${X_KB_HOME}）。
+    topology-evolve:
+      kind: prompt
+      path: skills-data/topology-evolve/SKILLS.md
+
   flow:
     machines:
       - id: doc-health-check
-        name: 文档健康检查（示例）
+        name: 文档健康检查
         initial: doc-review
         states:
           doc-review: { next: health-check }
@@ -58,12 +64,20 @@ cli:
 
   scenarios:
     - id: doc-health-check
-      label: 文档健康检查（示例）
+      label: 文档健康检查
       category: 维护型
       route_to: doc-health-check
 
     - id: fragment-consume
-      label: 片段化消费（示例）
+      label: 片段化消费
       category: 感知型
       route_to: fragment-recall
       enable: false
+
+    # 拓扑自进化（可选·显式召回）：用户/agent 明确要进化拓扑时命中 → 召回 topology-evolve skill 回扫本次 session → 出强提示 → 接受即改本机运行时拓扑。
+    # 触发词是独有动作「拓扑/进化/自进化」，刻意不叫「收口」避免与 stage-summary（阶段总结/收口）撞车。
+    # 刻意放 example 不进 base：base 场景会进每个消费者每次会话的菜单，多耗 token/时间。想要就 copy，不想要就删本条或加 enable: false。
+    - id: finish
+      label: 拓扑自进化 · 回扫本次会话给增量提议
+      category: 维护型
+      route_to: topology-evolve
