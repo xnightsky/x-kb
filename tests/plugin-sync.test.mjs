@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { locateTopology } from '../plugins/x-kb-sync/lib/locate.mjs';
 import { mkdirSync } from 'node:fs';
 import { analyze, decidePush, decidePull } from '../plugins/x-kb-sync/lib/conflict.mjs';
+import { readState, writeState, clearState, readBaseCache, writeBaseCache, sidecarDir } from '../plugins/x-kb-sync/lib/state.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const kbRoot = resolve(__dirname, '..');
@@ -144,6 +145,28 @@ test('decidePull：可快进 vs 冲突 vs error', () => {
   assert.equal(decidePull('diverged', false), 'conflict');
   assert.equal(decidePull('first-push', false), 'error');
   assert.equal(decidePull('empty', false), 'error');
+});
+
+test('state：无 sidecar → readState null / readBaseCache null', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-st-'));
+  try {
+    assert.equal(readState(d), null);
+    assert.equal(readBaseCache(d), null);
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('state：write→read round-trip；base 缓存字节一致；clear 后归零', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-st2-'));
+  try {
+    writeState(d, { provider: 'gist', gist_id: 'g1', remote_filename: 'kb-topology.yaml', base_hash: 'h' });
+    assert.deepEqual(readState(d).gist_id, 'g1');
+    writeBaseCache(d, Buffer.from('BASE'));
+    assert.equal(readBaseCache(d).toString(), 'BASE');
+    assert.ok(existsSync(sidecarDir(d)));
+    clearState(d);
+    assert.equal(readState(d), null);
+    assert.equal(existsSync(sidecarDir(d)), false);
+  } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);
