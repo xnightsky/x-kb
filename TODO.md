@@ -70,6 +70,10 @@
   - 机制已证**构造上幂等·宿主无关**：`scenario --json` 的 `consume_node.node.resolved_path` 是**绝对路径**（实测 kb-plan → `/path/to/x-kb/skills-def/skills/kb-plan/SKILLS.md`），消费=模型读该文件（纯 read、无副作用→幂等；任何带 Read 工具的宿主皆可）。kb-recall/kb-plan 等 kb-* 领域 skill 均此形，**不装宿主 skill**（`skills-def/skills/INSTALL.md`：就地披露消费；且 Kimi 恰扫 `~/.agents/skills` / `.agents/skills`，入口 skill 用现有 `setup-skills -a agents` 即覆盖）。
   - 待验（**行为**，非机制）：Kimi 模型是否**真照 resolved_path 去 read 并消费**——落在 pi 档（挑食·只拿路径不 read，见上文 §pi N=1）还是 cc/sonnet 档（完整 read，见 §cc N=1）。Kimi adapter 已合 main（`docs/design/2026-07-17-kimi-code-extension-adapter.md`），bootstrap 真机验过，但 path 节点消费行为**尚无 Kimi 数据点**。
   - **evals**：external-evals 加 **kimi host target**（现只有 pi/ds N=5），跑 consume / path-node-read / auditLine 打分，把 Kimi 补进 pi/cc 矩阵；与上一条「path→内联」取舍联动决策。
+- [ ] **Kimi 宿主：flow 硬闸端到端 live（gate 真 deny）** —— at evals（挂同一 kimi host target），承接桶对齐修复 `508fa5e`
+  - 已验：**桶对齐**（真 `attention`：buggy `kimi-<sid>`→menu、fixed `default`→nudge，见 `docs/design/…kimi-code-extension-adapter.md` §五-补）+ **deny 逻辑单测**（`tests/kimi-hook.test.mjs`）。**缺**：端到端——模型真跳一个未过闸 `gate:true`+`enforce:hook` 节点 → hook 真 `permissionDecision:deny`。
+  - fixture：base 拓扑无 gate 节点 → external-evals 需备一个含 gate 节点的最小拓扑 + 起一个 default 桶 gate 实例，再经 Kimi 跑 `x-kb flow next` 观察是否被拦。
+  - 注：Kimi flow **只落 `default` 桶、无隔离**（设计 §五-补）——evals fixture 须单会话/单仓，或手动 `KB_FLOW_SESSION=<唯一> kimi` 隔离，避免跨 case 串桶。
 - [ ] N1 `tracked` carrier / 渐进批量（宿主探测 + `kb_ref` + tracked+flow 共存）
 - [ ] 定义「x-kb → x-basalt chat」明确触发流程：拓扑加召回节点（`script`/`run-node` 跑 `x-basalt chat --quiet`），让 `xbasalt-recall` 从「只看不做」变确定性执行，不靠模型猜动词
 - [ ] 端到端验证 AI-call `x-basalt chat --quiet` / `--json` 只回摘要、隐藏 plan→act→observe 过程：x-basalt 层已确定性证实（`--quiet` → 0 过程行、stderr 空、纯答案，保留 no-recall/exhausted 限定）；缺 pi/agent 经 x-kb 触发这条链路的 e2e，确认吞进模型上下文的 tool 结果纯净（pi bash 合并 stdout+stderr，故必须靠 `--quiet` 而非 stderr 分流）
