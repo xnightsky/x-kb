@@ -25,12 +25,18 @@ import {
   hasCommand,
   hostSteps,
   hostUninstallSteps,
+  kimiInstallStep,
+  kimiInstalledPath,
+  kimiManagedRoot,
   parseArgs,
   parseWorktreeList,
   removeEnablement,
+  removeKimiRecord,
   renderCmd,
+  resolveKimiHome,
   resolveTopologyTarget,
   shouldGuardClaudeProjectInstall,
+  upsertKimiRecord,
 } from '../bin/setup-extension.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -546,6 +552,139 @@ test('二次运行：topology 已存在则保留不覆盖（幂等）', () => {
     assert.equal(readdirSync(dir).filter((n) => n.includes('.bak-')).length, 0);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ---- kimi 宿主：纯逻辑 ----
+test('parseArgs 接受 --host kimi；非法宿主仍报错', () => {
+  assert.equal(parseArgs(['--host', 'kimi']).host, 'kimi');
+  assert.match(parseArgs(['--host', 'bogus']).error, /all\|claude\|pi\|kimi\|none/);
+});
+
+test('resolveKimiHome：KIMI_CODE_HOME 覆盖优先，缺省 ~/.kimi-code', () => {
+  assert.equal(resolveKimiHome({ KIMI_CODE_HOME: '/x/y' }, '/home/u'), '/x/y');
+  assert.equal(resolveKimiHome({}, '/home/u'), join('/home/u', '.kimi-code'));
+  assert.equal(resolveKimiHome({ KIMI_CODE_HOME: '  ' }, '/home/u'), join('/home/u', '.kimi-code'));
+});
+
+test('upsertKimiRecord：新记录 installedAt=now、无 updatedAt、root=managed、enabled=true', () => {
+  const out = upsertKimiRecord({ version: 1, plugins: [] }, { xkbHome: '/x', kimiHome: '/k', dev: false, now: 'T0' });
+  assert.equal(out.version, 1);
+  assert.equal(out.plugins.length, 1);
+  const r = out.plugins[0];
+  assert.equal(r.id, 'x-kb');
+  assert.equal(r.root, kimiManagedRoot('/k'));
+  assert.deepEqual(r.source, { kind: 'local', path: join('/x', 'extension') });
+  assert.equal(r.enabled, true);
+  assert.equal(r.installedAt, 'T0');
+  assert.equal(r.updatedAt, undefined);
+});
+
+test('upsertKimiRecord --dev：root=源目录（免拷贝）', () => {
+  const out = upsertKimiRecord(null, { xkbHome: '/x', kimiHome: '/k', dev: true, now: 'T0' });
+  assert.equal(out.plugins[0].root, join('/x', 'extension'));
+});
+
+test('upsertKimiRecord：已存在则保 installedAt、置 updatedAt、留 enabled，且不重复 id、保别的插件', () => {
+  const prev = {
+    version: 1,
+    plugins: [
+      { id: 'other', root: '/o', enabled: true },
+      { id: 'x-kb', root: '/old', source: { kind: 'local', path: '/old' }, enabled: false, installedAt: 'T_OLD' },
+    ],
+  };
+  const out = upsertKimiRecord(prev, { xkbHome: '/x', kimiHome: '/k', dev: false, now: 'T1' });
+  assert.equal(out.plugins.length, 2, 'id 去重、不新增第二条 x-kb');
+  assert.ok(out.plugins.some((p) => p.id === 'other'), '保留别的插件');
+  const r = out.plugins.find((p) => p.id === 'x-kb');
+  assert.equal(r.installedAt, 'T_OLD', '保留原 installedAt');
+  assert.equal(r.updatedAt, 'T1', '置 updatedAt');
+  assert.equal(r.enabled, false, '尊重用户先前 disable');
+});
+
+test('removeKimiRecord：删 x-kb 记录、changed 语义、保别的插件', () => {
+  const withKb = { version: 1, plugins: [{ id: 'other' }, { id: 'x-kb' }] };
+  const r1 = removeKimiRecord(withKb);
+  assert.equal(r1.changed, true);
+  assert.deepEqual(r1.installed.plugins, [{ id: 'other' }]);
+  const noKb = { version: 1, plugins: [{ id: 'other' }] };
+  assert.equal(removeKimiRecord(noKb).changed, false, '未注册 → changed=false');
+});
+
+test('kimiInstallStep：dev/refresh/常规 三态标题与 flags', () => {
+  assert.match(kimiInstallStep({ xkbHome: '/x', kimiHome: '/k' }).title, /常规 · copy→managed/);
+  assert.match(kimiInstallStep({ xkbHome: '/x', kimiHome: '/k', refresh: true }).title, /refresh · 重拷 managed/);
+  const dev = kimiInstallStep({ xkbHome: '/x', kimiHome: '/k', dev: true });
+  assert.equal(dev.kind, 'kimi-install');
+  assert.equal(dev.dev, true);
+  assert.match(dev.title, /免拷贝/);
+});
+
+test('buildPlan：kimi 在场 → 出 kimi-install 步骤；缺席 → note 跳过', () => {
+  const present = buildPlan({
+    xkbHome: XKB_HOME, targetRepo: '/repo', kimiHome: '/k',
+    hosts: [{ host: 'kimi', present: true }],
+    topology: { dest: '/repo/.kb-topology.yaml', exists: true },
+  });
+  assert.ok(present.some((s) => s.kind === 'kimi-install'), '含 kimi-install');
+  assert.ok(!present.some((s) => s.cmd?.bin === 'kimi'), 'kimi 非 spawn 命令');
+  const absent = buildPlan({
+    xkbHome: XKB_HOME, targetRepo: '/repo', kimiHome: '/k',
+    hosts: [{ host: 'kimi', present: false }],
+    topology: { dest: '/repo/.kb-topology.yaml', exists: true },
+  });
+  assert.ok(absent.some((s) => s.kind === 'note' && /跳过 kimi/.test(s.title)), 'note 跳过 kimi');
+});
+
+// ---- kimi 宿主：dry-run + 真装/真卸端到端（隔离 KIMI_CODE_HOME）----
+test('dry-run --host kimi：打印 upsert 计划，零副作用（不写 installed.json）', () => {
+  const repo = mkdtempSync(join(tmpdir(), 'kb-kimi-dry-repo-'));
+  const kimiHome = mkdtempSync(join(tmpdir(), 'kb-kimi-dry-home-'));
+  try {
+    spawnSync('git', ['init', '-q'], { cwd: repo });
+    const r = spawnSync(process.execPath, [script, repo, '--host', 'kimi', '-n'], {
+      encoding: 'utf-8', env: { ...cleanEnv, KIMI_CODE_HOME: kimiHome },
+    });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /upsert .*installed\.json/);
+    assert.match(r.stdout, /\/reload 或新开会话/);
+    assert.equal(existsSync(kimiInstalledPath(kimiHome)), false, 'dry-run 不写注册表');
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(kimiHome, { recursive: true, force: true });
+  }
+});
+
+test('真装 --host kimi：copy→managed + 注册 installed.json；再 --uninstall 删记录、留 managed', () => {
+  const repo = mkdtempSync(join(tmpdir(), 'kb-kimi-repo-'));
+  const kimiHome = mkdtempSync(join(tmpdir(), 'kb-kimi-home-'));
+  try {
+    spawnSync('git', ['init', '-q'], { cwd: repo });
+    const env = { ...cleanEnv, KIMI_CODE_HOME: kimiHome };
+    const install = spawnSync(process.execPath, [script, repo, '--host', 'kimi'], { encoding: 'utf-8', env });
+    assert.equal(install.status, 0, install.stderr);
+
+    // 注册表就位、结构正确
+    const installed = JSON.parse(readFileSync(kimiInstalledPath(kimiHome), 'utf-8'));
+    assert.equal(installed.version, 1);
+    const rec = installed.plugins.find((p) => p.id === 'x-kb');
+    assert.ok(rec, '含 x-kb 记录');
+    assert.equal(rec.enabled, true);
+    assert.equal(rec.root, kimiManagedRoot(kimiHome), 'root=managed 拷贝');
+    // managed 拷贝含 manifest 与 adapter
+    assert.ok(existsSync(join(kimiManagedRoot(kimiHome), 'kimi.plugin.json')), 'managed 含 manifest');
+    assert.ok(existsSync(join(kimiManagedRoot(kimiHome), 'kimi', 'kb-kimi-hook.mjs')), 'managed 含 adapter');
+    assert.ok(existsSync(join(kimiManagedRoot(kimiHome), 'core', 'kb-gate.mjs')), 'managed 含共享 core');
+
+    // 卸载：删记录、保留 managed 拷贝
+    const un = spawnSync(process.execPath, [script, repo, '--host', 'kimi', '--uninstall'], { encoding: 'utf-8', env });
+    assert.equal(un.status, 0, un.stderr);
+    const after = JSON.parse(readFileSync(kimiInstalledPath(kimiHome), 'utf-8'));
+    assert.equal(after.plugins.some((p) => p.id === 'x-kb'), false, '卸后无 x-kb 记录');
+    assert.ok(existsSync(kimiManagedRoot(kimiHome)), 'managed 拷贝保留（与 Kimi 官方一致）');
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(kimiHome, { recursive: true, force: true });
   }
 });
 

@@ -19,7 +19,8 @@
  * CLI 参数/选项见下方 HELP 常量（单一真相源，`--help` 原样输出）。
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { writeTopologySafely } from '../cli/lib/kb-topology-write.mjs';
@@ -28,7 +29,9 @@ import { writeTopologySafely } from '../cli/lib/kb-topology-write.mjs';
 export const XKB_HOME = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 const IS_WIN = process.platform === 'win32';
-const KNOWN_HOSTS = ['claude', 'pi'];
+const KNOWN_HOSTS = ['claude', 'pi', 'kimi'];
+/** Kimi 插件 id（= manifest name，= installed.json 记录键 = 命令/技能命名空间）。 */
+const KIMI_PLUGIN_ID = 'x-kb';
 
 const HELP = `bin/setup-extension.mjs — 一键把 x-kb 宿主 extension 装进目标仓
 
@@ -39,11 +42,13 @@ const HELP = `bin/setup-extension.mjs — 一键把 x-kb 宿主 extension 装进
   [目标仓路径]          可选 · 单个 · 默认 = 当前目录
 
 选项:
-  -H, --host <值>       单值 · 默认 all · 取值 all|claude|pi|none（none = 只 topology+validate）
+  -H, --host <值>       单值 · 默认 all · 取值 all|claude|pi|kimi|none（none = 只 topology+validate）
   -s, --scope <值>      持久装范围 · 默认 project · 取值 project（本仓）| user（全局，一次覆盖所有仓/worktree）
+                        注：kimi 插件仅 per-user 全局（Kimi 无项目级 scope），--scope 对 kimi 无效、恒全局
       --dev             开关 · 默认关 · 不持久装，改吐会话级加载命令（claude --plugin-dir / pi -e）；
+                        kimi 无会话加载入口 → --dev 改为注册 root=源目录（免拷贝·改源即时生效）；
                         测 worktree/dev 版 extension 用，零全局污染（不碰 marketplace）
-  -r, --refresh         开关 · 默认关 · 强刷宿主缓存、不升版本（改了 extension 源后让宿主重读）
+  -r, --refresh         开关 · 默认关 · 强刷宿主缓存、不升版本（改了 extension 源后让宿主重读；kimi 重拷 managed）
       --broadcast       开关 · 默认关 · 逐 worktree 铺开（仅 --scope project）：claude 只装主 checkout
                         （v2.1.200+ install 记录传播全 worktree）；为每 worktree 补 enablement 开关
                         （.claude/settings.json）；pi 逐 worktree 装、每 worktree 建 topology。
@@ -138,6 +143,96 @@ export function hostSteps(host, xkbHome, targetRepo, scope = 'project', refresh 
     return [install];
   }
   throw new Error(`未知宿主：${host}`);
+}
+
+// ---------------------------------------------------------------------------
+// Kimi 宿主：纯逻辑（installed.json 注册表 upsert/remove，无 I/O）
+// ---------------------------------------------------------------------------
+//
+// Kimi Code 无 shell 安装子命令（顶层 `kimi` 无 plugin 子命令，装插件是 TUI `/plugins install`）。
+// 但注册表 `$KIMI_CODE_HOME/plugins/installed.json` = {version:1, plugins:[{id,root,source,enabled,installedAt,…}]}
+// 且 readInstalled 只校验 plugins 是数组、逐条不深校（实读 kimi-code 源 packages/agent-core/src/plugin/store.ts）。
+// 故 setup 用纯文件操作注册：常规装 copy extension → managed/<id> 并记 root=managed；--dev 记 root=源目录（免拷贝）。
+// 变更须在 Kimi 里 /reload 或新会话生效；插件仅 per-user 全局（无项目级 scope）。
+
+/** 解析 Kimi home：KIMI_CODE_HOME 覆盖，缺省 ~/.kimi-code。 @param {NodeJS.ProcessEnv} [env] @param {string} [home] @returns {string} */
+export function resolveKimiHome(env = process.env, home = homedir()) {
+  return env.KIMI_CODE_HOME && env.KIMI_CODE_HOME.trim() !== '' ? env.KIMI_CODE_HOME : join(home, '.kimi-code');
+}
+
+/** managed 插件根：$KIMI_CODE_HOME/plugins/managed/<id>。 @param {string} kimiHome @param {string} [id] @returns {string} */
+export function kimiManagedRoot(kimiHome, id = KIMI_PLUGIN_ID) {
+  return join(kimiHome, 'plugins', 'managed', id);
+}
+
+/** installed.json 绝对路径。 @param {string} kimiHome @returns {string} */
+export function kimiInstalledPath(kimiHome) {
+  return join(kimiHome, 'plugins', 'installed.json');
+}
+
+/**
+ * upsert 一条 InstalledRecord（按 id 去重后追加）。纯逻辑。
+ * 已存在同 id：保留其 installedAt、置 updatedAt=now；否则新记 installedAt=now。
+ *
+ * @param {{version?:number, plugins?:Array<object>}|null} installed
+ * @param {{xkbHome:string, kimiHome:string, dev:boolean, now:string}} o
+ * @returns {{version:1, plugins:Array<object>}}
+ */
+export function upsertKimiRecord(installed, o) {
+  const base = installed && Array.isArray(installed.plugins) ? installed.plugins : [];
+  const prev = base.find((p) => p && p.id === KIMI_PLUGIN_ID);
+  const others = base.filter((p) => p && p.id !== KIMI_PLUGIN_ID);
+  const sourcePath = join(o.xkbHome, 'extension');
+  const record = {
+    id: KIMI_PLUGIN_ID,
+    root: o.dev ? sourcePath : kimiManagedRoot(o.kimiHome),
+    source: { kind: 'local', path: sourcePath },
+    enabled: prev && typeof prev.enabled === 'boolean' ? prev.enabled : true,
+    installedAt: prev?.installedAt ?? o.now,
+    ...(prev ? { updatedAt: o.now } : {}),
+  };
+  return { version: 1, plugins: [...others, record] };
+}
+
+/**
+ * 从注册表移除 x-kb 记录。纯逻辑。
+ *
+ * @param {{version?:number, plugins?:Array<object>}|null} installed
+ * @returns {{installed:{version:1, plugins:Array<object>}, changed:boolean}}
+ */
+export function removeKimiRecord(installed) {
+  const base = installed && Array.isArray(installed.plugins) ? installed.plugins : [];
+  const plugins = base.filter((p) => p && p.id !== KIMI_PLUGIN_ID);
+  return { installed: { version: 1, plugins }, changed: plugins.length !== base.length };
+}
+
+/**
+ * 构造 Kimi 安装步骤（原生文件操作，非 spawn）。纯逻辑。
+ *
+ * @param {{xkbHome:string, kimiHome:string, dev?:boolean, refresh?:boolean}} o
+ * @returns {{kind:'kimi-install', title:string, xkbHome:string, kimiHome:string, dev:boolean, refresh:boolean}}
+ */
+export function kimiInstallStep({ xkbHome, kimiHome, dev = false, refresh = false }) {
+  const mode = dev ? 'dev · root=源目录（免拷贝·改源即时生效）' : refresh ? 'refresh · 重拷 managed' : '常规 · copy→managed';
+  return {
+    kind: 'kimi-install',
+    title: `Kimi Code：注册全局插件 ${KIMI_PLUGIN_ID}（${mode}）`,
+    xkbHome, kimiHome, dev, refresh,
+  };
+}
+
+/**
+ * 构造 Kimi 卸载步骤（从 installed.json 删记录；不删 managed 拷贝）。纯逻辑。
+ *
+ * @param {{kimiHome:string}} o
+ * @returns {{kind:'kimi-uninstall', title:string, kimiHome:string}}
+ */
+export function kimiUninstallStep({ kimiHome }) {
+  return {
+    kind: 'kimi-uninstall',
+    title: `Kimi Code：移除全局插件 ${KIMI_PLUGIN_ID} 注册（managed 拷贝保留）`,
+    kimiHome,
+  };
 }
 
 /**
@@ -289,6 +384,7 @@ export function buildPlan(o) {
   const scope = o.scope ?? 'project';
   const refresh = o.refresh ?? false;
   const dev = o.dev ?? false;
+  const kimiHome = o.kimiHome ?? resolveKimiHome();
   const steps = [];
 
   steps.push({
@@ -320,6 +416,11 @@ export function buildPlan(o) {
   for (const h of o.hosts) {
     if (!h.present) {
       steps.push({ kind: 'note', title: `跳过 ${h.host}：本机未找到 \`${h.host}\` CLI` });
+      continue;
+    }
+    if (h.host === 'kimi') {
+      // Kimi 无 spawn 安装子命令、无项目级 scope、无会话加载入口 → 原生文件操作注册（全局）；--dev = root=源目录。
+      steps.push(kimiInstallStep({ xkbHome: o.xkbHome, kimiHome, dev, refresh }));
       continue;
     }
     if (dev) {
@@ -456,6 +557,83 @@ export function applyDisablement(repoDir, opts) {
   return true;
 }
 
+// ── Kimi installed.json I/O + 安装/卸载执行 ────────────────────────────────
+
+/** 读 installed.json；ENOENT → 空注册表；坏 JSON → 抛（拒绝盲覆盖，防丢别的插件）。 @param {string} kimiHome @returns {{version:number, plugins:Array<object>}} */
+export function readInstalledJson(kimiHome) {
+  const p = kimiInstalledPath(kimiHome);
+  if (!existsSync(p)) return { version: 1, plugins: [] };
+  const j = JSON.parse(readFileSync(p, 'utf-8')); // 坏 JSON 让异常冒泡 → 调用方中止，不覆盖用户文件
+  if (!j || !Array.isArray(j.plugins)) throw new Error(`installed.json 结构异常（plugins 非数组）：${p}`);
+  return j;
+}
+
+/** 原子写 installed.json（tmp + rename）。 @param {string} kimiHome @param {object} data @returns {void} */
+export function writeInstalledJson(kimiHome, data) {
+  const dir = join(kimiHome, 'plugins');
+  mkdirSync(dir, { recursive: true });
+  const final = kimiInstalledPath(kimiHome);
+  const tmp = `${final}.tmp`;
+  writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', 'utf-8');
+  renameSync(tmp, final);
+}
+
+/** 原子 copy extension → managed（staging 目录 + rename，仿官方 copyPluginToManagedRoot）。 @param {string} source @param {string} managed @returns {void} */
+function copyPluginToManaged(source, managed) {
+  const parent = dirname(managed);
+  mkdirSync(parent, { recursive: true });
+  const staging = mkdtempSync(join(parent, `${KIMI_PLUGIN_ID}-`));
+  cpSync(source, staging, { recursive: true });
+  rmSync(managed, { recursive: true, force: true });
+  renameSync(staging, managed);
+}
+
+/** 执行 kimi-install 步骤（copy + upsert installed.json）。坏注册表 → 中止不覆盖。 */
+function execKimiInstall(step, { dryRun }) {
+  console.log(`  ▸ ${step.title}`);
+  const source = join(step.xkbHome, 'extension');
+  const managed = kimiManagedRoot(step.kimiHome);
+  const root = step.dev ? source : managed;
+  const installedPath = kimiInstalledPath(step.kimiHome);
+  if (dryRun) {
+    if (!step.dev) console.log(`      copy   ${source} → ${managed}`);
+    console.log(`      upsert ${installedPath}（id=${KIMI_PLUGIN_ID}, root=${root}, enabled=true）`);
+    console.log('      提示：在 Kimi 里 /reload 或新开会话生效（插件 per-user 全局）');
+    return true;
+  }
+  try {
+    if (!step.dev) copyPluginToManaged(source, managed);
+    const next = upsertKimiRecord(readInstalledJson(step.kimiHome), {
+      xkbHome: step.xkbHome, kimiHome: step.kimiHome, dev: step.dev, now: new Date().toISOString(),
+    });
+    writeInstalledJson(step.kimiHome, next);
+  } catch (e) {
+    console.error(`      ✗ 失败：${e.message}`);
+    return false;
+  }
+  console.log(`      ✔ 注册 ${installedPath}（root=${root}）`);
+  console.log('      → 在 Kimi 里 /reload 或新开会话生效');
+  return true;
+}
+
+/** 执行 kimi-uninstall 步骤（从 installed.json 删记录，state-aware）。 */
+function execKimiUninstall(step, { dryRun }) {
+  console.log(`  ▸ ${step.title}`);
+  let removed;
+  try {
+    removed = removeKimiRecord(readInstalledJson(step.kimiHome));
+  } catch (e) {
+    console.error(`      ✗ 读注册表失败：${e.message}`);
+    return false;
+  }
+  if (!removed.changed) { console.log('      ↷ 未注册，跳过'); return true; }
+  if (dryRun) { console.log(`      将从 ${kimiInstalledPath(step.kimiHome)} 移除 id=${KIMI_PLUGIN_ID}`); return true; }
+  try { writeInstalledJson(step.kimiHome, removed.installed); }
+  catch (e) { console.error(`      ✗ 写注册表失败：${e.message}`); return false; }
+  console.log('      ✔ 已移除注册（managed 拷贝保留，与 Kimi 官方一致）');
+  return true;
+}
+
 /**
  * 构造某宿主的**卸载**步骤（install 的逆操作，allowFail=true）。
  *
@@ -545,6 +723,8 @@ export function executePlan(steps, opts) {
     if (step.kind === 'note') console.log(`  ↷ ${step.title}`);
     else if (step.kind === 'dev') execDev(step);
     else if (step.kind === 'topology') ok = execTopology(step, opts);
+    else if (step.kind === 'kimi-install') ok = execKimiInstall(step, opts);
+    else if (step.kind === 'kimi-uninstall') ok = execKimiUninstall(step, opts);
     else ok = execCmd(step, opts);
     if (!ok) return false;
   }
@@ -577,7 +757,7 @@ export function parseArgs(argv) {
       out.scope = v;
     } else if (a === '-H' || a === '--host') {
       const v = argv[++i];
-      if (!['all', 'claude', 'pi', 'none'].includes(v)) return { ...out, error: `--host 取值须为 all|claude|pi|none，收到：${v}` };
+      if (!['all', 'claude', 'pi', 'kimi', 'none'].includes(v)) return { ...out, error: `--host 取值须为 all|claude|pi|kimi|none，收到：${v}` };
       out.host = v;
     } else if (a.startsWith('-')) return { ...out, error: `未知选项：${a}` };
     else if (out.target === undefined) out.target = a;
@@ -625,8 +805,8 @@ function runBroadcast(opts, targetRepo, hosts) {
 
   for (const wt of worktrees) {
     console.log(`── ${wt.isMain ? '主 checkout' : 'worktree'}：${wt.path} ──`);
-    // 非主 worktree 去掉 claude：claude 从主 checkout 自动传播，不逐 worktree 装。
-    const wtHosts = wt.isMain ? hosts : hosts.filter((h) => h.host !== 'claude');
+    // 非主 worktree 去掉 claude（从主 checkout 自动传播）与 kimi（per-user 全局·装一次即覆盖所有 worktree）。
+    const wtHosts = wt.isMain ? hosts : hosts.filter((h) => h.host !== 'claude' && h.host !== 'kimi');
     const topoDest = resolveTopologyTarget(wt.path, process.env.X_KB_DIR);
     const steps = buildPlan({
       xkbHome: XKB_HOME,
@@ -673,6 +853,7 @@ function runUninstallBroadcast(opts, targetRepo, hosts) {
   const mainWt = worktrees.find((w) => w.isMain);
   const wantClaude = hosts.some((h) => h.host === 'claude' && h.present);
   const wantPi = hosts.some((h) => h.host === 'pi' && h.present);
+  const wantKimi = hosts.some((h) => h.host === 'kimi' && h.present);
 
   console.log(`x-kb unsetup:extension（broadcast·逐 worktree 卸载）${opts.dryRun ? '（dry-run，不落地）' : ''}`);
   console.log(`  x-kb 安装根 : ${XKB_HOME}`);
@@ -704,6 +885,14 @@ function runUninstallBroadcast(opts, targetRepo, hosts) {
       if (!executePlan(steps, { dryRun: opts.dryRun })) { console.error(`✗ pi uninstall 失败于 ${wt.path}`); process.exit(1); }
       console.log('');
     }
+  }
+
+  // 4. kimi 全局注册只卸一次（per-user，无 worktree 概念）
+  if (wantKimi) {
+    console.log('── 卸 kimi（全局注册）──');
+    const steps = [kimiUninstallStep({ kimiHome: resolveKimiHome() })];
+    if (!executePlan(steps, { dryRun: opts.dryRun })) { console.error('✗ kimi uninstall 失败'); process.exit(1); }
+    console.log('');
   }
 
   if (opts.dryRun) console.log('✓ uninstall broadcast dry-run 完成：以上为将卸载的计划，未改动任何文件或宿主。');
@@ -749,7 +938,9 @@ function main() {
         console.log(`  ↷ 跳过 ${h.host}：本机未找到`);
         continue;
       }
-      const steps = hostUninstallSteps(h.host, XKB_HOME, targetRepo, opts.scope);
+      const steps = h.host === 'kimi'
+        ? [kimiUninstallStep({ kimiHome: resolveKimiHome() })]
+        : hostUninstallSteps(h.host, XKB_HOME, targetRepo, opts.scope);
       if (!executePlan(steps, { dryRun: opts.dryRun })) { console.error('✗ 卸载中止'); process.exit(1); }
     }
 

@@ -1,0 +1,24 @@
+{
+  "name": "x-kb",
+  "version": "0.1.0",
+  "description": "x-kb 候选场景注入与 flow 硬闸（Kimi Code adapter）",
+  "author": "x-kb",
+  "hooks": [
+    {
+      "event": "UserPromptSubmit",
+      "command": "node ./kimi/kb-kimi-hook.mjs",
+      "timeout": 10
+    },
+    {
+      "event": "PreToolUse",
+      "matcher": "Bash",
+      "command": "node ./kimi/kb-kimi-hook.mjs",
+      "timeout": 10
+    }
+  ],
+  "interface": {
+    "displayName": "x-kb",
+    "shortDescription": "候选场景注入 + flow 硬闸",
+    "longDescription": "会话首轮注入当前 core 与候选场景 bootstrap；标准 flow 推进点未过硬闸时拦截 x-kb flow next。装完即自动工作，AI/调用方仍负责选场景，CLI 只做确定性计算。"
+  }
+}

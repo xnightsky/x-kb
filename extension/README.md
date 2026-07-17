@@ -1,20 +1,27 @@
 # x-kb extension —— 候选场景注入、flow 硬闸与路由债提醒
 
-一项给开发 Agent 使用的宿主扩展。Claude Code 侧在会话开始时注入 CLI 当前 core + 候选场景 bootstrap、在标准 flow 推进点执行 hook gate、回合末检查路由债与停滞实例。Pi 侧用首个 context 投递同一 bootstrap，并继续提供既有路由债提醒。AI/调用方仍负责场景选择；CLI 只做确定性计算。
+一项给开发 Agent 使用的宿主扩展。Claude Code 侧在会话开始时注入 CLI 当前 core + 候选场景 bootstrap、在标准 flow 推进点执行 hook gate、回合末检查路由债与停滞实例。Pi 侧用首个 context 投递同一 bootstrap，并继续提供既有路由债提醒。Kimi Code 侧用首轮 `UserPromptSubmit` 投递同一 bootstrap（其 `SessionStart` 只观察·不注入）、在 `PreToolUse` 执行同一 flow 硬闸（路由债延后）。AI/调用方仍负责场景选择；CLI 只做确定性计算。
 
-> 不是 chat-server 端用户的运行时特性，**不接 chat-server**。设计与真测见 `../docs/design/2026-06-16-kb-routing-hook-resync-injection.md`。
+> 不是 chat-server 端用户的运行时特性，**不接 chat-server**。设计与真测见 `../docs/design/2026-06-16-kb-routing-hook-resync-injection.md`；Kimi adapter 见 `../docs/design/2026-07-17-kimi-code-extension-adapter.md`。
 
-## 结构（一份纯核心 + 两个 adapter）
+## 结构（一份纯核心 + 三个 adapter）
 
 ```
 extension/
-├── core/kb-debt-core.mjs   # 纯函数 evaluateKbDebt({volume,kbSync})：两 harness 共用的「债的数学」（休眠→arm→漂移→提醒）
+├── core/kb-debt-core.mjs   # 纯函数 evaluateKbDebt({volume,kbSync})：harness 共用的「债的数学」（休眠→arm→漂移→提醒）
+├── core/kb-menu.mjs        # 启动 bootstrap / menu 降级渲染（多 adapter 共用纯函数）
+├── core/kb-gate.mjs        # flow 硬闸判定 isFlowNextCommand / buildPreToolDecision（claude+kimi 共用；输出对两宿主契约兼容）
+├── core/kb-tag.mjs         # <x-kb> 归属边界包裹
 ├── claude/                 # Claude Code adapter = 项目级插件（菜单事件 + PreToolUse + Stop）
 │   ├── .claude-plugin/plugin.json + ../.claude-plugin/marketplace.json
 │   ├── hooks/hooks.json    # SessionStart / PreToolUse(Bash) / Stop
-│   ├── kb-hook-events.mjs  # 菜单与 deny 决策纯函数
+│   ├── kb-hook-events.mjs  # 菜单纯函数（gate 判定再导出自 core/kb-gate）
 │   └── kb-debt-hook.mjs    # 进程外 adapter：按 hook_event_name 分发
 ├── pi/index.mjs            # pi CLI adapter = Pi extension（进程内：agent_end 检查点 + context 注入 + appendEntry 持久化）
+├── kimi/                   # Kimi Code adapter = Kimi 插件（进程外 command hook：UserPromptSubmit 首轮 bootstrap + PreToolUse(Bash) 硬闸）
+│   ├── kb-kimi-events.mjs  # bootstrap 消息渲染纯函数（复用 core）+ gate 判定再导出
+│   └── kb-kimi-hook.mjs    # 进程外 adapter：按 hook_event_name 分发
+├── kimi.plugin.json        # Kimi 插件 manifest（hooks；与 .claude-plugin/ 共存于同一 extension 根）
 └── package.json            # pi.extensions 入口（包根=extension/ 使 core 随包入缓存）
 ```
 
@@ -61,6 +68,26 @@ pi remove ./extension -l
 pi -p -e extension/pi/index.mjs "你的提示词"
 ```
 
+### Kimi Code（Kimi 插件，需 `kimi` CLI）
+
+Kimi 插件**仅 per-user 全局**（无项目级 scope），且无 shell 安装子命令（TUI 里 `/plugins install`）。`setup-extension` 用原生文件操作注册（copy `extension` → `$KIMI_CODE_HOME/plugins/managed/x-kb/` + upsert `installed.json`）。装完须在 Kimi 里 **`/reload` 或新开会话**生效。
+
+```bash
+# 装（全局；--scope 对 kimi 无效、恒全局）
+node bin/setup-extension.mjs --host kimi
+
+# dev（免拷贝·注册 root=源目录，改源即时生效，测 worktree/dev 版）
+node bin/setup-extension.mjs --host kimi --dev
+
+# 改了 extension 源后强刷 managed 拷贝
+node bin/setup-extension.mjs --host kimi --refresh
+
+# 卸（删 installed.json 记录；managed 拷贝保留，与 Kimi 官方一致）
+node bin/setup-extension.mjs --host kimi --uninstall
+```
+
+> 手工等价：把 `extension/` 拷到 `$KIMI_CODE_HOME/plugins/managed/x-kb/`，在 `$KIMI_CODE_HOME/plugins/installed.json` 的 `plugins[]` 里加/改一条 `{id:"x-kb", root:<managed>, source:{kind:"local",path:<源>}, enabled:true, installedAt:<ISO>}`，再 `/reload`。
+
 ---
 
 ## 怎么用（装完即自动工作，无需手动调用）
@@ -102,15 +129,17 @@ pi -p -e extension/pi/index.mjs "你的提示词"
 
 trace 文件缺省落运行时拓扑文件同目录的 `recall-trace.jsonl`（消费方 `X_KB_DIR=.tmp/.x-kb` → `.tmp/.x-kb/recall-trace.jsonl`），或由 `cli.trace.path` 指定。
 
-### 两 harness 差异（同一份 core、不同 I/O）
+### 三 harness 差异（同一份 core、不同 I/O）
 
-| | Claude Code | pi CLI |
-|---|---|---|
-| 形态 | 进程外子进程 hook | 进程内 extension |
-| 检查点 | `SessionStart` / `PreToolUse(Bash)` / `Stop` | 首个 `context` + `agent_end`（每次回应末；**不是** turn_end） |
-| 信号来源 | 解析 `transcript_path`（jsonl，按 role/type） | in-memory messages（pi 的 `toolCall`/`toolResult` 形态） |
-| 状态 | 落盘 `<tmpdir>/kb-debt/<session>.json` | `pi.appendEntry` 持久化 + `session_start` 重建 |
-| 注入 | stdout `additionalContext`（CC 包成 system-reminder） | `context` 事件改 messages 数组塞 `<system-reminder>` |
+| | Claude Code | pi CLI | Kimi Code |
+|---|---|---|---|
+| 形态 | 进程外子进程 hook | 进程内 extension | 进程外 command hook |
+| bootstrap 检查点 | `SessionStart` | 首个 `context` | 首个 `UserPromptSubmit`（`SessionStart` 只观察·不注入） |
+| flow 硬闸 | `PreToolUse(Bash)` | —（暂无） | `PreToolUse(Bash)` |
+| 路由债检查点 | `Stop`（解析 `transcript_path`） | `agent_end`（in-memory messages） | 延后（`Stop` 无 transcript，需另写会话档 volume 读取器） |
+| 状态 | `<tmpdir>/kb-debt/<session>.json` | `pi.appendEntry` + `session_start` 重建 | `<tmpdir>/kb-kimi/<session>.json`（bootstrap 幂等键） |
+| 注入 | stdout `additionalContext`（CC 包成 system-reminder） | `context` 事件改 messages 塞 `<system-reminder>` | UserPromptSubmit hook 的 stdout 文本（Kimi 包成 `<hook_result>`） |
+| 装法 | `claude plugin`（项目级/全局） | `pi install`（项目级/全局） | `installed.json` 注册（**仅 per-user 全局**）+ `/reload` |
 
 ---
 
