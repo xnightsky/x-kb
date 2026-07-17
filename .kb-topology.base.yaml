@@ -1,7 +1,8 @@
 # .kb-topology.base.yaml — KB 路由编排层「基础生产真相源」
 #
-# 本文件承载全部生产枚举内容：9 个 kb-* 成员（skill 配置 + 节点）、链谱、6 短路场景、
-# 13 生产路由场景（id/label/category/route_to）、人批闸门。被 .kb-topology.example.yaml 与运行时
+# 本文件承载全部生产枚举内容：9 个 kb-* 成员（skill 配置 + 节点）+ 1 个非成员内联节点
+# （doc-authoring 文档编写规范）、链谱、6 短路场景、14 生产路由场景（id/label/category/route_to）、
+# 人批闸门。被 .kb-topology.example.yaml 与运行时
 # .kb-topology.yaml 通过 `extends: .kb-topology.base.yaml` 继承。
 #
 # 两层 schema（权威规范见 docs/architecture/topology-schema.md）：
@@ -84,6 +85,17 @@ cli:
     kb-curate:       { kind: prompt, path: skills-def/skills/kb-curate/SKILLS.md }
     kb-doctor:       { kind: prompt, path: skills-def/skills/kb-doctor/SKILLS.md }
     kb-memory:       { kind: prompt, path: skills-def/skills/kb-memory/SKILLS.md }
+
+    # 文档编写规范（非 kb-* 成员，内联 payload）：写架构/原理文档时独立召回的可读性契约，
+    # 与 kb-plan（写计划/路线图）解耦——kb-plan 不承载文档可读性负担。
+    doc-authoring:
+      kind: prompt
+      payload: |-
+        写「解释某系统怎么运作 / 为什么这么设计」的读向文档（设计 docs/design/*、架构 docs/architecture/*、任何 rationale/原理段落）时，默认满足下列可读性契约，不等用户点名「补图」或「讲人话」；琐碎/无结构短笔记（spike、临时清单、TODO/roadmap 条目）豁免，别把契约变成仪式。
+        ① 配图优先：任何非平凡的结构/依赖/流程/状态机/时序，先给图（mermaid 或 ASCII 框图），图是主干、散文是注解；不用三段密散文口述一张拓扑。
+        ② 讲人话：每节先一句「它是什么 + 为什么」的直觉句，再进术语；术语首现给锚点或一句定义；别开篇即堆缩写与黑话。
+        ③ 抽象跟具体：每条抽象规则后紧跟一个具体例子或反例；不只列规则不给样例。
+        写完自检：本该配图的段落有没有被压成散文？术语首现处有没有一句人话？每个抽象有没有至少一个具体锚点？
 
   flow:
     machines:
@@ -241,6 +253,11 @@ cli:
       label: 写执行计划
       category: 任务型
       route_to: kb-plan
+
+    - id: write-doc
+      label: 写架构 / 原理文档
+      category: 任务型
+      route_to: doc-authoring
 
     - id: fix-bug
       label: 修 Bug

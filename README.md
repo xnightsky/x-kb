@@ -129,6 +129,7 @@
 | 实现功能 | 任务型 | kb-plan |
 | 技术选型 / 调研 | 任务型 | kb-websearch(广域)/对应源 skill |
 | 写执行计划 | 任务型 | kb-plan |
+| 写架构 / 原理文档 | 任务型 | doc-authoring |
 | 修 Bug | 任务型 | kb-recall |
 | 根因分析(“为什么”) | 分析型 | kb-recall |
 | 风险评估 | 分析型 | kb-recall |
