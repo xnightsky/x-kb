@@ -8,7 +8,7 @@
 用 `x-kb --help`（或 `node cli/kb-cli.mjs --help`）随时看可用动词：
 
 ```text
-用法: x-kb <validate|flow|chains|chain|scenarios|scenario|run-node|enable|disable|trace-on|trace-off> [options]
+用法: x-kb <validate|flow|chains|chain|node|scenarios|scenario|run-node|attention|skills|plugins|enable|disable|trace-on|trace-off> [options]
 
   validate   拓扑 schema + 结构约束（无环/跳数/成员/闸门）
   flow       链路状态机（多实例：--as/--on）
@@ -19,13 +19,19 @@
   scenario   按 id 精确取一个场景，吐编排链（每节点标注 kind 及披露/执行）
   run-node   执行族节点：以 shell 跑其 run 命令，输出结果与 pass/fail
   attention   hook 载荷决策入口：空闲→场景菜单 / 有实例僵住→催办 pump（只读，不写 sync）
+  skills     x-kb 自说明书召回（list / get <topic>；只读）
+  plugins    外部插件工具（list；显式扫描 PATH，普通 help 不扫描）
   enable     开启 KB 路由总闸（写运行时 cli.enable:true）
   disable    关闭 KB 路由总闸（cli.enable:false → 不再召回场景）
   trace-on   开启召回 trace（写 cli.trace.enable:true；召回追加 JSONL，区分 hook/manual）
   trace-off  关闭召回 trace（cli.trace.enable:false → 默认态，不再留痕）
+
+运行 `x-kb plugins list` 查看当前 PATH 可发现的外部插件。
 ```
 
 未知子命令会**先尝试外部子命令插件**（PATH 上的 `x-kb-<name>`，见 [外部子命令插件](plugins.md)）；仍未命中才非零退出并打印可用动词列表。本文下面逐个过一遍内置动词。
+
+`x-kb plugins list [--json]` 是显式插件发现入口：它按 PATH 顺序列出真正可调用的插件及遮蔽/内置冲突诊断，不执行插件。普通 help 与其他命令不会因此扫描 PATH。
 
 ---
 
