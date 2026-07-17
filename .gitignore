@@ -12,7 +12,8 @@ pnpm-debug.log*
 
 
 # ============ 本机运行时/临时产物（每机一份，永不入 git） ============
-.tmp/
+# 无斜杠：同时忽略目录与「软链」形态的 .tmp（worktree 共享 .tmp 软链所需，同 node_modules）
+.tmp
 data/
 
 # ============ KB 行为基准（behavior replay）本地密钥（含真实 API key，永不提交） ============
