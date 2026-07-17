@@ -23,6 +23,8 @@ import { getProvider } from '../plugins/x-kb-sync/lib/providers/index.mjs';
 import { normalizeRepoUrl, deriveRepoId, topologyFilename } from '../plugins/x-kb-sync/lib/repo-id.mjs';
 import { materializeConflict, runAnalyzeCmd } from '../plugins/x-kb-sync/lib/materialize.mjs';
 import { threeWayMerge } from '../plugins/x-kb-sync/lib/merge.mjs';
+import { formatConflictDetails, parseConflictDetails } from '../plugins/x-kb-sync/lib/conflict-details.mjs';
+import { buildConflictResult, existingConflictResult } from '../plugins/x-kb-sync/lib/conflict-report.mjs';
 import { runStatus } from '../plugins/x-kb-sync/lib/commands/status.mjs';
 import { runPush } from '../plugins/x-kb-sync/lib/commands/push.mjs';
 import { runPull } from '../plugins/x-kb-sync/lib/commands/pull.mjs';
@@ -58,6 +60,7 @@ test('骨架：--help → exit 0，含子命令与隐私告示', () => {
   assert.equal(r.status, 0);
   assert.match(r.stdout, /push/);
   assert.match(r.stdout, /pull/);
+  assert.match(r.stdout, /--write-conflict/);
   assert.match(r.stdout, /不加密|private/);
 });
 
@@ -65,6 +68,20 @@ test('骨架：裸调 → 打印用法，exit 2', () => {
   const r = runNode([]);
   assert.equal(r.status, 2);
   assert.match(r.stdout + r.stderr, /用法|usage/i);
+});
+
+test('CLI：--force 与冲突落盘参数互斥，且冲突参数仅限 push/pull', () => {
+  const a = runNode(['pull', '--force', '--write-conflict', '--json']);
+  assert.equal(a.status, 2);
+  assert.equal(JSON.parse(a.stdout).error, 'option-conflict');
+
+  const b = runNode(['status', '--analyze', 'tool', '--json']);
+  assert.equal(b.status, 2);
+  assert.equal(JSON.parse(b.stdout).error, 'option-not-allowed');
+
+  const c = runNode(['push', '--analyze', '--json']);
+  assert.equal(c.status, 2);
+  assert.equal(JSON.parse(c.stdout).error, 'option-missing-value');
 });
 
 test('util：sha256 稳定且对 string/Buffer 一致', () => {
@@ -99,7 +116,7 @@ test('util：backupFile 存在则复制到 .bak 返回路径；不存在返回 n
 test('locate：X_KB_DIR 绝对 → <X_KB_DIR>/.kb-topology.yaml', () => {
   const r = locateTopology({ env: { X_KB_DIR: '/abs/kbdir' }, cwd: '/somewhere' });
   assert.equal(r.dir, '/abs/kbdir');
-  assert.equal(r.path, '/abs/kbdir/.kb-topology.yaml');
+  assert.equal(r.path, join('/abs/kbdir', '.kb-topology.yaml'));
 });
 
 test('locate：X_KB_DIR 相对 → 按 cwd 起的仓根解析', () => {
@@ -423,17 +440,57 @@ test('repo-id：topologyFilename → kb-topology.<id>.yaml（非点开头）', (
   assert.equal(topologyFilename('repo-3f9a1c2d'), 'kb-topology.gh-repo-3f9a1c2d.yaml');
 });
 
-test('materialize：写 .remote / .base（有 base）兄弟文件，返回路径', () => {
+test('materialize：独立保存合并前 .local / .remote / .base 三方原文', () => {
   const d = mkdtempSync(join(tmpdir(), 'kbsync-mat-'));
   try {
     const topoPath = join(d, '.kb-topology.yaml');
     writeFileSync(topoPath, 'LOCAL');
     const f = materializeConflict({ topoPath, localBytes: 'LOCAL', remoteBytes: 'REMOTE', baseBytes: Buffer.from('BASE') });
-    assert.equal(f.local, topoPath);
+    assert.equal(f.local, topoPath + '.local');
+    assert.equal(rf(f.local, 'utf-8'), 'LOCAL');
     assert.equal(rf(f.remote, 'utf-8'), 'REMOTE');
     assert.equal(rf(f.base, 'utf-8'), 'BASE');
     assert.equal(f.remote, topoPath + '.remote');
     assert.equal(f.base, topoPath + '.base');
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('conflict report：共享入口从干净三方源输出 YAML 键路径', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-report-'));
+  try {
+    const topoPath = join(d, '.kb-topology.yaml');
+    const localBytes = 'cli:\n  enable: false\n';
+    const baseBytes = 'cli:\n  enable: true\n';
+    const remoteBytes = 'cli:\n  enable: remote\n';
+    const files = materializeConflict({ topoPath, localBytes, baseBytes, remoteBytes });
+    const merged = 'cli:\n<<<<<<< LOCAL\n  enable: false\n||||||| BASE\n  enable: true\n=======\n  enable: remote\n>>>>>>> REMOTE\n';
+    const r = buildConflictResult({ topoPath, merged, conflicts: 1, verdict: 'diverged', files, command: 'pull' });
+    assert.equal(r.exitCode, 3);
+    assert.equal(r.json.diagnostics.status, 'ok');
+    assert.equal(r.json.conflictDetails[0].path, 'cli.enable');
+    assert.ok(r.lines.some((line) => line.includes('CONFLICT cli.enable')));
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('conflict report：三方源污染或缺 BASE 时明确降级，不伪造详情', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-report-bad-source-'));
+  try {
+    const topoPath = join(d, '.kb-topology.yaml');
+    const polluted = materializeConflict({ topoPath, localBytes: '<<<<<<< LOCAL\nx\n=======\ny\n>>>>>>> REMOTE\n', baseBytes: 'base', remoteBytes: 'remote' });
+    const a = buildConflictResult({ topoPath, merged: 'ignored', conflicts: 1, verdict: 'diverged', files: polluted, command: 'pull' });
+    assert.equal(a.json.diagnostics.status, 'source-contaminated');
+    assert.deepEqual(a.json.conflictDetails, []);
+    assert.ok(a.lines.some((line) => line.includes('无法可靠识别冲突')));
+
+    const incomplete = materializeConflict({ topoPath, localBytes: 'local', baseBytes: null, remoteBytes: 'remote' });
+    const twoWayMerged = '<<<<<<< LOCAL\nlocal\n=======\nremote\n>>>>>>> REMOTE\n';
+    const b = buildConflictResult({ topoPath, merged: twoWayMerged, conflicts: 1, verdict: 'diverged', files: incomplete, command: 'push' });
+    assert.equal(b.json.diagnostics.status, 'source-incomplete');
+    assert.equal(b.json.conflictDetails.length, 1);
+    assert.equal(b.json.conflictDetails[0].base, null);
+    assert.ok(b.lines.some((line) => line.includes('BASE 不可用')));
+    assert.ok(b.lines.includes('<<<<<<< LOCAL'));
+    assert.ok(b.lines.includes('>>>>>>> REMOTE'));
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
@@ -442,9 +499,26 @@ test('materialize：无 base 缓存 → base=null，不产 .base', () => {
   try {
     const topoPath = join(d, '.kb-topology.yaml');
     writeFileSync(topoPath, 'LOCAL');
+    writeFileSync(topoPath + '.base', 'STALE BASE');
     const f = materializeConflict({ topoPath, localBytes: 'LOCAL', remoteBytes: 'REMOTE', baseBytes: null });
     assert.equal(f.base, null);
     assert.equal(existsSync(topoPath + '.base'), false);
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('existing conflict：以当前工作文件的 marker 与行号为真相，不用 sidecar 重算覆盖', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-existing-current-'));
+  try {
+    const topoPath = join(d, '.kb-topology.yaml');
+    const current = 'prefix\n<<<<<<< LOCAL\nEDITED-LOCAL\n=======\nEDITED-REMOTE\n>>>>>>> REMOTE\n';
+    writeFileSync(topoPath, current);
+    materializeConflict({ topoPath, localBytes: 'ORIGINAL-LOCAL', baseBytes: 'ORIGINAL-BASE', remoteBytes: 'ORIGINAL-REMOTE' });
+    const runGit = () => ({ status: 1, stdout: '<<<<<<< LOCAL\nORIGINAL-LOCAL\n||||||| BASE\nORIGINAL-BASE\n=======\nORIGINAL-REMOTE\n>>>>>>> REMOTE\n', stderr: '', error: null });
+    const r = existingConflictResult({ content: current, topoPath, command: 'pull', runGit });
+    assert.equal(r.json.conflictDetails[0].startLine, 2);
+    assert.equal(r.json.conflictDetails[0].local, 'EDITED-LOCAL');
+    assert.ok(r.lines.some((line) => line.includes('EDITED-REMOTE')));
+    assert.equal(r.lines.some((line) => line.includes('已按 --write-conflict 写入本地')), false);
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
@@ -470,6 +544,7 @@ test('merge：注入 runGit → 断言 git merge-file -p -L 三标签 的 args�
   assert.equal(r.merged, 'MERGED');
   assert.equal(seen[0], 'merge-file');
   assert.ok(seen.includes('-p'));
+  assert.ok(seen.includes('--diff3'), '冲突输出应携带 BASE 段，便于诊断三方差异');
   assert.deepEqual(seen.filter((_, i) => seen[i - 1] === '-L'), ['LOCAL', 'BASE', 'REMOTE']);
 });
 
@@ -494,6 +569,66 @@ test('merge：真跑 git——重叠改动留 <<<<<<< ======= >>>>>>> 标记', (
   assert.equal(r.clean, false);
   assert.ok(r.conflicts >= 1);
   assert.match(r.merged, /<<<<<<< LOCAL[\s\S]*=======[\s\S]*>>>>>>> REMOTE/);
+});
+
+test('conflict details：解析多个 diff3 hunk，保留三方内容与合并文件行号', () => {
+  const merged = [
+    'before',
+    '<<<<<<< LOCAL',
+    'local one',
+    '||||||| BASE',
+    'base one',
+    '=======',
+    'remote one',
+    '>>>>>>> REMOTE',
+    'between',
+    '<<<<<<< LOCAL',
+    '',
+    '=======',
+    'remote two',
+    '>>>>>>> REMOTE',
+    'after',
+  ].join('\n');
+
+  assert.deepEqual(parseConflictDetails(merged), [
+    { index: 1, startLine: 2, endLine: 8, local: 'local one', base: 'base one', remote: 'remote one' },
+    { index: 2, startLine: 10, endLine: 14, local: '', base: null, remote: 'remote two' },
+  ]);
+});
+
+test('conflict details：按 Git diff3 marker 格式输出定位、三方内容与截断', () => {
+  const details = [
+    {
+      index: 1,
+      startLine: 7,
+      endLine: 18,
+      local: Array.from({ length: 8 }, (_, i) => `local-${i + 1}`).join('\n'),
+      base: 'base-value',
+      remote: 'remote-value',
+    },
+    { index: 2, startLine: 30, endLine: 34, local: '', base: null, remote: 'remote-only' },
+  ];
+  const lines = formatConflictDetails(details, { file: '.kb-topology.yaml', maxChars: 8 });
+  assert.deepEqual(lines, [
+    'CONFLICT #1 (.kb-topology.yaml:7-18)',
+    '<<<<<<< LOCAL',
+    'local-1',
+    'local-2',
+    'local-3',
+    'local-4',
+    'local-5',
+    '... <3 lines omitted>',
+    '||||||| BASE',
+    'base-val... <line truncated>',
+    '=======',
+    'remote-v... <line truncated>',
+    '>>>>>>> REMOTE',
+    'CONFLICT #2 (.kb-topology.yaml:30-34)',
+    '<<<<<<< LOCAL',
+    '=======',
+    'remote-o... <line truncated>',
+    '>>>>>>> REMOTE',
+  ]);
 });
 
 test('status：未关联 → not-linked，exit 0（不调 fetch）', () => {
@@ -584,7 +719,7 @@ test('push：remote-ahead 无 force → 三方合并 clean → 自动应用+上�
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
-test('push：diverged 无 force → 三方合并冲突 → 本地留标记退 3，.bak 存原，不上传', () => {
+test('push：diverged 无 force → 只打印冲突，双端与 base 均不修改', () => {
   const d = mkdtempSync(join(tmpdir(), 'kbsync-push3b-'));
   try {
     const topoPath = join(d, '.kb-topology.yaml');
@@ -597,9 +732,42 @@ test('push：diverged 无 force → 三方合并冲突 → 本地留标记退 3�
     assert.equal(r.exitCode, 3);
     assert.equal(r.json.status, 'conflict');
     assert.equal(r.json.verdict, 'diverged');
+    assert.equal(r.json.conflictDetails[0].local, 'LOCALNEW');
+    assert.ok(r.lines.some((line) => line.includes('CONFLICT #1')));
+    assert.ok(r.lines.includes('<<<<<<< LOCAL'));
+    assert.ok(r.lines.includes('>>>>>>> REMOTE'));
+    assert.ok(r.lines.some((line) => line.includes('LOCALNEW')));
+    assert.ok(r.lines.some((line) => line.includes('x-kb sync push')));
+    assert.equal(rf(topoPath, 'utf-8'), 'LOCALNEW', '冲突时本地原文件不得改写');
+    assert.equal(existsSync(topoPath + '.local'), false);
+    assert.equal(existsSync(topoPath + '.remote'), false);
+    assert.equal(existsSync(topoPath + '.base'), false);
+    assert.equal(existsSync(topoPath + '.bak'), false, '未改原文件无需生成备份');
+    assert.ok(r.lines.some((line) => line.includes('本地与远端均未修改')));
+    assert.equal(r.json.files, null);
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('push：冲突 + writeConflict → 仅显式模式备份并把 marker 写入本地，不上传远端', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-push-write-conflict-'));
+  try {
+    const topoPath = join(d, '.kb-topology.yaml');
+    writeFileSync(topoPath, 'LOCAL');
+    writeState(d, { provider: 'gist', gist_id: 'g1', base_hash: sha256('BASE') });
+    writeBaseCache(d, Buffer.from('BASE'));
+    const provider = {
+      fetch: () => ({ content: 'REMOTE', updatedAt: 't' }),
+      store: () => { throw new Error('should not store'); },
+    };
+    const runGit = () => ({ status: 1, stdout: '<<<<<<< LOCAL\nLOCAL\n||||||| BASE\nBASE\n=======\nREMOTE\n>>>>>>> REMOTE\n', stderr: '', error: null });
+    const r = runPush({ topoDir: d, topoPath, provider, force: false, writeConflict: true, analyzeCmd: null, validate: okValidate, runGit, now: fixedNow, json: true });
+    assert.equal(r.exitCode, 3);
     assert.match(rf(topoPath, 'utf-8'), /<<<<<<</);
-    assert.equal(rf(topoPath + '.bak', 'utf-8'), 'LOCALNEW');
-    assert.ok(r.json.files.remote.endsWith('.remote'));
+    assert.equal(rf(topoPath + '.bak', 'utf-8'), 'LOCAL');
+    assert.equal(rf(topoPath + '.local', 'utf-8'), 'LOCAL');
+    assert.equal(rf(topoPath + '.remote', 'utf-8'), 'REMOTE');
+    assert.equal(rf(topoPath + '.base', 'utf-8'), 'BASE');
+    assert.ok(r.lines.some((line) => line.includes('已按 --write-conflict 写入本地')));
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
@@ -618,6 +786,25 @@ test('push：diverged + --force → 覆盖远端（跳过合并，直接 store�
     assert.equal(r.exitCode, 0);
     assert.equal(stored.content.toString(), 'LOCALNEW');
     assert.equal(readState(d).base_hash, sha256('LOCALNEW'));
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('push：本地已有未解决冲突 → 不再合并或上传，直接报告现有详情', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-push-existing-conflict-'));
+  try {
+    const topoPath = join(d, '.kb-topology.yaml');
+    const conflicted = '<<<<<<< LOCAL\nlocal\n=======\nremote\n>>>>>>> REMOTE\n';
+    writeFileSync(topoPath, conflicted);
+    const provider = { fetch: () => { throw new Error('should not fetch'); }, store: () => { throw new Error('should not store'); } };
+    const r = runPush({ topoDir: d, topoPath, provider, force: false, analyzeCmd: null, validate: okValidate, runGit: () => { throw new Error('should not merge'); }, now: fixedNow, json: true });
+    assert.equal(r.exitCode, 3);
+    assert.equal(r.json.status, 'existing-conflict');
+    assert.equal(r.json.diagnostics.status, 'source-incomplete');
+    assert.equal(r.json.conflictDetails[0].local, 'local');
+    assert.equal(r.json.conflictDetails[0].remote, 'remote');
+    assert.equal(rf(topoPath, 'utf-8'), conflicted);
+    assert.ok(r.lines.some((line) => line.includes('当前工作文件 marker 为准')));
+    assert.ok(r.lines.some((line) => line.includes('不要再次 push')));
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
@@ -678,7 +865,7 @@ test('pull：local-ahead 无 force → 三方合并 clean → 自动应用，推
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
-test('pull：diverged 无 force → 三方合并冲突 → 本地留标记退 3，.bak 存原，不推进 base', () => {
+test('pull：diverged 无 force → 只打印冲突，双端与 base 均不修改', () => {
   const d = mkdtempSync(join(tmpdir(), 'kbsync-pull3b-'));
   try {
     const topoPath = join(d, '.kb-topology.yaml');
@@ -693,9 +880,42 @@ test('pull：diverged 无 force → 三方合并冲突 → 本地留标记退 3�
     const r = runPull({ topoDir: d, topoPath, provider, gistArg: null, force: false, analyzeCmd: null, validate: okValidate, runGit, now: () => 't', json: true });
     assert.equal(r.exitCode, 3);
     assert.equal(r.json.verdict, 'diverged');
-    assert.match(rf(topoPath, 'utf-8'), /<<<<<<</);
-    assert.equal(rf(topoPath + '.bak', 'utf-8'), 'LOCALCHANGED');
+    assert.equal(r.json.conflictDetails[0].remote, 'REMOTECHANGED');
+    assert.ok(r.lines.some((line) => line.includes('CONFLICT #1')));
+    assert.ok(r.lines.includes('<<<<<<< LOCAL'));
+    assert.ok(r.lines.includes('>>>>>>> REMOTE'));
+    assert.ok(r.lines.some((line) => line.includes('REMOTECHANGED')));
+    assert.ok(r.lines.some((line) => line.includes('x-kb sync pull')));
+    assert.equal(rf(topoPath, 'utf-8'), 'LOCALCHANGED', '冲突时本地原文件不得改写');
+    assert.equal(existsSync(topoPath + '.local'), false);
+    assert.equal(existsSync(topoPath + '.remote'), false);
+    assert.equal(existsSync(topoPath + '.base'), false);
+    assert.equal(existsSync(topoPath + '.bak'), false, '未改原文件无需生成备份');
+    assert.ok(r.lines.some((line) => line.includes('本地与远端均未修改')));
     assert.equal(readState(d).base_hash, sha256('BASE'), '冲突不推进 base');
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('pull：冲突 + writeConflict → 仅显式模式备份并把 marker 写入本地', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-pull-write-conflict-'));
+  try {
+    const topoPath = join(d, '.kb-topology.yaml');
+    writeFileSync(topoPath, 'LOCAL');
+    writeState(d, { provider: 'gist', gist_id: 'g1', base_hash: sha256('BASE') });
+    writeBaseCache(d, Buffer.from('BASE'));
+    const provider = {
+      describe: () => ({ persistBase: { provider: 'gist', gist_id: 'g1' } }),
+      fetch: () => ({ content: 'REMOTE', updatedAt: 't' }),
+    };
+    const runGit = () => ({ status: 1, stdout: '<<<<<<< LOCAL\nLOCAL\n||||||| BASE\nBASE\n=======\nREMOTE\n>>>>>>> REMOTE\n', stderr: '', error: null });
+    const r = runPull({ topoDir: d, topoPath, provider, gistArg: null, force: false, writeConflict: true, analyzeCmd: null, validate: okValidate, runGit, now: fixedNow, json: true });
+    assert.equal(r.exitCode, 3);
+    assert.match(rf(topoPath, 'utf-8'), /<<<<<<</);
+    assert.equal(rf(topoPath + '.bak', 'utf-8'), 'LOCAL');
+    assert.equal(rf(topoPath + '.local', 'utf-8'), 'LOCAL');
+    assert.equal(rf(topoPath + '.remote', 'utf-8'), 'REMOTE');
+    assert.equal(rf(topoPath + '.base', 'utf-8'), 'BASE');
+    assert.ok(r.lines.some((line) => line.includes('已按 --write-conflict 写入本地')));
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
@@ -713,6 +933,25 @@ test('pull：validate 失败 → exit 非0，.bak 完好', () => {
     const r = runPull({ topoDir: d, topoPath, provider, gistArg: null, force: false, analyzeCmd: null, validate: failValidate, now: () => 't', json: true });
     assert.notEqual(r.exitCode, 0);
     assert.equal(rf(topoPath + '.bak', 'utf-8'), 'OLDLOCAL');
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('pull：本地已有未解决冲突 → 不抓远端、不再合并，直接报告现有详情', () => {
+  const d = mkdtempSync(join(tmpdir(), 'kbsync-pull-existing-conflict-'));
+  try {
+    const topoPath = join(d, '.kb-topology.yaml');
+    const conflicted = '<<<<<<< LOCAL\nlocal\n||||||| BASE\nbase\n=======\nremote\n>>>>>>> REMOTE\n';
+    writeFileSync(topoPath, conflicted);
+    const provider = { describe: () => { throw new Error('should not describe'); }, fetch: () => { throw new Error('should not fetch'); } };
+    const r = runPull({ topoDir: d, topoPath, provider, gistArg: null, force: false, analyzeCmd: null, validate: okValidate, runGit: () => { throw new Error('should not merge'); }, now: fixedNow, json: true });
+    assert.equal(r.exitCode, 3);
+    assert.equal(r.json.status, 'existing-conflict');
+    assert.equal(r.json.diagnostics.status, 'source-incomplete');
+    assert.equal(r.json.conflictDetails[0].base, 'base');
+    assert.equal(r.json.conflictDetails[0].remote, 'remote');
+    assert.equal(rf(topoPath, 'utf-8'), conflicted);
+    assert.ok(r.lines.some((line) => line.includes('当前工作文件 marker 为准')));
+    assert.ok(r.lines.some((line) => line.includes('不要再次 pull')));
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 

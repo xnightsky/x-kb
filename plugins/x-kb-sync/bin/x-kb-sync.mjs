@@ -17,9 +17,9 @@ const pkg = JSON.parse(readFileSync(pkgPath, 'utf-8'));
 const HELP = `用法: x-kb sync <命令> [选项]
 
 命令:
-  push [--force] [--analyze <cmd>] [--provider gist|repo] [--json]
+  push [--force] [--write-conflict] [--analyze <cmd>] [--provider gist|repo] [--json]
                                               上传本地 .kb-topology.yaml 到远端
-  pull [<gist-id|url>] [--force] [--analyze <cmd>] [--provider gist|repo] [--json]
+  pull [<gist-id|url>] [--force] [--write-conflict] [--analyze <cmd>] [--provider gist|repo] [--json]
                                               从远端下载并覆盖本地（覆盖前自动备份）
   status [--json]                             显示本地/远端同步态（只读）
   open   [--json]                             浏览器打开已关联 gist
@@ -74,8 +74,26 @@ const valOf = (f) => { const i = rest.indexOf(f); return i >= 0 ? rest[i + 1] : 
 const json = has('--json');
 const force = has('--force');
 const analyzeCmd = valOf('--analyze');
+const conflictOption = has('--write-conflict') || has('--analyze');
+const writeConflict = has('--write-conflict') || analyzeCmd != null;
 const argProvider = valOf('--provider');
 const positional = rest.filter((a, i) => !a.startsWith('-') && rest[i - 1] !== '--analyze' && rest[i - 1] !== '--provider');
+
+function optionError(error, message) {
+  if (json) process.stdout.write(JSON.stringify({ error, message }) + '\n');
+  else process.stderr.write(message + '\n');
+  process.exit(2);
+}
+
+if (conflictOption && sub !== 'push' && sub !== 'pull') {
+  optionError('option-not-allowed', '--write-conflict/--analyze 仅可用于 push 或 pull');
+}
+if (force && writeConflict) {
+  optionError('option-conflict', '--force 不能与 --write-conflict/--analyze 同时使用');
+}
+if (has('--analyze') && (analyzeCmd == null || analyzeCmd.startsWith('-'))) {
+  optionError('option-missing-value', '--analyze 缺少命令参数');
+}
 
 const { dir: topoDir, path: topoPath } = locateTopology({ env: process.env, cwd: process.cwd() });
 // provider 选择：已关联（state.provider）> --provider flag > 默认 repo（可算稳定指针）。已关联后 --provider 不再生效（防误切后端）。
@@ -100,8 +118,8 @@ function emit(result) {
 
 try {
   switch (sub) {
-    case 'push':   emit(runPush({ topoDir, topoPath, provider, force, analyzeCmd, validate, now, json, defaultFilename, repoId, repoUrl })); break;
-    case 'pull':   emit(runPull({ topoDir, topoPath, provider, gistArg: positional[0] ?? null, force, analyzeCmd, validate, now, json, defaultFilename, repoId, repoUrl })); break;
+    case 'push':   emit(runPush({ topoDir, topoPath, provider, force, writeConflict, analyzeCmd, validate, now, json, defaultFilename, repoId, repoUrl })); break;
+    case 'pull':   emit(runPull({ topoDir, topoPath, provider, gistArg: positional[0] ?? null, force, writeConflict, analyzeCmd, validate, now, json, defaultFilename, repoId, repoUrl })); break;
     case 'status': emit(runStatus({ topoDir, topoPath, provider, json, defaultFilename, repoId, repoUrl })); break;
     case 'open':   emit(runOpen({ topoDir, provider, runGh, json })); break;
     case 'unlink': emit(runUnlink({ topoDir, json })); break;

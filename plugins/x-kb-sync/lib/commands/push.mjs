@@ -3,23 +3,25 @@
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { analyze, decidePush } from '../conflict.mjs';
-import { materializeConflict, runAnalyzeCmd } from '../materialize.mjs';
+import { existingConflictResult, handleMergeConflict } from '../conflict-report.mjs';
 import { threeWayMerge } from '../merge.mjs';
 import { readBaseCache, readState, writeBaseCache, writeState } from '../state.mjs';
 import { backupFile, sha256, writeFileAtomic } from '../util.mjs';
 
 /**
- * @param {{ topoDir, topoPath, provider, force, analyzeCmd, validate, runGit?, now, json, defaultFilename?, repoId?, repoUrl? }} deps
+ * @param {{ topoDir, topoPath, provider, force, writeConflict?, analyzeCmd, validate, runGit?, now, json, defaultFilename?, repoId?, repoUrl? }} deps
  *   provider —— 泛化接口 { describe(ctx), fetch(ctx), store(ctx, content), webUrl(state) }；ctx = { state, repoId, repoUrl, defaultFilename }。
  *   defaultFilename —— bin 由 repo-id 算出的默认远端定位符（gist:文件名 / repo:provider 内部另算 path）；repoId/repoUrl 写进 state。
  *   validate(): { status:number, stderr:string } —— 合并 clean 后回调 `x-kb validate`；runGit 注入进 threeWayMerge（缺省用真 git）。
  * @returns {{ exitCode, json, lines }}
  */
-export function runPush({ topoDir, topoPath, provider, force, analyzeCmd, validate, runGit, now, json, defaultFilename, repoId, repoUrl }) {
+export function runPush({ topoDir, topoPath, provider, force, writeConflict = false, analyzeCmd, validate, runGit, now, json, defaultFilename, repoId, repoUrl }) {
   if (!existsSync(topoPath)) {
     return { exitCode: 1, json: { error: 'topology-missing', path: topoPath }, lines: [`本地拓扑不存在: ${topoPath}`] };
   }
   const localBytes = readFileSync(topoPath);
+  const existingConflict = existingConflictResult({ content: localBytes, topoPath, command: 'push' });
+  if (existingConflict) return existingConflict;
   const localHash = sha256(localBytes);
   const state = readState(topoDir) ?? {};
   const ctx = { state, repoId, repoUrl, defaultFilename };
@@ -35,13 +37,11 @@ export function runPush({ topoDir, topoPath, provider, force, analyzeCmd, valida
   if (action === 'merge') {
     const baseBytes = readBaseCache(topoDir);
     const { merged, conflicts, clean } = threeWayMerge({ base: baseBytes, local: localBytes, remote: remote.content, runGit });
+    if (!clean) {
+      return handleMergeConflict({ topoPath, merged, conflicts, verdict, sources: { local: localBytes, base: baseBytes, remote: remote.content }, command: 'push', writeConflict, analyzeCmd, extraJson: { provider: state.provider ?? 'gist', hashes: { local: localHash, remote: remoteHash, base: state.base_hash ?? null } } });
+    }
     backupFile(topoPath);
     writeFileAtomic(topoPath, merged);
-    if (!clean) {
-      const files = materializeConflict({ topoPath, localBytes, remoteBytes: remote.content, baseBytes });
-      if (analyzeCmd) runAnalyzeCmd(analyzeCmd, { topoPath, files });
-      return { exitCode: 3, json: { status: 'conflict', verdict, conflicts, provider: state.provider ?? 'gist', files, hashes: { local: localHash, remote: remoteHash, base: state.base_hash ?? null }, hint: `${conflicts} 处冲突已写进本地（git 标记）；解完重跑 push，或 --force 覆盖远端` }, lines: [`合并冲突（${conflicts} 处，git 标记写入 ${files.local}）`, `  → 解冲突后重跑 push，或 --force`] };
-    }
     const v = validate();
     if (v.status !== 0) return { exitCode: v.status || 1, json: { status: 'validate-failed', verdict, stderr: v.stderr }, lines: [`⚠ 合并结果未过 x-kb validate：`, v.stderr, `  已写本地（.bak 存原文件）`] };
     const { persist, url, updatedAt } = provider.store(ctx, merged);

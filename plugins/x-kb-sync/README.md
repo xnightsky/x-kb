@@ -16,8 +16,8 @@ npm link            # 把 x-kb-sync 挂到 PATH
 ## 跑
 
 ```bash
-x-kb sync push  [--force] [--analyze <cmd>] [--json]   # 上传本地 .kb-topology.yaml 到私有 gist
-x-kb sync pull  [<gist-id|url>] [--force] [--analyze <cmd>] [--json]
+x-kb sync push  [--force] [--write-conflict] [--analyze <cmd>] [--json]   # 上传本地 .kb-topology.yaml 到私有 gist
+x-kb sync pull  [<gist-id|url>] [--force] [--write-conflict] [--analyze <cmd>] [--json]
                                                         # 从 gist 拉取覆盖本地（覆盖前自动备份）
 x-kb sync status [--json]                              # 本地/远端同步态（只读）
 x-kb sync open   [--json]                              # 浏览器打开已关联 gist
@@ -39,7 +39,7 @@ push/pull 动手前都先抓一次远端，用**三方**（base=上次同步一�
 | `diverged` / `first-contact`（两边都改了 / 无 base） | 合并 | 合并 |
 | `remote-missing` / `empty` | 合并（或 `--force` 时直接 create） | 报错 |
 
-**"合并"就是真的 `git merge-file`**：三方内容分别写进临时文件，跑 `git merge-file -p -L LOCAL -L BASE -L REMOTE`——不重叠的改动**自动并入**，只有两边改到同一处才留标记：
+**"合并"就是真的 `git merge-file`**：三方内容分别写进临时文件，跑 `git merge-file -p --diff3 -L LOCAL -L BASE -L REMOTE`——不重叠的改动**自动并入**，只有两边改到同一处才留标记：
 
 ```
 <<<<<<< LOCAL
@@ -50,13 +50,17 @@ push/pull 动手前都先抓一次远端，用**三方**（base=上次同步一�
 ```
 
 - **干净合并（0 处冲突）**：自动应用——备份本地为 `.kb-topology.yaml.bak`、把合并结果原子写回本地、跑一遍 `x-kb validate`；push 时再把合并结果传上 gist。之后本地/远端/base 三方齐平。
-- **有冲突**：备份 `.bak` 后，把**带标记的合并结果**原样写回本地 `.kb-topology.yaml`（不 validate、不推进 base、不动远端），退出码 **`3`**。像解一次冲突的 `git pull` 一样，手动编辑掉 `<<<<<<<`/`=======`/`>>>>>>>` 标记，再重跑同一个命令（`push` 或 `pull`）即可——这次会判成 `local-ahead`/快进，正常收尾。
+- **有冲突**：默认只在终端打印基于内存三方原文计算的 diff3 冲突，本地文件、远端内容、base 与 sidecar 均不修改，退出码 **`3`**。只有显式传入 `--write-conflict` 时，才备份本地、把带 marker 的结果写入 `.kb-topology.yaml`，并保存 `.local` / `.base` / `.remote` 供人工解决。任一来源含冲突标记或缺失时会明确报告 `source-contaminated` / `source-incomplete`，不会从污染后的工作文件伪造详情。
 
 `--force`：**跳过合并**，直接拿你这一侧硬覆盖对方：
 - `push --force`：本地内容原样覆盖远端（丢远端改动）。保底 = gist 有版本历史，可在网页上翻回上一版。
 - `pull --force`：远端内容原样覆盖本地（丢本地改动）。保底 = 写之前自动生成的 `.kb-topology.yaml.bak`。
 
-`--analyze <cmd>`：冲突发生时，除了本地就地写标记外，还会把 base/local/remote 物化成兄弟文件 `.kb-topology.yaml.base` / `.kb-topology.yaml`（local）/ `.kb-topology.yaml.remote`，并 spawn `<cmd> <local> <remote> [<base>]`（外加环境变量 `X_KB_SYNC_TOPOLOGY`/`X_KB_SYNC_LOCAL`/`X_KB_SYNC_REMOTE`/`X_KB_SYNC_BASE`），交给你偏好的外部合并工具。默认路径（不传 `--analyze`）就是上面的 git 标记，开箱即用；这是给想换别的合并工具时的口子，正交于 git 标记机制。
+`--write-conflict`：显式进入 Git 式工作区冲突模式。冲突发生时备份并改写本地拓扑，同时物化 `.local` / `.base` / `.remote`；默认不启用，且不能与 `--force` 同时使用。
+
+`--analyze <cmd>`：隐含 `--write-conflict`，把三方文件路径传给外部合并工具：spawn `<cmd> <local> <remote> [<base>]`，并设置 `X_KB_SYNC_TOPOLOGY`/`X_KB_SYNC_LOCAL`/`X_KB_SYNC_REMOTE`/`X_KB_SYNC_BASE`。
+
+上述两个冲突参数仅适用于 `push` / `pull`；用于其他子命令会以退出码 `2` 拒绝。
 
 ## gist 里的文件名
 

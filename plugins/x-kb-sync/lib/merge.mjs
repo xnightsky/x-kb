@@ -24,7 +24,7 @@ export function threeWayMerge({ base, local, remote, runGit }) {
     writeFileSync(lp, local);
     writeFileSync(bp, base ?? '');
     writeFileSync(rp, remote);
-    const r = run(['merge-file', '-p', '-L', 'LOCAL', '-L', 'BASE', '-L', 'REMOTE', lp, bp, rp]);
+    const r = run(['merge-file', '-p', '--diff3', '-L', 'LOCAL', '-L', 'BASE', '-L', 'REMOTE', lp, bp, rp]);
     if (r.error) throw new Error(`git merge-file 启动失败: ${r.error.message}（需 git 在 PATH）`);
     if ((r.status == null || r.status < 0) && !r.stdout) throw new Error(`git merge-file 异常: ${r.stderr || 'unknown'}`);
     const conflicts = r.status > 0 ? r.status : 0;

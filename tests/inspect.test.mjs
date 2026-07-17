@@ -67,7 +67,7 @@ test('投影 nodes：四 kind 字段齐 + resolvedPath + entrySignals(取自 ski
   assert.equal(by['biz-impl'].payload, '业务实现步…');
   assert.deepEqual(by['biz-impl'].args, { domain: 'x' });
   assert.equal(by['kb-recall'].path, 'skills-def/skills/kb-recall/SKILLS.md');
-  assert.equal(by['kb-recall'].resolvedPath, '/xkb/skills-def/skills/kb-recall/SKILLS.md');
+  assert.equal(by['kb-recall'].resolvedPath, resolve('/xkb', 'skills-def/skills/kb-recall/SKILLS.md'));
   assert.deepEqual(by['kb-recall'].entrySignals, ['进入边界']);
   assert.equal(by['health'].kind, 'script');
   assert.equal(by['health'].gate, true);

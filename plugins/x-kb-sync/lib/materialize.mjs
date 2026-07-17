@@ -3,22 +3,25 @@
  *   可选 --analyze <cmd> 把三份路径交给外部工具。
  */
 import { spawnSync } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { rmSync, writeFileSync } from 'node:fs';
 
 /**
  * @param {{ topoPath: string, localBytes: string|Buffer, remoteBytes: string|Buffer, baseBytes: Buffer|null }} a
  * @returns {{ local: string, remote: string, base: string|null }}
  */
 export function materializeConflict({ topoPath, localBytes, remoteBytes, baseBytes }) {
+  const local = topoPath + '.local';
   const remote = topoPath + '.remote';
+  writeFileSync(local, localBytes);
   writeFileSync(remote, remoteBytes);
   let base = null;
   if (baseBytes != null) {
     base = topoPath + '.base';
     writeFileSync(base, baseBytes);
+  } else {
+    rmSync(topoPath + '.base', { force: true });
   }
-  // local 就是原封不动的工作文件；localBytes 已在其中，不重写。
-  return { local: topoPath, remote, base };
+  return { local, remote, base };
 }
 
 /**
