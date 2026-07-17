@@ -8,7 +8,7 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync, mkdtempSync, rmSync, existsSync, mkdirSync, utimesSync } from 'node:fs';
+import { chmodSync, readFileSync, writeFileSync, mkdtempSync, rmSync, existsSync, mkdirSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -47,6 +47,7 @@ const ok = (n) => { pass++; console.log(`OK   ${n}`); };
 const bad = (n, e) => { fail++; console.log(`FAIL ${n}: ${e.message}`); };
 
 const runCli = (args) => spawnSync(process.execPath, [cli, ...args], { encoding: 'utf-8' });
+const runCliEnv = (args, env) => spawnSync(process.execPath, [cli, ...args], { encoding: 'utf-8', env: { ...process.env, ...env } });
 
 // 1. validate CLI 全绿
 try {
@@ -64,6 +65,52 @@ try {
   assert.match(r.stderr, /next_action/);
   ok('未知子命令回正引导 scenario --json + next_action');
 } catch (e) { bad('未知子命令回正引导', e); }
+
+// 1c. 默认 help 保持静态，但给出显式插件发现入口
+try {
+  const r = runCliEnv(['--help'], { PATH: '' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /plugins\s+外部插件工具/);
+  assert.match(r.stdout, /x-kb plugins list/);
+  ok('help 静态提示 plugins list（空 PATH 仍成功）');
+} catch (e) { bad('help plugin hint', e); }
+
+// 1d. plugins list 文本/JSON 只扫描显式 PATH，不执行插件
+{
+  const dir = mkdtempSync(join(tmpdir(), 'kb-plugins-list-'));
+  try {
+    const filename = process.platform === 'win32' ? 'x-kb-alpha.CMD' : 'x-kb-alpha';
+    const plugin = join(dir, filename);
+    writeFileSync(plugin, 'this file must never execute\n', 'utf-8');
+    if (process.platform !== 'win32') chmodSync(plugin, 0o755);
+    const env = process.platform === 'win32'
+      ? { PATH: dir, PATHEXT: '.CMD' }
+      : { PATH: dir };
+
+    const textResult = runCliEnv(['plugins', 'list'], env);
+    assert.equal(textResult.status, 0, textResult.stdout + textResult.stderr);
+    assert.match(textResult.stdout, /alpha/);
+    assert.match(textResult.stdout, new RegExp(filename.replace('.', '\\.')));
+
+    const jsonResult = runCliEnv(['plugins', 'list', '--json'], env);
+    assert.equal(jsonResult.status, 0, jsonResult.stdout + jsonResult.stderr);
+    const data = JSON.parse(jsonResult.stdout);
+    assert.deepEqual(data.plugins.map((item) => item.name), ['alpha']);
+    assert.deepEqual(data.warnings, []);
+    ok('plugins list 文本/JSON 显式扫描 PATH 且不执行候选');
+  } catch (e) { bad('plugins list output', e); }
+  finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+// 1e. plugins list 空态成功；未知子命令/参数为用法错误
+try {
+  const empty = runCliEnv(['plugins', 'list', '--json'], { PATH: '' });
+  assert.equal(empty.status, 0, empty.stdout + empty.stderr);
+  assert.deepEqual(JSON.parse(empty.stdout), { plugins: [], warnings: [] });
+  assert.equal(runCli(['plugins', 'nope']).status, 2);
+  assert.equal(runCli(['plugins', 'list', '--bad']).status, 2);
+  ok('plugins list 空态与错误码契约');
+} catch (e) { bad('plugins list errors', e); }
 
 // 2. validate --json
 try {

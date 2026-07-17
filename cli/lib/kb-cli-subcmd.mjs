@@ -10,7 +10,7 @@
  * 设计见 docs/design/2026-07-16-cli-external-subcommand-plugin.md。
  */
 import { spawnSync as nodeSpawnSync } from 'node:child_process';
-import { accessSync, constants as FS, statSync } from 'node:fs';
+import { accessSync, constants as FS, readdirSync, statSync } from 'node:fs';
 import { posix, win32 } from 'node:path';
 
 /** env 深度哨兵：防「外挂→x-kb→外挂」递归。与蹦床 `_X_KB_REDIRECTED` 正交、不复用。 */
@@ -83,6 +83,84 @@ export function resolvePluginExecutable(name, opts = {}) {
     if (probe(cand)) return { kind: 'found', cmd: cand, args: [] };
   }
   return { kind: 'none' };
+}
+
+/**
+ * 显式扫描 PATH 中可分发的 `x-kb-*` 外部子命令，不执行候选程序。
+ * 结果保持 PATH 顺序；Windows 同目录的多种 shim 按 PATHEXT 优先级归并。
+ *
+ * @param {{
+ *   env?: NodeJS.ProcessEnv,
+ *   platform?: string,
+ *   readDir?: (dir:string)=>string[],
+ *   probe?: (path:string)=>boolean,
+ *   builtinNames?: Set<string>,
+ * }} [opts]
+ * @returns {{plugins:Array<{name:string,path:string,status:'available'|'shadowed'|'blocked-by-builtin',shadowedBy?:string}>, warnings:Array<{code:string,name:string,path:string,shadowedBy?:string}>}}
+ */
+export function listPluginExecutables(opts = {}) {
+  const env = opts.env ?? process.env;
+  const platform = opts.platform ?? process.platform;
+  const readDir = opts.readDir ?? ((dir) => readdirSync(dir));
+  const probe = opts.probe ?? defaultProbe;
+  const builtinNames = opts.builtinNames ?? new Set();
+  const isWin = platform === 'win32';
+  const pathlib = isWin ? win32 : posix;
+  const dirs = String(env.PATH ?? env.Path ?? '').split(isWin ? ';' : ':').filter(Boolean);
+  const extensions = isWin
+    ? String(env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';').map((ext) => ext.trim().toLowerCase()).filter(Boolean)
+    : [];
+  const plugins = [];
+  const warnings = [];
+  const firstByName = new Map();
+
+  for (const dir of dirs) {
+    let names;
+    try { names = readDir(dir); } catch { continue; }
+    const candidates = new Map();
+    for (const filename of names) {
+      const text = String(filename);
+      let name;
+      let rank = 0;
+      if (isWin) {
+        const lower = text.toLowerCase();
+        const ext = extensions.find((item) => lower.endsWith(item));
+        if (!ext) continue;
+        const stem = text.slice(0, -ext.length);
+        if (!stem.toLowerCase().startsWith('x-kb-')) continue;
+        name = stem.slice(5).toLowerCase();
+        rank = extensions.indexOf(ext);
+      } else {
+        if (!text.startsWith('x-kb-')) continue;
+        name = text.slice(5);
+      }
+      if (!isValidSubcommandName(name)) continue;
+      const path = pathlib.join(dir, text);
+      const prior = candidates.get(name);
+      if (!prior || rank < prior.rank) candidates.set(name, { name, path, rank });
+    }
+
+    for (const candidate of [...candidates.values()].sort((a, b) => a.name.localeCompare(b.name))) {
+      if (!probe(candidate.path)) {
+        warnings.push({ code: 'not-executable', name: candidate.name, path: candidate.path });
+        continue;
+      }
+      if (builtinNames.has(candidate.name)) {
+        plugins.push({ name: candidate.name, path: candidate.path, status: 'blocked-by-builtin' });
+        warnings.push({ code: 'blocked-by-builtin', name: candidate.name, path: candidate.path });
+        continue;
+      }
+      const shadowedBy = firstByName.get(candidate.name);
+      if (shadowedBy) {
+        plugins.push({ name: candidate.name, path: candidate.path, status: 'shadowed', shadowedBy });
+        warnings.push({ code: 'shadowed', name: candidate.name, path: candidate.path, shadowedBy });
+        continue;
+      }
+      firstByName.set(candidate.name, candidate.path);
+      plugins.push({ name: candidate.name, path: candidate.path, status: 'available' });
+    }
+  }
+  return { plugins, warnings };
 }
 
 /**

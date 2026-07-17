@@ -12,6 +12,7 @@ import { dirname, join, posix, win32, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   isValidSubcommandName,
+  listPluginExecutables,
   resolvePluginExecutable,
   maybeDispatchSubcommand,
   SUBCMD_SENTINEL,
@@ -96,6 +97,61 @@ test('解析 win32：命中 .EXE → 直启（cmd=文件, args=[]）', () => {
   const env = { PATH: dir, PATHEXT: '.EXE;.CMD' };
   const r = resolvePluginExecutable('graph', { env, platform: 'win32', probe: (p) => p === cand });
   assert.deepEqual(r, { kind: 'found', cmd: cand, args: [] });
+});
+
+// ---- listPluginExecutables（显式 PATH 扫描；不执行插件）----
+test('发现 POSIX：按 PATH 顺序列出有效插件，并标记跨目录同名遮蔽', () => {
+  const files = new Map([
+    ['/opt/a', ['x-kb-graph', 'x-kb-sync', 'other']],
+    ['/opt/b', ['x-kb-graph']],
+  ]);
+  const executable = new Set(['/opt/a/x-kb-graph', '/opt/b/x-kb-graph']);
+  const r = listPluginExecutables({
+    env: { PATH: '/opt/a:/opt/b' }, platform: 'linux',
+    readDir: (dir) => files.get(dir) ?? [], probe: (path) => executable.has(path),
+  });
+  assert.deepEqual(r.plugins, [
+    { name: 'graph', path: '/opt/a/x-kb-graph', status: 'available' },
+    { name: 'graph', path: '/opt/b/x-kb-graph', status: 'shadowed', shadowedBy: '/opt/a/x-kb-graph' },
+  ]);
+  assert.equal(r.warnings.some((w) => w.code === 'not-executable' && w.name === 'sync'), true);
+  assert.equal(r.warnings.some((w) => w.code === 'shadowed' && w.name === 'graph'), true);
+});
+
+test('发现 POSIX：忽略空 PATH 元素，不读取当前目录', () => {
+  const read = [];
+  listPluginExecutables({
+    env: { PATH: ':/opt/bin:' }, platform: 'linux',
+    readDir: (dir) => { read.push(dir); return []; }, probe: () => false,
+  });
+  assert.deepEqual(read, ['/opt/bin']);
+});
+
+test('发现 win32：同目录多 shim 按 PATHEXT 归并，跨目录副本标记遮蔽', () => {
+  const files = new Map([
+    ['C:\\a', ['x-kb-graph.CMD', 'x-kb-graph.PS1', 'x-kb-sync.EXE']],
+    ['C:\\b', ['x-kb-graph.CMD']],
+  ]);
+  const r = listPluginExecutables({
+    env: { PATH: 'C:\\a;C:\\b', PATHEXT: '.EXE;.CMD;.PS1' }, platform: 'win32',
+    readDir: (dir) => files.get(dir) ?? [], probe: () => true,
+  });
+  assert.deepEqual(r.plugins, [
+    { name: 'graph', path: 'C:\\a\\x-kb-graph.CMD', status: 'available' },
+    { name: 'sync', path: 'C:\\a\\x-kb-sync.EXE', status: 'available' },
+    { name: 'graph', path: 'C:\\b\\x-kb-graph.CMD', status: 'shadowed', shadowedBy: 'C:\\a\\x-kb-graph.CMD' },
+  ]);
+});
+
+test('发现：与内置命令重名的插件标记 blocked-by-builtin', () => {
+  const r = listPluginExecutables({
+    env: { PATH: '/bin' }, platform: 'linux', readDir: () => ['x-kb-scenarios'], probe: () => true,
+    builtinNames: new Set(['scenarios']),
+  });
+  assert.deepEqual(r.plugins, [
+    { name: 'scenarios', path: '/bin/x-kb-scenarios', status: 'blocked-by-builtin' },
+  ]);
+  assert.equal(r.warnings[0].code, 'blocked-by-builtin');
 });
 
 // ---- maybeDispatchSubcommand（编排，注入 resolve/spawn/warn）----

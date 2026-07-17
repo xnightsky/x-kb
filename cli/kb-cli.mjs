@@ -51,7 +51,7 @@ const wantJson = format === 'json';
 const filteredRest = parsedFormat.rest;
 
 if (!cmd || cmd === '--help' || cmd === '-h') {
-  console.log(`用法: x-kb <validate|flow|chains|chain|scenarios|scenario|run-node|enable|disable|trace-on|trace-off> [options]
+  console.log(`用法: x-kb <validate|flow|chains|chain|node|scenarios|scenario|run-node|attention|skills|plugins|enable|disable|trace-on|trace-off> [options]
 
   validate   拓扑 schema + 结构约束（无环/跳数/成员/闸门）
   flow       链路状态机（多实例：--as/--on）
@@ -63,10 +63,13 @@ if (!cmd || cmd === '--help' || cmd === '-h') {
   run-node   执行族节点：以 shell 跑其 run 命令，输出结果与 pass/fail：以 shell 跑其 run 命令，输出结果与 pass/fail
   attention   hook 载荷决策入口：空闲→场景菜单 / 有实例僵住→催办 pump（只读，不写 sync）
   skills     x-kb 自说明书召回（list / get <topic>；怎么用 x-kb，只读）
+  plugins    外部插件工具（list；显式扫描 PATH，普通 help 不扫描）
   enable     开启 KB 路由总闸（写运行时 cli.enable:true）
   disable    关闭 KB 路由总闸（cli.enable:false → 不再召回场景）
   trace-on   开启召回 trace（写 cli.trace.enable:true；召回追加 JSONL 留痕，区分 hook/manual）
-  trace-off  关闭召回 trace（cli.trace.enable:false → 默认态，不再留痕）`);
+  trace-off  关闭召回 trace（cli.trace.enable:false → 默认态，不再留痕）
+
+运行 \`x-kb plugins list\` 查看当前 PATH 可发现的外部插件。`);
   process.exit(0);
 }
 
@@ -132,6 +135,12 @@ if (cmd === 'skills') {
   process.exit(runSkillsCli(filteredRest, { format, wantJson }));
 }
 
+if (cmd === 'plugins') {
+  // 插件发现属只读诊断，不执行插件、不写 sync 标记。
+  const { runPluginsCli } = await import('./commands/kb-plugins.mjs');
+  process.exit(runPluginsCli(filteredRest, { wantJson }));
+}
+
 if (cmd === 'enable' || cmd === 'disable') {
   writeSyncMarker();
   const { runToggleCli } = await import('./commands/kb-topology-toggle.mjs');
@@ -156,7 +165,7 @@ if (cmd === 'trace-on' || cmd === 'trace-off') {
   }
 }
 
-console.error(`[x-kb] 未知子命令: ${cmd}；可用: validate / flow / chains / chain / node / scenarios / scenario / run-node / attention / skills / enable / disable / trace-on / trace-off`);
+console.error(`[x-kb] 未知子命令: ${cmd}；可用: validate / flow / chains / chain / node / scenarios / scenario / run-node / attention / skills / plugins / enable / disable / trace-on / trace-off`);
 console.error(`提示：若为外部插件，请确认已安装名为 x-kb-${cmd} 的可执行体并在 PATH 中（Git 式外部子命令）。`);
 console.error('提示：知识召回请先运行 `x-kb scenario <id> --json`，再原样执行返回的 next_action（不要猜动词）。');
 process.exit(1);
