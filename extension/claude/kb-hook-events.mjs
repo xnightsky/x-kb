@@ -7,22 +7,10 @@
 
 import { wrapTag } from '../core/kb-tag.mjs';
 import { renderBootstrap, renderScenarioMenu } from '../core/kb-menu.mjs';
+import { isFlowNextCommand, buildPreToolDecision } from '../core/kb-gate.mjs';
 
-// 启动渲染已提到 core/kb-menu.mjs；此处再导出保持既有引用面与契约测试入口。
-export { renderBootstrap, renderScenarioMenu };
-
-/**
- * 判断 Bash 命令是否在命令位置调用标准 x-kb flow next。
- *
- * @param {string} command - Bash 工具收到的命令文本。
- * @returns {boolean} 是否为需要硬闸保护的 flow next 调用。
- */
-export function isFlowNextCommand(command) {
-  const source = String(command ?? '').trim();
-  const executable = String.raw`(?:x-kb|node(?:\.exe)?\s+(?:"[^"]*kb-cli\.mjs"|'[^']*kb-cli\.mjs'|\S*kb-cli\.mjs))`;
-  const pattern = new RegExp(String.raw`(?:^|[;&|]\s*)${executable}\s+flow\s+next(?:\s|$)`, 'i');
-  return pattern.test(source);
-}
+// 启动渲染已提到 core/kb-menu.mjs、flow 硬闸判定已提到 core/kb-gate.mjs；此处再导出保持既有引用面与契约测试入口。
+export { renderBootstrap, renderScenarioMenu, isFlowNextCommand, buildPreToolDecision };
 
 /**
  * 构造 SessionStart 的结构化启动上下文输出。
@@ -42,32 +30,6 @@ export function buildContextOutput(eventName, { core, menu } = {}) {
     hookSpecificOutput: {
       hookEventName: eventName,
       additionalContext: wrapTag({ cmd: 'hook', kind, body }),
-    },
-  };
-}
-
-/**
- * 为未通过的 flow hook gate 构造 PreToolUse deny；其他调用保持留白。
- *
- * @param {{tool_name?: string, tool_input?: {command?: string}}} payload - PreToolUse 输入。
- * @param {{mode?: string, instance?: string, node?: string, passed?: boolean}|null} attention - CLI attention 状态。
- * @returns {{hookSpecificOutput: {hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: string}}|null} Hook 决策。
- */
-export function buildPreToolDecision(payload, attention) {
-  if (payload?.tool_name !== 'Bash') return null;
-  const command = String(payload?.tool_input?.command ?? '');
-  if (!isFlowNextCommand(command)) return null;
-  if (attention?.mode !== 'gate' || attention.passed === true) return null;
-  const node = String(attention.node ?? 'unknown');
-  const instance = String(attention.instance ?? 'main');
-  const onMatch = command.match(/--on\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))/i);
-  const requestedInstance = onMatch ? (onMatch[1] || onMatch[2] || onMatch[3]) : null;
-  if (requestedInstance && requestedInstance !== instance) return null;
-  return {
-    hookSpecificOutput: {
-      hookEventName: 'PreToolUse',
-      permissionDecision: 'deny',
-      permissionDecisionReason: `当前 flow 节点 ${node} 是未通过的硬闸；先运行 run-node ${node} --on ${instance}。`,
     },
   };
 }
