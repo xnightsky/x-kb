@@ -16,7 +16,7 @@ import { traceRecall } from '../lib/kb-trace.mjs';
 
 const KB_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 
-/** 非短路型（13 路由场景）过滤：菜单/详情只关心可路由场景，短路型走 L0 短路面另计。
+/** 非短路型路由场景过滤：菜单/详情只关心可路由场景，短路型走 L0 短路面另计。
  * 先经 getEnabledScenarios 剔除 per-scenario enable:false 的场景。
  * @param {object} topology @returns {object[]} */
 function getRoutedScenarios(topology) {

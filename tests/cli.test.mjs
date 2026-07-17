@@ -338,22 +338,22 @@ try {
   ok('flow dispatch 直接披露 prompt payload / script run-node 动作');
 } catch (e) { bad('flow dispatch node action', e); }
 
-// 15. chains 默认输出含 13 链谱（base 12 显式 + example 1 条具名 doc-health-check 多跳链）、
-// 13 节点、L0 节。用临时目录隔离状态，确保无活跃实例影响输出。
+// 15. chains 默认输出含链谱（base 12 显式 + example 1 条具名 doc-health-check 多跳链）、节点、L0 节。
+// 链谱/节点表头数从 catalog 派生断言（不锁绝对值：base 合法增删链/节点时自适应），用临时目录隔离状态确保无活跃实例影响输出。
 try {
   const dir = mkdtempSync(join(tmpdir(), 'kbflow-chains-' + Date.now() + '-'));
   const session = 'chainstest';
   const env = { ...process.env, KB_FLOW_DIR: dir, KB_FLOW_SESSION: session };
   const r = spawnSync(process.execPath, [cli, 'chains'], { encoding: 'utf-8', env });
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /链谱模板（13）/);
-  assert.match(r.stdout, /节点（13）/);
-  assert.match(r.stdout, /L0 短路/);
   const catalog = buildChainsCatalog(parseTopology());
+  assert.match(r.stdout, new RegExp(`链谱模板（${catalog.chains.length}）`));
+  assert.match(r.stdout, new RegExp(`节点（${catalog.nodes.length}）`));
+  assert.match(r.stdout, /L0 短路/);
   for (const c of catalog.chains) assert.match(r.stdout, new RegExp(c.id));
   for (const n of catalog.nodes) assert.match(r.stdout, new RegExp(n.id));
   rmSync(dir, { recursive: true, force: true });
-  ok('chains 默认输出含 13 链谱（含具名 doc-health-check 多跳链）、13 节点、L0 节');
+  ok('chains 默认输出链谱/节点表头数与 catalog 一致（含具名 doc-health-check 多跳链）、L0 节');
 } catch (e) { bad('chains default', e); }
 
 // 16. chains --json 可解析且结构正确（--text 命中建议已随确定性预路由下线）
@@ -365,8 +365,10 @@ try {
   assert.equal(r.status, 0, r.stderr);
   const j = JSON.parse(r.stdout);
   assert.equal(j.ok, true);
-  assert.equal(j.chains.length, 13); // base 12 显式 + example 1 条具名 doc-health-check 多跳链
-  assert.equal(j.nodes.length, 13);
+  // 链谱/节点数从 catalog 派生（不锁绝对值）：base 12 显式 + example 1 条具名 doc-health-check 多跳链
+  const catalog = buildChainsCatalog(parseTopology());
+  assert.equal(j.chains.length, catalog.chains.length);
+  assert.equal(j.nodes.length, catalog.nodes.length);
   rmSync(dir, { recursive: true, force: true });
   ok('chains --json 可解析且结构正确');
 } catch (e) { bad('chains json', e); }

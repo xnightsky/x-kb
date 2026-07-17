@@ -3,8 +3,10 @@
  * @file kb-check-topology.mjs — `.kb-topology.base.yaml` ↔ README 单向对账（无 LLM）
  * @module cli/kb-check-topology
  *
- * 对账真相源 = `.kb-topology.base.yaml`（基础生产真相源，9 生产 skill / 13 场景 / 链谱均在此）；
+ * 对账真相源 = `.kb-topology.base.yaml`（基础生产真相源，9 生产 skill / 路由场景 / 链谱均在此）；
  * `.kb-topology.example.yaml` 是 extends 继承演示，不参与生产对账。base 不符即报错，防止提交物漂移。
+ * 注意：本对账不锁 base 的绝对场景数，只校验 README 镜像与 base 双向一致（行数相等 + 逐行 route_to 一致）——
+ * base 合法增删路由场景无需回改此文件，只要 README 速查表同步跟改即绿。
  *
  * 用法: node cli/kb-check-topology.mjs
  */
@@ -130,13 +132,10 @@ export function reconcileTopology(topology, sources) {
   // 掉才能与 README「场景 → Skill 路由速查表」的行数对齐（该表不收录短路型判据）。
   const topoScenarios = (topology.cli?.scenarios ?? []).filter((s) => s.category !== '短路型');
   const routeIds = deriveRouteIds(topology);
-  // base 生产真相源含 13 路由场景（2 个演示场景在 example，不参与生产对账）
-  const EXPECTED_SCENARIOS = 13;
-  if (readmeScenarios.length !== EXPECTED_SCENARIOS) {
-    issues.push(`README 场景速查表行数异常: ${readmeScenarios.length}（期望 ${EXPECTED_SCENARIOS}）`);
-  }
-  if (topoScenarios.length !== EXPECTED_SCENARIOS) {
-    issues.push(`cli.scenarios 行数: ${topoScenarios.length}（期望 ${EXPECTED_SCENARIOS}）`);
+  // 结构不变量 = README 镜像 ↔ base 双向一致，不锁 base 的绝对场景数：base 合法增删路由场景时无需手改此处魔数，
+  // 只需 README 速查表同步跟改即绿；两侧行数不等 = 镜像漂移（README 漏改/多改，或 section 被改错）。
+  if (readmeScenarios.length !== topoScenarios.length) {
+    issues.push(`README 场景速查表 ${readmeScenarios.length} 行 ↔ cli.scenarios ${topoScenarios.length} 路由场景，行数不一致（镜像漂移）`);
   }
   for (let i = 0; i < Math.min(readmeScenarios.length, topoScenarios.length); i++) {
     const r = readmeScenarios[i];
