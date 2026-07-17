@@ -72,7 +72,7 @@ Kimi Code CLI（Moonshot，`~/.kimi-code/bin/kimi`，架构与 Claude Code 同�
 
 ### 3.2 新增
 
-```
+```text
 extension/
 ├── core/                         # 复用
 ├── claude/  pi/                  # 现有
@@ -110,11 +110,38 @@ extension/
 
 **为何用 `UserPromptSubmit`「模拟」SessionStart 的一次性 bootstrap（关键机制）**：
 
+```text
+Claude： SessionStart ──(会话开始 fire 一次)──► 注 bootstrap            ← 天然一次，无需守卫
+════════════════════════════════════════════════════════════════════════════════════════
+Kimi：   SessionStart 只观察·stdout 不注入 ✗   →   改用 UserPromptSubmit（**每个用户回合都 fire**）
+         靠 <tmpdir>/kb-kimi/<session_id>.json 的守卫，把「每回合事件」收敛成「一会话一次」：
+
+  会话 S1 ┃ 回合1  UPS ─► 读 S1.json：无 bootstrapped ─► 注 bootstrap ＋ 写 {bootstrapped:true}   ★ 注一次
+          ┃ 回合2  UPS ─► 读 S1.json：已标记          ─► 静默（无 stdout）
+          ┃ 回合3  UPS ─► 读 S1.json：已标记          ─► 静默
+          ┃  ⋮                                        （事件每回合都来，守卫让只有首回合注）
+  ────────╂───────────────────────────────────────────────────────────────────────────────
+  会话 S2 ┃ 回合1  UPS ─► 读 S2.json：无 bootstrapped ─► 注 bootstrap ＋ 写                       ★ 又注一次
+ (新 sid) ┃          （新 session_id = 新 state 文件 = 重新来一次）
+
+  UPS = UserPromptSubmit；state「已标记」= 已尝试一次（即便没真注入也标记，无关仓不每回合重探 CLI）
+```
+
 - Claude 的 `SessionStart` 一会话 fire 一次 = 天然的「注一次」落点；但 Kimi 的 `SessionStart` **只观察、stdout 不注入**（实测），可注入事件只有 `UserPromptSubmit` / `PreToolUse` / `Stop`。
 - `UserPromptSubmit` 能注入，却**每个用户回合都 fire**——直接每回合注 = 每条消息重塞整份菜单（噪声/烧 token）。
 - **模拟办法 = per-session 幂等守卫**：`session_id` 键的 state 文件记 `bootstrapped`，每回合先读，只在「本会话首回合」注一次并标记。即 **「每回合事件 + `session_id` 键 state 守卫 = 收敛成一会话一次」**，等价 SessionStart。
 - 与 pi「首个 context 注一次」同形；**唯一差别**：落点在首回合**随**首条用户消息（而非会话开始*前*）——模型首轮即见、功能等价。
-- 边界：`session_id` 缺省/测试时兜底 `KB_KIMI_SESSION`→`'default'`；state 落 `<tmpdir>/kb-kimi/<session_id>.json`（每会话一个极小 `{bootstrapped:true}` 标记，不主动 prune——靠 OS tmpdir 清理，不同于 kb-debt 的 24h TTL）。此 state **只管 bootstrap 幂等**，与 flow 桶（§五-补，`default` 桶）是两套 key、互不相干。
+**会话 status 文件（`bootstrapped` flag 的落点，收敛成一次的唯一状态）**：
+
+- **是什么**：每个 Kimi 会话一个**临时 JSON 文件** `<tmpdir>/kb-kimi/<session_id>.json`，内容就一个布尔 flag——`{"bootstrapped": true}`。它记录「本会话是否已尝试过 bootstrap」，是把「每回合 fire 的 UserPromptSubmit」收敛成「一会话一次」的**唯一持久状态**（进程外 hook 每次是新进程、闭包不跨进程，故必须落盘）。
+- **读写时机**：每回合 UserPromptSubmit 先 `readState` 查 flag；**不存在**（本会话首回合）→ 先 `writeState({bootstrapped:true})` 再注入；**已存在** → 静默。
+- **语义是「已尝试」非「已成功」**：flag 在 CLI 调用**前**就写；即便本次没真注入（CLI 缺失/非 x-kb 仓）也标记，故无关仓不会每回合重探 CLI。
+- **键 = `session_id`**（Kimi 每会话新发；缺省/测试兜底 `KB_KIMI_SESSION`→`'default'`）。新会话=新 `session_id`=新文件=重新注一次。
+- **生命周期**：极小文件、不主动 prune，靠 OS tmpdir 清理（**不同于** kb-debt 的 24h TTL）。
+- **测试 seam**：`KB_KIMI_STATE`（钉死单文件路径）/ `KB_KIMI_DIR`（改基目录）/ `KB_KIMI_SESSION`（改会话键）。
+- **边界**：此文件**只管 bootstrap 幂等**，与 flow 桶（§五-补，`default` 桶）是**两套独立 key**、互不相干——一个记「这会话注没注过菜单」，另一个是「flow 实例落哪个桶」。
+
+> 代码：`resolveStateFile()` / `readState()` / `writeState()` in `extension/kimi/kb-kimi-hook.mjs`。
 
 ### 3.4 manifest（`extension/kimi.plugin.json`）
 
@@ -173,6 +200,7 @@ topology 建/校验步骤与现有一致（kimi 也需要 per-repo `.kb-topology
 
 **根因限制（无法在 x-kb 侧根治）**：Kimi hook 进程外，**不能给模型将来的 bash 设 env**（不像 pi 进程内可注 env）；且 Kimi
 **无通用 `[env]` 配置向 tool/hook 注入变量**（deepwiki：env 仅来自启动 kimi 的 shell）。故 Kimi 上：
+
 - flow 状态**只落 `default` 桶**，**无自动 per-session/per-仓隔离**；并发 Kimi 会话、裸 CLI、多仓共享同一 `default` 桶。
 - **gate**：可用（`--on <name>` 按实例名精确匹配，contamination 需另一上下文在 default 里有同名 gated 实例，较窄）；已修桶对齐。
 - **停滞催办**：扫全桶 → 必然含外来实例、无从过滤 → 故 §五 暂不做。
