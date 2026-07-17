@@ -114,6 +114,8 @@ x-kb 核心运行时仅依赖 `yaml`。为守核心纯净，**不引入 `cross-s
   - 画图外挂 `x-kb-graph` 本体与渲染库赛马（maxGraph / Cytoscape / G6）；
   - 喂图数据的只读投影 `topology inspect --json` 的 schema；
   - 插件市场 / 安装器 / 注册表 / 自动发现 / manifest 消费。
+
+> 后续承接：显式 PATH 发现入口已由 [`2026-07-17-cli-plugin-discovery.md`](2026-07-17-cli-plugin-discovery.md) 单独设计；它保留普通 help/启动不扫描的约束，只在用户运行 `x-kb plugins list` 时列举，不引入注册表或 manifest 执行。
 - 文档：落地后于 `docs/guide/cli/` 增一节「外部子命令插件」说明命名、装法（`npm link`）、四个坑的用户可见行为与 Windows 注意事项。
 
 ## 落地隔离
