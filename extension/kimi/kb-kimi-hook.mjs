@@ -12,17 +12,22 @@
  *        │  stdin JSON（snake_case）：{hook_event_name, session_id, cwd, …事件专属}
  *        ▼
  *   kb-kimi-hook（本脚本，按 hook_event_name 分发）
- *        ├─ UserPromptSubmit → 会话级 bootstrap 注入（一次）
- *        │     未注入过 → 按 payload.cwd 定位仓库 x-kb CLI，取 core + scenarios，
- *        │     renderBootstrap（core 失败退 menu）→ 写 stdout 纯文本（Kimi 追加进上下文）→ 记状态
- *        │     已注入 / CLI 缺失 / 非 x-kb 仓 → 无输出（self-gating：per-user 全局插件在任意项目不破环）
+ *        ├─ UserPromptSubmit → bootstrap 注入（事件**每回合 fire**，靠 session_id 键的 state 守卫**收敛成一会话一次**）
+ *        │     首回合(state 无 bootstrapped) → 按 payload.cwd 定位仓库 x-kb CLI，取 core + scenarios，
+ *        │        renderBootstrap（core 失败退 menu）→ 写 stdout 纯文本（Kimi 追加进上下文）→ 记 state.bootstrapped
+ *        │     非首回合(state 已标记) / CLI 缺失 / 非 x-kb 仓 → 无输出（self-gating：per-user 全局插件在任意项目不破环）
  *        └─ PreToolUse(Bash) → flow 硬闸
  *              命中未过闸的 x-kb flow next → stdout 出 {hookSpecificOutput:{permissionDecision:'deny',…}}
  *              （Kimi 阻断该工具并把 reason 写回上下文）；其它留白
  *
- *   为何 bootstrap 走 UserPromptSubmit 而非 SessionStart：
- *     Kimi 的 SessionStart 是**只观察**事件——fire-and-forget，stdout 不注入（实测）。
- *     可注入事件仅 UserPromptSubmit / PreToolUse / Stop；「首轮注一次」是 pi「首个 context 注一次」的等价形态。
+ *   为何用 UserPromptSubmit「模拟」SessionStart 的一次性 bootstrap（关键机制，别看漏）：
+ *     · Claude 的 SessionStart 一会话 fire 一次 = 天然的"注一次"落点；但 Kimi 的 SessionStart 只观察、
+ *       stdout 不注入（实测），可注入事件只有 UserPromptSubmit / PreToolUse / Stop。
+ *     · UserPromptSubmit 能注入，但**每个用户回合都 fire**——若每回合都注，模型每条消息都被重塞整份菜单 = 噪声/烧 token。
+ *     · 模拟办法 = **per-session 幂等守卫**：state 文件 <tmpdir>/kb-kimi/<session_id>.json 记 bootstrapped。
+ *       每回合先读它：已标记→静默透传；未标记(=本会话首回合)→注一次并标记。session_id 由 Kimi 每会话新发，
+ *       故新会话=新 state 文件=重注一次。即「每回合事件 + session_id 键 state 守卫 = 收敛成一会话一次」，等价 SessionStart。
+ *     · 与 pi「首个 context 注一次」同形；唯一差别：落点在首回合**随**首条用户消息（而非会话开始*前*），模型首轮即见、功能等价。
  *
  *   恒 exit 0（hook 绝不阻塞会话——Kimi 本就 fail-open，本脚本再兜一层）。
  *   CLI 定位：KB_CLI_PATH override 优先，再 <cwd>/cli/kb-cli.mjs 或 <cwd>/skills-def/kb/cli/kb-cli.mjs，退回全局 x-kb。
@@ -66,16 +71,20 @@ function main() {
 }
 
 /**
- * UserPromptSubmit：会话级 bootstrap 注入（一次）。
+ * UserPromptSubmit：**每回合 fire**，靠 session_id 键的 state 守卫收敛成「一会话注一次」bootstrap ——
+ * 即用「每回合事件」模拟 Claude「SessionStart 一会话一次」（Kimi 的 SessionStart 只观察、不注入，见文件头）。
  * @param {{cwd?:string, session_id?:string}} payload
  * @returns {void}
  */
 function handleUserPromptSubmit(payload) {
+  // 会话桶键：Kimi 每会话新发 session_id → 天然一会话一个 state 文件；缺省/测试 seam 兜底。
   const sessionId = payload.session_id || process.env.KB_KIMI_SESSION || 'default';
   const stateFile = resolveStateFile(sessionId);
+  // 幂等守卫：非首回合（state 已标记 bootstrapped）→ 静默透传，绝不重注（否则每条用户消息都被重塞整份菜单）。
   if (readState(stateFile)?.bootstrapped) { dbg('bootstrap already done, skip'); return done(); }
 
-  // 无论本次是否真注入，都标记「已尝试」：per-user 全局插件在任意项目只探一次 CLI，避免每回合 spawn。
+  // 首回合：先落 state.bootstrapped=true（语义是「已尝试一次」，非「已成功注入」）——即便本次没真注入
+  // （CLI 缺失/非 x-kb 仓），也不再每回合重探 CLI（省 spawn + 让全局插件在无关仓自然静默）。
   writeState(stateFile, { bootstrapped: true });
 
   const core = runKbCliJson(payload.cwd, ['skills', 'get', 'core', '--json'], 'UserPromptSubmit');
