@@ -57,6 +57,7 @@ date: 2026-07-16
 <X_KB_DIR>/                       # 默认=仓根；消费方=.tmp/.x-kb（已 gitignored）
 ├── .kb-topology.yaml             # 运行时拓扑（被同步的对象）
 ├── .kb-topology.yaml.bak         # pull 覆盖前的本地备份（可见）
+├── .kb-topology.yaml.merge       # --analyze 模式：分歧合并中间文件（含冲突标记）
 ├── .kb-topology.yaml.local       # 仅 --write-conflict：合并前本地快照
 ├── .kb-topology.yaml.remote      # 仅 --write-conflict：远端快照
 ├── .kb-topology.yaml.base        # 仅 --write-conflict：共同祖先快照（缺 base 则不产）
@@ -69,7 +70,7 @@ date: 2026-07-16
 - `remote_filename` 是 gist 内那个文件的名字，**由 repo-url 派生的精简 id 拼成**（见下一节），首推时算出并记入 state；之后 push/pull 一律以 state 记录为准。
 - `base.yaml` 缓存 base 的**内容**（不止 hash），使冲突时能给外挂真正的三方（base/local/remote）而非两方。
 - **不**把 gist_id 塞进拓扑 YAML：会污染可 `extends`/可共享的配置，且会被同步进 gist 形成自引用。
-- **自仓 gitignore**：`.gitignore` 包含 `.kb-sync/`、`.kb-topology.yaml.bak`、`.kb-topology.yaml.local`、`.kb-topology.yaml.remote`、`.kb-topology.yaml.base`。消费方 X_KB_DIR（`.tmp/.x-kb`）本已整体 ignored。
+- **自仓 gitignore**：`.gitignore` 包含 `.kb-sync/`、`.kb-topology.yaml.bak`、`.kb-topology.yaml.merge`、`.kb-topology.yaml.local`、`.kb-topology.yaml.remote`、`.kb-topology.yaml.base`。消费方 X_KB_DIR（`.tmp/.x-kb`）本已整体 ignored。
 
 ## gist 内文件名 = repo-url 派生的精简 id（`lib/repo-id.mjs`）
 gist 里那个拓扑文件**不叫**泛化的 `kb-topology.yaml`，而叫 `kb-topology.gh-<repoId>.yaml`——`gh-` 是 **provider 标签**（gist=gh，未来他家后端换前缀），`<repoId>` 是从本仓 remote URL 派生的**精简 id**。三重收益：
@@ -139,7 +140,31 @@ push 与 pull **都先抓一次远端**——动手前先比对。
 - `pull --force`：不合并，远端直接覆盖本地（丢本地改动；**保底 = `.bak`**）。
 
 ### 外挂分析（显式增强）
-`--analyze <cmd>` 隐含 `--write-conflict`：物化独立 `.local/.base/.remote` 后，把 `<local> <remote> [<base>]`（+ 环境变量 `X_KB_SYNC_TOPOLOGY/LOCAL/REMOTE/BASE`）交给外挂。默认冲突模式零落盘，因此不会产生可交给外挂的兄弟文件。若工作文件已含 marker，报告直接解析当前文件，sidecar 只用于诊断，不重新合并覆盖当前行号与内容。
+`--analyze <cmd>` 隐含 `--write-conflict`。与 `--write-conflict`（直接写 `.kb-topology.yaml`）不同，`--analyze` 使用 **`.merge` 文件模式**：带冲突标记的合并结果写入 `.kb-topology.yaml.merge`，真实拓扑文件在解决完成前**不被触碰**。物化 `.local/.base/.remote` 后，外部工具对此 `.merge` 文件读写。工具退出后检查 `.merge` 状态：
+
+| `.merge` 状态 | 含义 | 插件动作 | 退出码 |
+|---|---|---|---|
+| 哈希未变 | 用户取消 | 删所有侧车，拓扑文件未碰过 | `0` |
+| 无冲突标记 | 完全解决 | 交换 `.merge`→`.kb-topology.yaml`，删侧车 | `0` |
+| 仍有标记 | 部分解决 | 保留 `.merge`，提示继续 | `3` |
+
+**命令解析**（`lib/materialize.mjs` `runAnalyzeCmd`）：`<cmd>` 字符串按空白拆分为词组，首词为 `command`、剩余为 `cmdArgs`，最终 `spawn(command, [...cmdArgs, local, remote, base?, mergeFile])`。`mergeFile` 固定为第 4 位置参（即 `.kb-topology.yaml.merge`），外部工具写回解决结果至此文件。注意三种调用模式：
+
+| 模式 | 命令 | 位置参个数 | 效果 |
+|---|---|---|---|
+| 只读查看 | `code --wait --diff` | 2 | 左右双栏，不能编辑 |
+| 行内按钮 | `code --wait` | 0（`--analyze` 仍会追加 4 参，工具忽略多余参） | 标记上方点「采纳当前/传入/两方」 |
+| 三栏编辑器 | `code --wait --merge` | 4 | 左/中/右三栏，可保存回写 mergeFile |
+
+环境变量新增 `X_KB_SYNC_MERGE`（指向 `.merge` 文件），原有 `X_KB_SYNC_TOPOLOGY`/`X_KB_SYNC_LOCAL`/`X_KB_SYNC_REMOTE`/`X_KB_SYNC_BASE` 不变。
+
+**Windows 兼容**：`spawn` 设 `shell: process.platform === 'win32'`，确保 `.cmd` 批处理文件经 `cmd.exe` 正确解析。`code` 不需要 `.cmd` 后缀。
+
+**existing-conflict 拦截**：同时检查 `.kb-topology.yaml`（`--write-conflict` 模式）和 `.kb-topology.yaml.merge`（`--analyze` 模式）的冲突标记。有残留标记时返回 `existing-conflict` 或 `existing-partial`，不重复调用外挂。
+
+**Windows 兼容**：`spawn` 设 `shell: process.platform === 'win32'`，确保 `.cmd` 批处理文件经 `cmd.exe` 正确解析。`code` 不需要 `.cmd` 后缀。
+
+**existing-conflict 拦截**：若工作文件已含 marker（来自前次 `--write-conflict`），`existingConflictResult` 在 `handleMergeConflict` 之前提前返回，不会再次调用外挂。用户需先解完冲突或清理 sidecar 后再重试。
 
 ## push 流程
 1. `locate` 拓扑；不存在 → 错误退出。读本地算 L，读 `state`（gist_id/base_hash/remote_filename/repo_id）。

@@ -58,7 +58,23 @@ push/pull 动手前都先抓一次远端，用**三方**（base=上次同步一�
 
 `--write-conflict`：显式进入 Git 式工作区冲突模式。冲突发生时备份并改写本地拓扑，同时物化 `.local` / `.base` / `.remote`；默认不启用，且不能与 `--force` 同时使用。
 
-`--analyze <cmd>`：隐含 `--write-conflict`，把三方文件路径传给外部合并工具：spawn `<cmd> <local> <remote> [<base>]`，并设置 `X_KB_SYNC_TOPOLOGY`/`X_KB_SYNC_LOCAL`/`X_KB_SYNC_REMOTE`/`X_KB_SYNC_BASE`。
+`--analyze <cmd>`：隐含 `--write-conflict`。与 `--write-conflict`（直接写 `.kb-topology.yaml`）不同，`--analyze` 将带冲突标记的结果写入 **`.kb-topology.yaml.merge`（简写 `.merge`）**，真实拓扑文件在解决完成前保持不变。物化 `.local`/`.base`/`.remote` 证据文件后，把路径传给外部合并工具。**`<cmd>` 字符串的首词为可执行文件，后续为自身参数**。插件固定追加 **4 个位置参数**：`<local> <remote> [<base>] [<mergeFile>]`，`<mergeFile>` 即 `.kb-topology.yaml.merge`。工具退出后检查 `.merge` 文件状态：
+
+VS Code 三种玩法通过 `<cmd>` 参数切换：
+- `--analyze "code --wait --diff"` → **只读查看**（双栏 diff，不能解决）
+- `--analyze "code --wait"` → **行内按钮**（标记上方点「采纳当前/传入/两方」）
+- `--analyze "code --wait --merge"` → **三栏编辑器**（左/中/右面板，Accept Combination 等）
+
+`.merge` 结果判断：
+- 未修改 → 取消，清理侧车，`exit 0`
+- 无标记 → 已解决，交换到 `.kb-topology.yaml`，`exit 0`
+- 仍有标记 → 部分解决，保留 `exit 3`
+
+示例：
+- `--analyze "code --wait --diff"` → `code --wait --diff <local> <remote>`（只用前 2 参，**只读查看**）
+- `--analyze "code --wait --merge"` → `code --wait --merge <local> <remote> <base> <mergeFile>`（4 参全用，**可解决并写回**）
+
+设置环境变量 `X_KB_SYNC_TOPOLOGY`/`X_KB_SYNC_MERGE`/`X_KB_SYNC_LOCAL`/`X_KB_SYNC_REMOTE`/`X_KB_SYNC_BASE`。Windows 上自动走 `cmd.exe`（`shell: true`），无需加 `.cmd` 后缀。
 
 上述两个冲突参数仅适用于 `push` / `pull`；用于其他子命令会以退出码 `2` 拒绝。
 

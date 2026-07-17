@@ -60,7 +60,106 @@ push/pull 动手前都会先抓一次远端内容，和「上次成功同步时�
 2. **`--force` 硬覆盖**：不合并，直接拿你这一侧的版本覆盖对方。
    - `push --force`：本地覆盖远端，丢弃远端改动。保底：gist 自带版本历史，网页上能翻回上一版。
    - `pull --force`：远端覆盖本地，丢弃本地改动。保底：`.kb-topology.yaml.bak`。
-3. **`--analyze <cmd>`：交给外部合并工具**。冲突发生时，插件会把三方内容物化成可见的兄弟文件——`.kb-topology.yaml.base`（共同祖先，若有缓存）、本地 `.kb-topology.yaml`（含标记）、`.kb-topology.yaml.remote`——然后 spawn `<cmd> <local> <remote> [<base>]`（同时设了环境变量 `X_KB_SYNC_TOPOLOGY`/`X_KB_SYNC_LOCAL`/`X_KB_SYNC_REMOTE`/`X_KB_SYNC_BASE`），把差异交给你偏好的三方合并/diff 工具去处理。这条路和 git 标记正交——不传 `--analyze` 时，标记已经写进本地了，`--analyze` 只是额外多一份物化文件供工具读取。
+3. **`--analyze <cmd>`：交给外部合并工具**。冲突发生时，插件把三方证据物化为 `.local`/`.base`/`.remote` 兄弟文件，再将带冲突标记的结果写入 **`.kb-topology.yaml.merge`**——这是整个架构的 **中间分歧文件（`.merge` 文件）**：合并工具的所有读写都发生在这个 `.merge` 文件上，`.kb-topology.yaml`（真实拓扑）在解决完成前**不会被触碰**。
+
+   **文件的职责分工**：
+
+   ```
+   .kb-topology.yaml         ← 真相源，解决完成前保持不变（永远不会被标记污染）
+   .kb-topology.yaml.merge   ← `.merge`：包含 `<<<<<<<` 标记，外部工具对此文件读写
+   .kb-topology.yaml.local   ← 证据：你的版本
+   .kb-topology.yaml.base    ← 证据：共同祖先（若有缓存）
+   .kb-topology.yaml.remote  ← 证据：远端版本
+   ```
+
+   **`--diff` vs `--merge` 的关键区别**：VS Code 的 `--diff` 和 `--merge` 是两种完全不同的能力，`--analyze` 通过 `<cmd>` 里选的子命令来决定用哪种：
+
+   | 子命令 | 位置参数个数 | 行为 | 能否解决冲突并回写 |
+   |---|---|---|---|
+   | `code --diff <f1> <f2>` | 2 个 | 只读对比两文件，左右分栏查看差异 | ❌ 不能编辑，不能保存 |
+   | `code --merge <local> <remote> <base> <result>` | 4 个 | 三方合并编辑器，左/中/右三栏，有按钮「采纳当前」「采纳传入」「采纳两方」 | ✅ 解决后保存，结果直接写回 `<result>` 文件 |
+
+   **命令解析规则**：`<cmd>` 字符串的首词为可执行文件，后续空格分隔的词为前置参数。插件固定追加 **4 个位置参数**：`<local> <remote> [<base>] [<result>]`，其中 `<result>` 是合并结果写回的目标路径（即 `.kb-topology.yaml` 本身）。工具只需取自己需要的那几个参数即可——`code --diff` 只用前 2 个（只读查看），`code --merge` 用全 4 个（可写回）。
+
+   例如：
+
+   ```
+   --analyze "code --wait --diff"
+       → 实际执行: code --wait --diff <local> <remote>  (忽略后 2 参，只读)
+
+   --analyze "code --wait --merge"
+       → 实际执行: code --wait --merge <local> <remote> <base> <result>
+         (4 参全用，打开合并编辑器，保存后写回 <result>)
+   ```
+
+   **环境变量**（位置参之外的第二重寻址）：
+
+   | 变量 | 值 |
+   |---|---|
+   | `X_KB_SYNC_TOPOLOGY` | 真实拓扑文件路径（`.kb-topology.yaml`，不被修改） |
+   | `X_KB_SYNC_MERGE` | `.merge` 文件路径（`.kb-topology.yaml.merge`，工具写回的落点） |
+   | `X_KB_SYNC_LOCAL` | 本地版本文件路径 |
+   | `X_KB_SYNC_REMOTE` | 远端版本文件路径 |
+   | `X_KB_SYNC_BASE` | 三方共同祖先路径（可能为空） |
+
+   **Windows 兼容**：自动走 `cmd.exe`（`shell: true`），`code` 无须加 `.cmd` 后缀。
+
+   **三种结果**：工具退出后，插件检查 `.merge` 文件的状态来决定下一步：
+
+   | 用户行为 | `.merge` 哈希 | `.merge` 有无标记 | 插件处理 | 退出码 |
+   |---|---|---|---|---|
+   | 直接关掉，没动过 | 没变 | — | 删所有侧车文件，`.kb-topology.yaml` 未被触碰 | `0` |
+   | 全部解决并保存 | 变了 | 无 | 交换 `.merge` → 真实拓扑，清理侧车 | `0` |
+   | 部分解决（仍有标记） | 变了 | 还有 | 保留 `.merge` 文件供下次继续 | `3` |
+
+   **常见用法**：VS Code 三种冲突界面，通过 `--analyze` 的参数值切换：
+
+   ```bash
+   # ── 模式 1：只读查看差异 ──
+   x-kb sync pull --analyze "code --wait --diff"
+      # 左右双栏对比，不能编辑，不能解决
+
+   # ── 模式 2：行内按钮解决 ──
+   x-kb sync pull --analyze "code --wait"
+      # 普通编辑器，每段 <</>> 标记上方有「采纳当前」「采纳传入」「采纳两方」链接
+
+   # ── 模式 3：三栏编辑器解决（推荐）──
+   x-kb sync pull --analyze "code --wait --merge"
+      # 左 Incoming / 中 Result(可编辑) / 右 Current
+      # 每处冲突支持 Accept Combination（智能合并）、Ignore 等
+      # 右上角「Complete Merge」一键收尾
+   ```
+
+   其他外部工具同理：
+
+   ```bash
+   x-kb sync pull --analyze "meld"        # Meld 图形合并
+   x-kb sync push --analyze "kdiff3"      # KDiff3
+   x-kb sync pull --analyze "./my-merge.sh"  # 自定义脚本
+   ```
+
+   **解决后的完整工作流**（以 `code --merge` 为例）：
+
+   ```
+   x-kb sync pull --analyze "code --wait --merge"
+       ↓  VS Code 弹出三方合并编辑器
+       ↓  左边＝你的版本(LOCAL)  右边＝远端版本(REMOTE)  中间＝`.merge`
+       ↓  每处冲突点按钮「采纳当前」「采纳传入」「采纳两方」
+       ↓  全部解决后保存 (Ctrl+S)
+       ↓  关闭 VS Code
+       ↓  检测到 `.merge` 文件变干净 → 交换到 .kb-topology.yaml，清理侧车
+       ↓  退出码 0，完成
+
+   # 第 2 步：推进同步状态
+   x-kb sync pull    # 判为 local-ahead → 快进
+   x-kb sync push    # 推上远端
+   ```
+
+   **`--analyze` 与 `--write-conflict` 的关系**：两者都隐含物化侧车文件，但分歧落点不同：
+   - `--write-conflict`（单独用）：marker 直接写入 `.kb-topology.yaml`，手工编辑
+   - `--analyze`：marker 写入 `.kb-topology.yaml.merge`，真实拓扑文件不被污染
+   - 如果本地已残留未解决的 `.merge` 或标记文件，插件会提前拦截报
+     `existing-conflict`/`existing-partial`，需要先清理或继续解决
 
 ## 退出码
 

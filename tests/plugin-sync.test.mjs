@@ -522,17 +522,44 @@ test('existing conflict：以当前工作文件的 marker 与行号为真相，�
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
-test('runAnalyzeCmd：spawn 收到位置参 <local> <remote> [<base>] + 环境变量', () => {
+test('runAnalyzeCmd：有 base → 4 位置参 <local> <remote> <base> <mergeFile> + 环境变量', () => {
   let seen = null;
   const files = { local: '/L', remote: '/R', base: '/B' };
-  runAnalyzeCmd('mytool', { topoPath: '/T', files, spawn: (cmd, args, opts) => { seen = { cmd, args, opts }; return { status: 0 }; } });
+  runAnalyzeCmd('mytool', { topoPath: '/T', files, mergeFile: '/M', spawn: (cmd, args, opts) => { seen = { cmd, args, opts }; return { status: 0 }; } });
   assert.equal(seen.cmd, 'mytool');
-  assert.deepEqual(seen.args, ['/L', '/R', '/B']);
+  assert.deepEqual(seen.args, ['/L', '/R', '/B', '/M'], '应有 4 位置参：local remote base mergeFile');
   assert.equal(seen.opts.env.X_KB_SYNC_LOCAL, '/L');
   assert.equal(seen.opts.env.X_KB_SYNC_REMOTE, '/R');
   assert.equal(seen.opts.env.X_KB_SYNC_BASE, '/B');
+  assert.equal(seen.opts.env.X_KB_SYNC_MERGE, '/M');
   assert.equal(seen.opts.env.X_KB_SYNC_TOPOLOGY, '/T');
   assert.equal(seen.opts.stdio, 'inherit');
+});
+
+test('runAnalyzeCmd：无 base → 自动创建空 .base.empty 占位，保证 4 参', () => {
+  let seen = null;
+  let written = null;
+  let removed = null;
+  const files = { local: '/L', remote: '/R', base: null };
+  const fakeWrite = (p) => { written = p; };
+  const fakeRm = (p) => { removed = p; };
+  runAnalyzeCmd('mytool', {
+    topoPath: '/T', files, mergeFile: '/M',
+    spawn: (cmd, args, opts) => { seen = { cmd, args, opts }; return { status: 0 }; },
+    writeFile: fakeWrite, rmFile: fakeRm,
+  });
+  assert.ok(written, '无 base 时应写一个空占位文件');
+  assert.match(written, /\.base\.empty$/);
+  assert.deepEqual(seen.args, ['/L', '/R', written, '/M'], '占位文件应在第 3 参，mergeFile 在第 4 参');
+  assert.equal(removed, written, 'spawn 结束后应清理占位文件');
+});
+
+test('runAnalyzeCmd：cmdArgs 拆分 — "code --wait --merge" → cmdArgs=[--wait,--merge] 前置', () => {
+  let seen = null;
+  const files = { local: '/L', remote: '/R', base: '/B' };
+  runAnalyzeCmd('code --wait --merge', { topoPath: '/T', files, mergeFile: '/M', spawn: (cmd, args) => { seen = { cmd, args }; return { status: 0 }; } });
+  assert.equal(seen.cmd, 'code');
+  assert.deepEqual(seen.args, ['--wait', '--merge', '/L', '/R', '/B', '/M'], 'cmdArgs 应前置，位置参在后');
 });
 
 test('merge：注入 runGit → 断言 git merge-file -p -L 三标签 的 args，clean=status0', () => {

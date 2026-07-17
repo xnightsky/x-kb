@@ -29,6 +29,7 @@ data/
 
 # ============ x-kb-sync 工作文件（机器态 + 冲突物化 + 备份） ============
 .kb-sync/
+.kb-topology.yaml.merge
 .kb-topology.yaml.bak
 .kb-topology.yaml.local
 .kb-topology.yaml.remote
