@@ -1,6 +1,6 @@
 ---
 title: Kimi Code extension adapter —— x-kb 宿主扩展接入第三个 harness（设计文档）
-status: building（选项一·首批两件套：UserPromptSubmit bootstrap 注入 + PreToolUse flow 硬闸；路由债/催办延后）
+status: building（选项一·两件套：UserPromptSubmit bootstrap + PreToolUse flow 硬闸[已修桶对齐]；路由债/催办撤回，见 §五-补 flow 桶隔离限制）
 date: 2026-07-17
 ---
 
@@ -151,9 +151,26 @@ topology 建/校验步骤与现有一致（kimi 也需要 per-repo `.kb-topology
 
 - **路由债/staleness 注入**：Kimi `Stop` 无 transcript → volume 信号缺源。留作增量：写「Kimi 会话档 volume 读取器」
   （从 `session_id` 定位 `~/.kimi-code/sessions/<workspace>/session_<id>`，摸清落盘格式、增量量体量），再复用 `evaluateKbDebt`。
-- **flow 停滞催办**：虽只依赖 flow 实例 mtime（不需 transcript），但 Kimi 注入需在 `Stop` **阻断续跑**才能送达，语义比 Claude 的
-  additionalContext 激进；暂随债一起延后，或后续改挂 `UserPromptSubmit`（非阻断）。
-- **skills 打包 / slash commands / sessionStart.skill**：本批不碰（kb-* skills 走既有 setup-skills）。
+- **flow 停滞催办**：~~曾评为"性价比最高"~~——**撤回**。它扫 flow 实例桶找停滞，但见下「flow 桶隔离限制」：Kimi 只能落
+  `default` 桶（跨会话跨仓共享），催办无法过滤出「本会话/本仓」的实例，会对别的仓/会话的 flow 误报。除非用户手动
+  `KB_FLOW_SESSION=xxx kimi` 隔离,否则 default-on 即噪声 → **暂不做**（不是难，是当前 Kimi 机制下做不对）。
+- **skills 打包 / slash commands / sessionStart.skill**：本批不碰（kb-* 领域 skill 经 `resolved_path` 就地消费、不装宿主；入口 skill 走 `setup-skills -a agents`，`~/.agents/skills` 即 Kimi 扫描目录）。
+
+## 五-补、flow 桶隔离限制（gate 修订 · 2026-07-17，deepwiki 校验）
+
+**背景 bug**：首版 adapter 在 hook spawn CLI 时合成 `KB_FLOW_SESSION=kimi-<sid>`，让 `attention --status` 读 `kimi-<sid>` 桶。
+但 x-kb CLI 的 flow 桶键 = `KB_FLOW_SESSION || CLAUDE_CODE_SESSION_ID || 'default'`（`cli/domain/kb-flow.mjs:56`），而
+**Kimi 的 Bash 工具不给命令注入任何 session id**（deepwiki 实证），故模型跑的 `x-kb flow start/next` 落 **`default` 桶**。
+两边错位 → `attention` 的 `mine` 过滤（`kimi-<sid>` 桶）恒空 → **flow 硬闸永不 fire**（真机 demo：buggy 读 kimi-abc→menu、fixed 读 default→nudge）。
+
+**修复**：hook spawn CLI **继承 `process.env`、绝不合成 `KB_FLOW_SESSION`**（= 模型 bash 同款），两边同算 `sessionKey` → 读同一 `default` 桶。
+
+**根因限制（无法在 x-kb 侧根治）**：Kimi hook 进程外，**不能给模型将来的 bash 设 env**（不像 pi 进程内可注 env）；且 Kimi
+**无通用 `[env]` 配置向 tool/hook 注入变量**（deepwiki：env 仅来自启动 kimi 的 shell）。故 Kimi 上：
+- flow 状态**只落 `default` 桶**，**无自动 per-session/per-仓隔离**；并发 Kimi 会话、裸 CLI、多仓共享同一 `default` 桶。
+- **gate**：可用（`--on <name>` 按实例名精确匹配，contamination 需另一上下文在 default 里有同名 gated 实例，较窄）；已修桶对齐。
+- **停滞催办**：扫全桶 → 必然含外来实例、无从过滤 → 故 §五 暂不做。
+- 想要隔离：用户手动 `KB_FLOW_SESSION=<每仓唯一> kimi` 启动（文档化建议）。
 
 ## 六、测试计划（仿仓内既有 *.test.mjs 纯逻辑 + 进程级）
 

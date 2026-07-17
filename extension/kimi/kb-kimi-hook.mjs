@@ -78,8 +78,8 @@ function handleUserPromptSubmit(payload) {
   // 无论本次是否真注入，都标记「已尝试」：per-user 全局插件在任意项目只探一次 CLI，避免每回合 spawn。
   writeState(stateFile, { bootstrapped: true });
 
-  const core = runKbCliJson(payload.cwd, ['skills', 'get', 'core', '--json'], payload.session_id, 'UserPromptSubmit');
-  const menu = runKbCliJson(payload.cwd, ['scenarios', '--json'], payload.session_id, 'UserPromptSubmit');
+  const core = runKbCliJson(payload.cwd, ['skills', 'get', 'core', '--json'], 'UserPromptSubmit');
+  const menu = runKbCliJson(payload.cwd, ['scenarios', '--json'], 'UserPromptSubmit');
   const message = buildBootstrapMessage({ core, menu });
   if (message) {
     process.stdout.write(message); // Kimi 把 UserPromptSubmit hook 的 stdout 追加进上下文（外层包 <hook_result>）
@@ -97,7 +97,7 @@ function handleUserPromptSubmit(payload) {
  */
 function handlePreToolUse(payload) {
   if (payload.tool_name !== 'Bash' || !isFlowNextCommand(payload.tool_input?.command)) return done();
-  const attention = runKbCliJson(payload.cwd, ['attention', '--status', '--json'], payload.session_id, 'PreToolUse');
+  const attention = runKbCliJson(payload.cwd, ['attention', '--status', '--json'], 'PreToolUse');
   const decision = buildPreToolDecision(payload, attention);
   if (decision) {
     process.stdout.write(JSON.stringify(decision)); // Kimi 读 hookSpecificOutput.permissionDecision==='deny' 阻断该工具
@@ -122,17 +122,24 @@ function readStdinJson() {
  * spawn 带 X_KB_SOURCE=hook / X_KB_EVENT=UserPromptSubmit，供 recall-trace 记被动归因（与 claude/pi 对齐）。
  * 任何失败/异常 → null（调用方降级为不注入，永不破环）。
  *
+ * flow 桶对齐（关键）：**绝不**在此合成 `KB_FLOW_SESSION`。x-kb CLI 的 flow 桶键 =
+ * `KB_FLOW_SESSION || CLAUDE_CODE_SESSION_ID || 'default'`（cli/domain/kb-flow.mjs）。Kimi 的 Bash 工具
+ * 不给命令注入任何 session id（deepwiki 实证），故模型跑的 `x-kb flow start/next` 落 `default` 桶；
+ * 而 Kimi hook 进程外、无法给模型将来的 bash 设 env（不像 pi 进程内可注 env）。若这里合成 `kimi-<sid>`，
+ * hook 的 `attention --status` 会读 `kimi-<sid>` 桶（恒空）→ 与模型的 `default` 桶错位 → **硬闸永不 fire**。
+ * 解法：继承 process.env（= 模型 bash 同款）→ 两边同算 sessionKey → 读同一桶。代价：Kimi 无 per-session/仓
+ * flow 隔离（default 桶跨会话跨仓共享，Kimi 无 env 注入配置可解，见设计文档）；想隔离须手动 `KB_FLOW_SESSION=xxx kimi`。
+ *
  * @param {string|undefined} cwd - hook payload 里的会话项目目录（**非** process.cwd，后者是插件根）。
  * @param {string[]} args - CLI 参数。
- * @param {string|undefined} sessionId - Kimi 会话 id（定位对应 flow 实例）。
  * @param {string} event - 本次 hook 事件名（落 X_KB_EVENT 归因）。
  * @returns {unknown|null}
  */
-function runKbCliJson(cwd, args, sessionId, event) {
+function runKbCliJson(cwd, args, event) {
   try {
     const base = cwd || process.cwd();
+    // env 继承 process.env（含模型 bash 同款 KB_FLOW_SESSION，通常未设→default 桶）；只加归因标记，**不碰 KB_FLOW_SESSION**。
     const env = { ...process.env, X_KB_SOURCE: 'hook', X_KB_EVENT: event || '' };
-    if (sessionId) env.KB_FLOW_SESSION = env.KB_FLOW_SESSION || `kimi-${sessionId}`;
     const override = process.env.KB_CLI_PATH;
     if (override) {
       if (!existsSync(override)) return null;

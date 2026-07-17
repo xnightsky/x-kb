@@ -14,7 +14,7 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,6 +27,7 @@ const workDir = mkdtempSync(join(tmpdir(), 'kbkimi-hook-'));
 const stateDir = join(workDir, 'state');
 const fakeCli = join(workDir, 'fake-kb-cli.mjs');
 writeFileSync(fakeCli, `
+import { writeFileSync as _wf } from 'node:fs';
 const command = process.argv[2];
 if (command === 'scenarios') {
   if (process.env.FAKE_SCENARIOS_FAIL === '1') process.exit(1);
@@ -38,6 +39,8 @@ if (command === 'scenarios') {
   if (process.env.FAKE_CORE_FAIL === '1') process.exit(1);
   console.log(JSON.stringify({ id: 'core', description: 'CLI usage', body: '# 怎么用 x-kb\\n\\nCLI 当前权威协议。' }));
 } else if (command === 'attention') {
+  // 桶对齐探针：记下本次收到的 KB_FLOW_SESSION（证明 hook 继承而非合成 kimi-<sid>）
+  if (process.env.FLOW_SESSION_SINK) _wf(process.env.FLOW_SESSION_SINK, process.env.KB_FLOW_SESSION || '<unset>');
   const mode = process.env.FAKE_ATTENTION_MODE || 'menu';
   if (mode === 'gate') console.log(JSON.stringify({ mode: 'gate', instance: 'main', node: 'health-check', passed: false }));
   else console.log(JSON.stringify({ mode: 'menu', menu: [] }));
@@ -117,6 +120,26 @@ try {
     '', '非 Bash 工具留白',
   );
   ok('PreToolUse 硬闸仅拦未过闸 flow next');
+} catch (e) { bad('pre tool gate', e); }
+
+// 5b. 桶对齐回归：hook 给 attention 的 KB_FLOW_SESSION 必须**继承** ambient（= 模型 bash 同款桶），
+//     绝不合成 kimi-<sid>——否则读 kimi-<sid> 空桶、硬闸永不 fire（原 bug；stub 曾掩盖，故此处专测）。
+try {
+  const sink = join(workDir, 'flow-session-sink.txt');
+  // ① ambient 设了 KB_FLOW_SESSION=my-bucket → hook 应原样继承传给 attention
+  pre('x-kb flow next --on main', { FAKE_ATTENTION_MODE: 'gate', FLOW_SESSION_SINK: sink, KB_FLOW_SESSION: 'my-bucket' });
+  assert.equal(readFileSync(sink, 'utf-8'), 'my-bucket', 'hook 继承 ambient KB_FLOW_SESSION（不覆盖）');
+  // ② ambient 未设 KB_FLOW_SESSION → attention 收到 <unset>（落 default 桶，= 模型 flow 所在），绝不是 kimi-<sid>
+  const env2 = { FAKE_ATTENTION_MODE: 'gate', FLOW_SESSION_SINK: sink };
+  const clean = { ...process.env }; delete clean.KB_FLOW_SESSION;
+  execFileSync(process.execPath, [hook], {
+    input: JSON.stringify({ cwd: repoRoot, hook_event_name: 'PreToolUse', session_id: 'sess-x', tool_name: 'Bash', tool_input: { command: 'x-kb flow next --on main' } }),
+    encoding: 'utf-8', env: { ...clean, KB_CLI_PATH: fakeCli, KB_KIMI_DIR: stateDir, ...env2 },
+  });
+  const got = readFileSync(sink, 'utf-8');
+  assert.equal(got, '<unset>', '未设时不合成 → 落 default 桶（与模型 bash 一致）');
+  assert.doesNotMatch(got, /kimi-/, '绝不合成 kimi-<sid>（原 bug 回归守卫）');
+  ok('flow 桶对齐：attention 继承 ambient KB_FLOW_SESSION，不合成 kimi-<sid>');
 } catch (e) { bad('pre tool gate', e); }
 
 // 6. 坏/空 stdin、未知事件 → 留白、exit 0
