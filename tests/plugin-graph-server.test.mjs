@@ -20,6 +20,8 @@ const test = async (n, fn) => {
 
 const listen = (server) =>
   new Promise((r) => server.listen(0, '127.0.0.1', () => r(server.address().port)));
+// server.close 回调就绪后再返回——否则 process.exit 撞上正在关闭的句柄，Windows 触发 libuv 断言。
+const close = (server) => new Promise((r) => server.close(() => r()));
 
 await test('server：GET /api/topology → 200 + projection + model（真载本仓）', async () => {
   const server = createGraphServer({ cwd: kbRoot, inspect: inspectTopology });
@@ -30,7 +32,7 @@ await test('server：GET /api/topology → 200 + projection + model（真载本�
     const body = await res.json();
     assert.ok(Array.isArray(body.projection.machines) && body.projection.machines.length >= 1);
     assert.ok(Array.isArray(body.model.nodes) && body.model.nodes.length >= 1);
-  } finally { server.close(); }
+  } finally { await close(server); }
 });
 
 await test('server：GET / → 200 HTML 外壳', async () => {
@@ -41,7 +43,7 @@ await test('server：GET / → 200 HTML 外壳', async () => {
     assert.equal(res.status, 200);
     assert.match(res.headers.get('content-type') || '', /html/);
     assert.match(await res.text(), /<div id="graph"|x-kb/i);
-  } finally { server.close(); }
+  } finally { await close(server); }
 });
 
 await test('server：/api/topology 每请求重读（注入变化 inspect → 结果变化）', async () => {
@@ -56,7 +58,7 @@ await test('server：/api/topology 每请求重读（注入变化 inspect → �
     const a = await (await fetch(`http://127.0.0.1:${port}/api/topology`)).json();
     const b = await (await fetch(`http://127.0.0.1:${port}/api/topology`)).json();
     assert.notEqual(a.projection.machines[0].id, b.projection.machines[0].id); // 每请求重算
-  } finally { server.close(); }
+  } finally { await close(server); }
 });
 
 await test('server：未知路径 → 404', async () => {
@@ -64,8 +66,10 @@ await test('server：未知路径 → 404', async () => {
   const port = await listen(server);
   try {
     assert.equal((await fetch(`http://127.0.0.1:${port}/nope`)).status, 404);
-  } finally { server.close(); }
+  } finally { await close(server); }
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);
-process.exit(fail ? 1 : 0);
+// 不用 process.exit()：fetch(undici) 连接池句柄仍在关闭途中，Windows 下直接 exit 会触发 libuv 断言；
+// 置 exitCode 让事件循环自然排空（keep-alive 几秒后自回收）。
+process.exitCode = fail ? 1 : 0;
