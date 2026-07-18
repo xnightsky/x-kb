@@ -13,3 +13,13 @@ superpowers 各 skill 默认把产物写到 `docs/superpowers/specs|plans/`。**
 
 - 命名沿用既有约定 `YYYY-MM-DD-<topic>.md`：不加 `-design` / `-plan` 后缀，不加 `x-kb-` 前缀（仓库本身即 x-kb）。
 - **不要**新建 `docs/superpowers/` 命名空间。`.superpowers/` 已在 `.gitignore`（工具运行态，不提交）。
+
+## TDD 适用边界重定向
+
+`superpowers:test-driven-development` 只约束会改变可执行行为的代码实现与缺陷修复。以下纯文档工作不走 TDD，不得为了满足 TDD 仪式先造文档契约测试：
+
+- 编写或完善调研报告、分析报告、复盘、原理说明；
+- 整理文档目录、专题索引、案例索引和阅读路径；
+- 只修改 Markdown 正文、链接、图表、frontmatter 或其他文档元数据。
+
+若同一任务同时新增脚本、CLI、hook、解析器、校验器或其他可执行机制，则仅该代码部分仍按 TDD 执行；文档内容本身直接按“证据核验 → 写作 → 链接/元数据/仓库检查”流程验收。
