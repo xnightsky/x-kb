@@ -444,6 +444,70 @@ codex plugin remove kb@x-kb
 10. 可选真机验收从隔离 `CODEX_HOME` 的已安装 plugin 加载 hooks，留存 `/hooks` 人工信任证据，并且不使用 trust bypass。
 11. 文档不再把 Codex 归类为 x-kb CLI-only 宿主。
 
+## 2026-07-20 增补：无运行时 topology 时全局插件完全静默
+
+Codex plugin 是用户级安装，但 x-kb 的知识配置仍属于各仓。因而全局 plugin 只能在当前仓明确维护了有效、启用中的运行时 topology 时生效，不能因为安装在用户级就把别的仓拉进 x-kb。
+
+```text
+Codex hook event
+      │
+      ▼
+解析输入 → 事件/continuation 短路 → 严格定位 Git 根
+      │
+      ▼
+定位仓根内实际运行时 .kb-topology.yaml
+      │
+      ▼
+无副作用 __runtime-probe 私有握手（单一 deadline 内）
+      │
+      ├─ 缺失 / 无效 / cli.enable:false
+      │      └─ 立即 exit 0：零 stdout、零 delegate、零持久 debt/flow/log I/O
+      │
+      └─ 有效且启用
+             └─ 既有 SessionStart / PreToolUse / Stop 链路
+```
+
+### 方案选择
+
+| 方案 | 优点 | 问题 | 结论 |
+|---|---|---|---|
+| wrapper 只检查 `.kb-topology.yaml` 是否存在 | 快、改动小 | 无效或 `cli.enable:false` 仍会进入 Stop 状态机 | 不采用 |
+| wrapper 先定位运行时文件，再调用 CLI 私有 `__runtime-probe` 握手；delegate 使用严格运行时解析 | 复用 CLI schema/extends 真相源；probe 不写 sync；旧 CLI 无副作用失败关闭；缺失、无效、禁用均静默 | 每个 hook 多一个短进程 | **采用** |
+| 全局删除 CLI 的 example fallback | 所有调用天然严格 | 会改变开发、演示和其他宿主的既有行为，范围过大 | 不采用 |
+
+### 判定协议
+
+1. wrapper 先完成 JSON、事件白名单与 `stop_hook_active` 短路，再处理 topology。未知事件、continuation、坏 `cwd` 和非 Git 目录不启动 preflight。
+2. wrapper 从 `payload.cwd` 向上找到真实 `.git` 标记，得到当前宿主仓根；找不到时静默。不能采用 `findRepoRoot()` 的“找不到就回退起点”语义。
+3. Codex 的 `X_KB_DIR` 只接受仓根内路径：其 `.kb-topology.yaml` 存在时优先；否则检查仓根 `.kb-topology.yaml`。选出最终候选后，统一比较 `realpath(repoRoot)` 与 `realpath(candidate)` 的路径 segment，拒绝仓外路径、根 topology 的 symlink/junction 逃逸和 sibling-prefix 伪命中。
+4. `.kb-topology.example.yaml` 永远不能激活 Codex hooks。它只是模板，不是“本仓已接入”的证据。
+5. 找到运行时文件后，wrapper 用与 delegate 相同的 CLI 解析优先级执行私有 `__runtime-probe`。新 CLI 返回带固定协议版本的 `{protocol,ok,enabled,path}`，不写 sync marker、不写 trace，也不进入外部插件分发。wrapper 只接受协议、`ok:true`、`enabled:true` 与 canonical path 全部匹配。
+6. 私有动词故意包含下划线且不进入公开 help：旧 CLI 不认识它，而外部子命令命名规则也拒绝它，因此版本偏差只会无副作用非零退出。wrapper 对缺协议或旧输出一律静默，不得回退 `validate`。
+7. wrapper 给 preflight 与 delegate 固定传入该 topology 所在目录，并置严格运行时解析标记。即使文件在 preflight 后被删除，后续 CLI 也只能报告运行时文件缺失，不能竞态回退 example。
+8. preflight 成功是本 hook 事件的授权线性化点：该时刻存在一份有效且启用的运行时 topology，随后本事件允许进入既有链路。文件在之后删除或替换不撤销已经开始的事件，但严格解析保证后续 CLI 不会改读 example；下一事件会重新 preflight。
+9. CLI 严格解析标记只由调用方上下文启用；普通人工 CLI 仍保留现有 `.kb-topology.example.yaml` fallback，不改变其他宿主和开发流程。
+10. wrapper 以宿主 20 秒上限为外边界，内部使用不超过 18 秒的单一 deadline。preflight 先取得有界子预算，delegate 只能使用剩余时间；任一阶段挂起或超时都静默结束，不能把两个独立 timeout 串成超过宿主上限。
+
+具体例子：
+
+- 仓库只有 `.kb-topology.example.yaml`：三个 Codex 事件全部静默。
+- 仓库有畸形 `.kb-topology.yaml`：validate 失败，三个事件全部静默。
+- 仓库 topology 为 `cli.enable:false`：validate 成功但 `enabled:false`，三个事件全部静默。
+- 进程继承了指向另一个仓的绝对 `X_KB_DIR`：该路径不在当前仓根内，不能激活 hooks。
+- 未接入仓库遇到共享 `default` flow 桶中其他仓的 sync marker、gate 或停滞实例：仍在任何 debt/flow 状态读取前短路，不产生 continuation。
+- preflight 通过后 topology 被删除：本事件已经授权，可继续；后续 CLI 严格报告运行时文件缺失而不回退 example，下一事件重新判定为静默。
+
+### 验收增量
+
+12. 缺失、example-only、畸形或 `cli.enable:false` 的运行时 topology 均使三事件静默。
+13. 静默必须发生在债务路径派生、delegate spawn、flow 读取和日志写入之前；允许的 preflight 只有 topology/CLI 只读与子进程生命周期，不得改 sync marker、trace 或调用外部子命令。
+14. 负例 fixture 预埋共享 `default` flow 残留，仍不得 deny、continuation 或创建 debt 文件。
+15. 有效且启用的运行时 topology 保持现有 bootstrap、gate 与 Stop 行为。
+16. 仓外 `X_KB_DIR`、根 topology symlink 逃逸、sibling-prefix、非 Git cwd、旧 CLI、preflight hang 和 delegate hang 均有确定性静默回归；总耗时受单一 deadline 约束。
+17. preflight→delegate 删除竞态按授权线性化点验收，且严格模式不得回退 example。
+
+测试矩阵至少覆盖 `SessionStart / PreToolUse / Stop` × `missing / example-only / invalid / disabled`，并对 fake delegate 启动哨兵、`.sync` 内容和 mtime、预埋 gate/stalled flow、debt/log 目录做前后快照。路径另覆盖仓内相对／绝对 `X_KB_DIR`、仓外绝对路径、缺失覆盖、根 topology symlink 逃逸、sibling-prefix 和非 Git cwd；兼容性覆盖旧 CLI 不写 marker 且不分发外部插件；超时另覆盖 preflight hang 与 delegate hang。
+
 ## 已知基线与剩余风险
 
 ### 已知基线
@@ -479,6 +543,7 @@ codex plugin remove kb@x-kb
 | 2026-07-19 | 不写消费仓 `.codex/hooks.json`；dev 联调用隔离 `CODEX_HOME`。 |
 | 2026-07-19 | Codex delegate 的 flow session 使用与 CLI 相同的 `KB_FLOW_SESSION || CLAUDE_CODE_SESSION_ID || default`；债务状态继续使用原始 Codex session，避免 gate 桶错位。 |
 | 2026-07-19 | 不借功能任务修改无关 Windows `HOME` 测试基线。 |
+| 2026-07-20 | Codex wrapper 以真实运行时 topology 为激活闸门；example、缺失、无效和禁用均完全静默。 |
 
 ## 官方事实来源
 
