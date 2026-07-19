@@ -948,6 +948,30 @@ test('Codex broadcast：每 worktree 保留 topology/validate，但用户级 add
   }
 });
 
+test('Codex broadcast plugin add 非零：主 checkout 失败即中止，非主不重复调用且无成功提示', () => {
+  const root = mkdtempSync(join(tmpdir(), 'kb-codex-broadcast-failure-'));
+  const { main, linked } = createGitWorktreeFamily(root);
+  const { binDir, marker } = createFakeCodex(root);
+  const mainDisplay = main.replaceAll('\\', '/');
+  const linkedDisplay = linked.replaceAll('\\', '/');
+  try {
+    const r = spawnSync(process.execPath, [script, main, '--host', 'codex', '--broadcast'], {
+      encoding: 'utf-8',
+      env: fakeCodexEnv(binDir, marker, { FAKE_CODEX_MARKETPLACE_EXIT: '7', FAKE_CODEX_ADD_EXIT: '9' }),
+    });
+    assert.equal(r.status, 1, r.stdout);
+    assert.deepEqual(readFakeCodexCalls(marker), [
+      ['plugin', 'marketplace', 'add', join(XKB_HOME, 'extension')],
+      ['plugin', 'add', 'kb@x-kb'],
+    ], '主 checkout marketplace add 良性失败后 plugin add 失败；非主 worktree 零 Codex 调用');
+    assert.ok(r.stdout.includes(`codex plugin add kb@x-kb   (cwd: ${mainDisplay})`), 'plugin add 只在主 checkout');
+    assert.ok(!r.stdout.includes(`codex plugin add kb@x-kb   (cwd: ${linkedDisplay})`), '非主 worktree 不得重复 plugin add');
+    assert.ok(!r.stdout.includes(CODEX_INSTALL_SUCCESS), '失败路径不得打印精确安装成功提示');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // ---- 真写 topology：隔离 temp 仓，走完整 topology + validate ----
 test('真跑 --host none：创建 topology（extends ${X_KB_HOME}）并通过 validate', () => {
   const dir = mkdtempSync(join(tmpdir(), 'kb-setup-real-'));
