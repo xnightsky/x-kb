@@ -162,6 +162,8 @@ Claude Code 的现有 adapter 在需要提醒时输出 `hookSpecificOutput.addit
 
 Codex 会把 `reason` 自动创建成新的 continuation prompt。该 `block` 不表示本回合失败，而是要求模型再执行一个有界回合。
 
+现有 Claude adapter 为了保持 Claude Code 的默认体验，只在 `KB_DEBT_EMIT=1` 时输出路由债，停滞实例提醒则始终启用。Codex 的原生适配目标明确包含两类提醒，因此 wrapper 只在委托 `Stop` 时给子进程注入 `KB_DEBT_EMIT=1`；这不是用户配置面，而是 Codex adapter 的固定宿主策略。`SessionStart` 与 `PreToolUse` 不注入该变量。这样既复用同一套债务计算，也不会把 Claude Code 的默认行为一并改变。
+
 转换规则：
 
 | 输入状态 | wrapper 输出 | 结果 |
@@ -208,7 +210,7 @@ flow 状态继续按 Codex `session_id` 通过 `KB_FLOW_SESSION` 定位：
 - 子 adapter 的 stderr 只在 `KB_DEBT_DEBUG` 开启时转发到 wrapper stderr。
 - 任何诊断都不得写入 stdout。
 - `codex/hooks/hooks.json` timeout 设为 20 秒，覆盖 `SessionStart` 两次 CLI 查询与 wrapper 进程开销。
-- 继续沿用现有 `MAX_INJECT_CHARS=8000` 裁剪；Codex 当前对单条模型可见 hook 输出限制约 2,500 token，超限时宿主仍会保存全文并给模型预览。
+- 继续沿用现有 `MAX_INJECT_CHARS=9000` 裁剪；Codex 当前对单条模型可见 hook 输出限制约 2,500 token，超限时宿主仍会保存全文并给模型预览。
 
 ## Plugin 打包
 
@@ -327,7 +329,8 @@ Codex 没有 Claude Code 的 `--plugin-dir`。`--dev --host codex` 不触碰真�
 - SessionStart bootstrap 到达 stdout。
 - PreToolUse 只阻断未过闸的标准 flow next。
 - Stop 无提醒留白。
-- Stop 有提醒只输出一次 continuation。
+- Stop 达到路由债阈值时输出一次 continuation，证明 wrapper 的 Stop 委托固定启用 `KB_DEBT_EMIT=1`。
+- Stop 有停滞实例提醒时只输出一次 continuation。
 - continuation Stop 不推进状态 tick。
 - stdout/stderr 隔离和超时降级。
 - Codex hooks manifest 只注册三项事件，并指向 Codex wrapper。
@@ -375,17 +378,19 @@ codex plugin remove kb@x-kb
 - 卸载后 plugin 不再出现在已安装列表。
 - 不读取或写入真实 `CODEX_HOME`。
 
-### 可选 token 真机回放
+### 可选 token 真机回放与人工信任验收
 
 新增 `integration-tests/codex-hooks.token.ittest.mjs`，不纳入 `pnpm run check`：
 
-- 在临时 git 仓库放项目级 hooks manifest，命令指向 worktree 的 Codex wrapper。
-- 用真实 Codex 认证上下文运行 `codex exec --dangerously-bypass-hook-trust`。
+- 在临时且已创建的 `CODEX_HOME` 中从本 worktree marketplace 安装 `kb@x-kb`，测试不得创建项目级 hooks manifest，也不得直接指向 worktree wrapper。
+- 测试启动前，由操作者用同一 `CODEX_HOME` 进入交互 Codex，运行 `/hooks` 审查并信任 `kb` 的三项 hooks；验收记录至少包含时间、`CODEX_HOME`、已安装 plugin id、`codex plugin list` 输出和 `/hooks` 已信任确认。
+- token 测试先断言 hooks 命令解析到该 `CODEX_HOME` 的已安装 plugin cache，而不是 worktree 源目录。
+- 用同一 `CODEX_HOME` 和真实认证上下文运行普通 `codex exec`，不得使用 `--dangerously-bypass-hook-trust`。
 - 验证 `SessionStart` bootstrap 真进入模型。
 - 构造未过 hook gate 的 flow，验证标准 `flow next` 真被 deny。
 - 构造 Stop 提醒，验证只 continuation 一次。
 
-认证、配额或产品策略不可用时报告环境缺口，不把“未运行”包装成通过。
+`/hooks` 是交互式信任边界，不能由安装器代替用户点击，也不伪造成全自动测试。自动化测试若找不到同一隔离 home 的已安装 plugin 或人工信任证据，必须 skip 并说明前置条件；认证、配额或产品策略不可用时同样报告环境缺口，不把“未运行”包装成通过。
 
 ## 文档更新
 
@@ -403,13 +408,14 @@ codex plugin remove kb@x-kb
 1. 新 Codex plugin manifest 与 hooks manifest 可被 Codex CLI 从本地 marketplace 发现并安装。
 2. `SessionStart` 完整 bootstrap、menu-only 降级和全失败留白均有进程测试。
 3. `PreToolUse(Bash)` 复用现有 gate，未过闸 deny、已通过或无关命令留白。
-4. `Stop` 有提醒时只 continuation 一次；`stop_hook_active=true` 不再委托。
+4. `Stop` 固定启用路由债输出；路由债或停滞实例达到提醒条件时只 continuation 一次，`stop_hook_active=true` 不再委托。
 5. Codex 债务状态默认与 Claude 隔离，显式环境 seam 仍优先。
 6. 安装前明确提示用户级 scope 与 `/hooks` 信任要求；安装后再次提示验证动作。
 7. 安装器支持 `codex|all`、refresh、uninstall、broadcast、dry-run，并诚实处理 scope/dev 差异。
 8. 所有新增确定性测试进入 `pnpm run check`。
 9. Codex CLI 在隔离 `CODEX_HOME` 中完成 add/list/remove 闭环。
-10. 文档不再把 Codex 归类为 x-kb CLI-only 宿主。
+10. 可选真机验收从隔离 `CODEX_HOME` 的已安装 plugin 加载 hooks，留存 `/hooks` 人工信任证据，并且不使用 trust bypass。
+11. 文档不再把 Codex 归类为 x-kb CLI-only 宿主。
 
 ## 已知基线与剩余风险
 
@@ -429,7 +435,7 @@ codex plugin remove kb@x-kb
 | `Stop` continuation 循环 | `stop_hook_active` 在 wrapper 最外层短路 |
 | wrapper 多一层 Node 子进程 | 20 秒 hook timeout；异常/超时静默放行；确定性进程测试 |
 | Codex plugin 只有用户级 scope | 安装前后双提示；scope 不透传 |
-| hooks 安装后未自动信任 | 安装后明确要求 `/hooks` 审查；真机测试使用隔离配置 |
+| hooks 安装后未自动信任 | 安装后明确要求 `/hooks` 审查；真机测试使用隔离配置、已安装 plugin 和人工信任证据，不使用 trust bypass |
 | plugin cache 未刷新 | refresh 使用 remove/add，并比较 cache 内容 |
 | transcript 格式不是稳定接口 | 只按行计字节，不解析 Codex transcript schema；缺 transcript 时零增量 |
 | token 真机回放受认证/配额限制 | 与无 token 确定性验收分离，诚实报告未验证项 |
