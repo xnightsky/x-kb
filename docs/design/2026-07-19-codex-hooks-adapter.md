@@ -94,7 +94,10 @@ codex/kb-codex-hook.mjs
   ├─ Stop + stop_hook_active=true ───────────────► 留白、exit 0
   │
   └─ 其他受支持事件
-       │ 同一份 stdin + 继承环境
+       │ clone payload：
+       │   debt session = 原始 Codex session_id
+       │   delegate session_id = ambient KB_FLOW_SESSION || "default"
+       │   KB_DEBT_STATE = <codex debt dir>/<debt session>.json
        ▼
      claude/kb-debt-hook.mjs
        │
@@ -191,13 +194,28 @@ Codex 会把 `reason` 自动创建成新的 continuation prompt。该 `block` �
     └── <codex-session>.json
 ```
 
-wrapper 仅在调用方没有显式设置 `KB_DEBT_STATE` 或 `KB_DEBT_DIR` 时，把 `KB_DEBT_DIR` 设为 `<tmpdir>/kb-debt/codex`。显式环境覆盖仍优先，保留测试与标定 seam。
+Codex wrapper 先保存原始 payload 的 `session_id` 作为 debt session；payload 缺失时才退到 `KB_DEBT_SESSION`，再退到 `default`。如果调用方没有显式 `KB_DEBT_STATE`，wrapper 使用显式 `KB_DEBT_DIR` 或默认 `<tmpdir>/kb-debt/codex`，按原始 debt session 生成并注入单文件 `KB_DEBT_STATE`。显式 `KB_DEBT_STATE` 仍为最高优先 seam。
 
-flow 状态继续按 Codex `session_id` 通过 `KB_FLOW_SESSION` 定位：
+### Flow 桶桥接
+
+它是什么：Codex hook 的宿主会话 ID 与模型执行的普通 CLI 命令不是同一个环境契约，wrapper 必须把 delegate 查询的 flow 桶对齐到普通 CLI。
+
+为什么这样做：x-kb CLI 当前按 `KB_FLOW_SESSION || CLAUDE_CODE_SESSION_ID || "default"` 选择 flow 桶。Codex 官方把 `session_id` 放在 hook stdin，但没有公开把同一个值注入模型 shell 的稳定环境变量。如果直接把 Codex `session_id` 交给 Claude delegate，模型运行的 `x-kb flow start/next` 默认写 `default`，delegate 却查询 `<codex-session>`，PreToolUse gate 与 Stop 停滞检查都会看错桶。
+
+对齐规则：
+
+1. wrapper 读取 ambient `KB_FLOW_SESSION`；非空则把它作为 flow session，否则使用 `default`。
+2. wrapper 浅拷贝 payload，把交给 Claude delegate 的 `session_id` 改为该 flow session。
+3. 原始 Codex `session_id` 只用于前述 `KB_DEBT_STATE` 文件名，不因 payload 改写而丢失。
+4. `stop_hook_active=true` 在任何 payload 改写和 delegate 调用前短路。
+
+默认 flow 状态：
 
 ```text
-<tmpdir>/kb-flow/<codex-session>/<instance>.json
+<tmpdir>/kb-flow/default/<instance>.json
 ```
+
+如果操作者以 `KB_FLOW_SESSION=my-bucket codex` 启动 Codex，模型 shell 与 hook wrapper 都继承该值，flow 状态改落 `<tmpdir>/kb-flow/my-bucket/`。这是与 Kimi adapter 相同的“继承 ambient、不合成宿主会话”策略；代价是未显式设置时多个 Codex 会话共享 `default` flow 桶，但 gate 至少与模型实际 CLI 状态一致。债务状态仍按原始 Codex session 隔离。
 
 ## 错误与输出协议
 
@@ -319,6 +337,7 @@ Codex 没有 Claude Code 的 `--plugin-dir`。`--dev --host codex` 不触碰真�
 新增 `tests/codex-hook-events.test.mjs`：
 
 - `stop_hook_active=true` 不委托、不输出。
+- delegate payload 默认把 `session_id` 映射为 `default`；显式 ambient `KB_FLOW_SESSION` 时映射为该值。
 - SessionStart 与 PreToolUse 输出原样透传。
 - Stop `additionalContext` 转为 `decision:block + reason`。
 - 空输出、坏 JSON、未知形态留白。
@@ -327,11 +346,13 @@ Codex 没有 Claude Code 的 `--plugin-dir`。`--dev --host codex` 不触碰真�
 
 - 坏 stdin、未知事件和 delegate 不可用恒零退出。
 - SessionStart bootstrap 到达 stdout。
-- PreToolUse 只阻断未过闸的标准 flow next。
+- PreToolUse 默认读取 `default` flow 桶，只阻断其中未过闸的标准 flow next。
+- 显式 `KB_FLOW_SESSION` 时模型 CLI 与 hook delegate 读取同一命名桶。
 - Stop 无提醒留白。
 - Stop 达到路由债阈值时输出一次 continuation，证明 wrapper 的 Stop 委托固定启用 `KB_DEBT_EMIT=1`。
 - Stop 有停滞实例提醒时只输出一次 continuation。
 - continuation Stop 不推进状态 tick。
+- 两个不同 Codex `session_id` 委托到同一 flow 桶时，债务状态文件仍按原始 session 分离。
 - stdout/stderr 隔离和超时降级。
 - Codex hooks manifest 只注册三项事件，并指向 Codex wrapper。
 
@@ -409,7 +430,7 @@ codex plugin remove kb@x-kb
 2. `SessionStart` 完整 bootstrap、menu-only 降级和全失败留白均有进程测试。
 3. `PreToolUse(Bash)` 复用现有 gate，未过闸 deny、已通过或无关命令留白。
 4. `Stop` 固定启用路由债输出；路由债或停滞实例达到提醒条件时只 continuation 一次，`stop_hook_active=true` 不再委托。
-5. Codex 债务状态默认与 Claude 隔离，显式环境 seam 仍优先。
+5. Codex flow gate/停滞检查与模型 CLI 默认同读 `default` 桶，显式 `KB_FLOW_SESSION` 时同读指定桶；债务状态仍按原始 Codex session 与 Claude 隔离。
 6. 安装前明确提示用户级 scope 与 `/hooks` 信任要求；安装后再次提示验证动作。
 7. 安装器支持 `codex|all`、refresh、uninstall、broadcast、dry-run，并诚实处理 scope/dev 差异。
 8. 所有新增确定性测试进入 `pnpm run check`。
@@ -433,6 +454,8 @@ codex plugin remove kb@x-kb
 | 风险 | 缓解 |
 |---|---|
 | `Stop` continuation 循环 | `stop_hook_active` 在 wrapper 最外层短路 |
+| Codex hook session 与模型 CLI flow 桶错位 | wrapper 只把 delegate payload 的 session 映射为 ambient `KB_FLOW_SESSION` 或 `default`，原始 session 继续钉债务状态 |
+| 多个 Codex 会话默认共享 `default` flow 桶 | 与模型 CLI 的真实默认行为保持一致；需要隔离时以 `KB_FLOW_SESSION=<bucket>` 启动 Codex |
 | wrapper 多一层 Node 子进程 | 20 秒 hook timeout；异常/超时静默放行；确定性进程测试 |
 | Codex plugin 只有用户级 scope | 安装前后双提示；scope 不透传 |
 | hooks 安装后未自动信任 | 安装后明确要求 `/hooks` 审查；真机测试使用隔离配置、已安装 plugin 和人工信任证据，不使用 trust bypass |
@@ -448,6 +471,7 @@ codex plugin remove kb@x-kb
 | 2026-07-19 | Codex `Stop` 使用 `decision:block + reason`，以 `stop_hook_active` 保证最多 continuation 一次。 |
 | 2026-07-19 | Codex plugin 诚实标为用户级；安装前后均提示 `/hooks` 信任要求，不增加交互确认。 |
 | 2026-07-19 | 不写消费仓 `.codex/hooks.json`；dev 联调用隔离 `CODEX_HOME`。 |
+| 2026-07-19 | Codex delegate 的 flow session 使用 ambient `KB_FLOW_SESSION` 或 `default`；债务状态继续使用原始 Codex session，避免 gate 桶错位。 |
 | 2026-07-19 | 不借功能任务修改无关 Windows `HOME` 测试基线。 |
 
 ## 官方事实来源
