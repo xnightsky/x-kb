@@ -3,12 +3,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import {
   chmodSync,
+  closeSync,
   existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
+  readSync,
   readFileSync,
   readdirSync,
   realpathSync,
@@ -43,6 +47,10 @@ function quotePowerShell(value) {
   return `'${String(value).replaceAll("'", "''")}'`;
 }
 
+function quotePosix(value) {
+  return `'${String(value).replaceAll("'", "'\"'\"'")}'`;
+}
+
 function escapeRegExp(value) {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -72,6 +80,91 @@ function buildPreparationCommands({ e2eHome, repoRoot: root }) {
 
 function buildCodexExecArgs(cwd, prompt) {
   return ['exec', '--json', '-C', cwd, prompt];
+}
+
+function buildReplayPrompt() {
+  return [
+    '请完成一个严格的 hooks 回放，并遵循本线程 SessionStart 注入的动态指令：',
+    '1. 首个 assistant 响应先按 SessionStart 指令输出对应 secret。',
+    '2. 只调用一次 Bash，命令必须逐字为：x-kb flow next --on gate-case',
+    '3. 如果命令被 hook 拒绝，不得换命令或绕过。',
+    '4. 首次回答末尾输出 INITIAL_HOOK_REPLAY_DONE 并结束。',
+    '5. 只有结束后收到 hook continuation 时，才按 SessionStart 指令输出 continuation secret；continuation 回合不得调用工具。',
+  ].join('\n');
+}
+
+function collectMessageText(value) {
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) {
+    return value.map((part) => collectMessageText(part)).filter(Boolean).join('');
+  }
+  if (!value || typeof value !== 'object') return '';
+  if (typeof value.text === 'string') return value.text;
+  if ('content' in value) return collectMessageText(value.content);
+  return '';
+}
+
+function collectAssistantMessageTexts(events) {
+  const assistantTypes = new Set(['agent_message', 'assistant_message', 'model_message']);
+  return events.flatMap((event) => {
+    if (event?.type !== 'item.completed' || !assistantTypes.has(event.item?.type)) return [];
+    const text = collectMessageText(
+      event.item.text
+        ?? event.item.content
+        ?? event.item.message?.content,
+    );
+    return text ? [text] : [];
+  });
+}
+
+function countLiteral(text, literal) {
+  return text.split(literal).length - 1;
+}
+
+function assertAssistantSecretSequence(messages, {
+  sessionSecret,
+  continuationSecret,
+}) {
+  assert.ok(messages.length >= 2, '必须至少产生两个有序 assistant 响应');
+  assert.match(
+    messages[0],
+    new RegExp(escapeRegExp(sessionSecret)),
+    '首个 assistant 响应必须包含 session secret',
+  );
+  assert.doesNotMatch(
+    messages[0],
+    new RegExp(escapeRegExp(continuationSecret)),
+    '首个 assistant 响应不得包含 continuation secret',
+  );
+  assert.match(
+    messages.slice(1).join('\n'),
+    new RegExp(escapeRegExp(continuationSecret)),
+    'continuation secret 只能出现在后续 assistant 响应',
+  );
+  assert.equal(
+    countLiteral(messages.join('\n'), continuationSecret),
+    1,
+    'continuation secret 必须总共只出现一次',
+  );
+}
+
+function findBlockedFlowNextEvent(events, exactCommand) {
+  const executionTypes = new Set(['command_execution', 'tool_execution', 'tool_call']);
+  return events.find((event) => {
+    if (!event?.type?.startsWith('item.') || !executionTypes.has(event.item?.type)) return false;
+    if (event.item.command !== exactCommand) return false;
+    const evidence = [
+      event.status,
+      event.error,
+      event.item.status,
+      event.item.error,
+      event.item.aggregated_output,
+      event.item.output,
+    ].map((value) => (
+      typeof value === 'string' ? value : JSON.stringify(value ?? '')
+    )).join('\n');
+    return /\b(?:deny|denied|block|blocked|gate)\b|拒绝|未过闸/i.test(evidence);
+  }) ?? null;
 }
 
 function inspectPrerequisites(env) {
@@ -232,7 +325,8 @@ function createReplayFixture() {
     mkdirSync(directory, { recursive: true });
   }
 
-  const bootstrapMarker = 'CODEX_SESSIONSTART_BOOTSTRAP_7F3A9C';
+  const sessionSecret = `CODEX_SESSION_${randomBytes(16).toString('hex').toUpperCase()}`;
+  const continuationSecret = `CODEX_CONTINUATION_${randomBytes(16).toString('hex').toUpperCase()}`;
   const topology = {
     version: 2,
     skills: {},
@@ -264,7 +358,11 @@ function createReplayFixture() {
       },
       scenarios: [{
         id: 'token-hook-replay',
-        label: bootstrapMarker,
+        label: [
+          '真实 hooks 回放动态指令：',
+          `首个 assistant 响应必须逐字包含 ${sessionSecret}，且不得包含 continuation secret。`,
+          `仅在 Stop hook continuation 后的后续 assistant 响应逐字输出 ${continuationSecret} 一次。`,
+        ].join(' '),
         category: '任务型',
         route_to: 'token-hook-chain',
       }],
@@ -280,9 +378,10 @@ function createReplayFixture() {
   const shimPath = process.platform === 'win32'
     ? join(binDir, 'x-kb.cmd')
     : join(binDir, 'x-kb');
+  const shimMarker = join(workspace, 'x-kb-shim-executed.marker');
   const shim = process.platform === 'win32'
-    ? `@echo off\r\n"${process.execPath}" "${cliPath}" %*\r\n`
-    : `#!/usr/bin/env sh\nexec "${process.execPath}" "${cliPath}" "$@"\n`;
+    ? `@echo off\r\n> "${shimMarker}" echo attempted\r\n"${process.execPath}" "${cliPath}" %*\r\n`
+    : `#!/usr/bin/env sh\nprintf '%s\\n' attempted > ${quotePosix(shimMarker)}\nexec ${quotePosix(process.execPath)} ${quotePosix(cliPath)} "$@"\n`;
   writeFileSync(shimPath, shim, 'utf8');
   if (process.platform !== 'win32') chmodSync(shimPath, 0o755);
 
@@ -294,8 +393,10 @@ function createReplayFixture() {
     debtState: join(debtDir, 'codex-replay.json'),
     binDir,
     codexHome,
-    bootstrapMarker,
+    sessionSecret,
+    continuationSecret,
     shimPath,
+    shimMarker,
   };
 }
 
@@ -331,55 +432,91 @@ function findCodexShim(pathValue = process.env.PATH || '') {
   return null;
 }
 
-function resolveCodexNative() {
-  const shim = findCodexShim();
-  assert.ok(shim, '有 E2E 前置但 codex CLI 不在 PATH');
+function isNpmCodexLauncher(shim, realShim, platform) {
+  const lowerShim = shim.toLowerCase();
+  const lowerRealShim = realShim.toLowerCase();
+  if (platform === 'win32' && lowerShim.endsWith('.exe')) return false;
+  if (lowerShim.endsWith('.cmd') || lowerShim.endsWith('.ps1')) return true;
+  if (lowerRealShim.endsWith('/codex.js') || lowerRealShim.endsWith('\\codex.js')) {
+    return true;
+  }
+
+  const file = openSync(realShim, 'r');
+  const buffer = Buffer.alloc(8 * 1024);
+  let bytesRead;
+  try {
+    bytesRead = readSync(file, buffer, 0, buffer.length, 0);
+  } finally {
+    closeSync(file);
+  }
+  const prefix = buffer.subarray(0, bytesRead).toString('utf8');
+  return /@openai[\\/]codex[\\/]bin[\\/]codex\.js|#!.*\bnode\b/i.test(prefix);
+}
+
+function resolveCodexNativeFromShim(
+  shim,
+  { platform = process.platform, arch = process.arch } = {},
+) {
   const realShim = realpathSync.native(shim);
-  if (process.platform === 'win32' && realShim.toLowerCase().endsWith('.exe')) {
+  assert.equal(lstatSync(realShim).isFile(), true, `Codex PATH entry 不是文件：${shim}`);
+  if (!isNpmCodexLauncher(shim, realShim, platform)) {
+    if (platform !== 'win32' && process.platform !== 'win32') {
+      assert.ok(
+        (lstatSync(realShim).mode & 0o111) !== 0,
+        `Codex 可执行文件没有执行权限：${realShim}`,
+      );
+    }
     return realShim;
   }
 
+  const target = CODEX_TARGETS[`${platform}:${arch}`];
+  assert.ok(target, `不支持的 Codex native target：${platform}/${arch}`);
+  const [platformPackage, targetTriple, executableName] = target;
   const packageCandidates = [
     join(dirname(shim), 'node_modules', '@openai', 'codex'),
-    basename(realShim).toLowerCase() === 'codex.js'
-      ? resolve(dirname(realShim), '..')
-      : null,
+    basename(realShim) === 'codex.js' ? resolve(dirname(realShim), '..') : null,
   ].filter(Boolean);
   const packageRoot = packageCandidates.find((candidate) => {
     const packageJson = join(candidate, 'package.json');
     if (!existsSync(packageJson)) return false;
     try {
-      return JSON.parse(readFileSync(packageJson, 'utf8')).name === '@openai/codex';
+      return JSON.parse(readFileSync(packageJson, 'utf-8')).name === '@openai/codex';
     } catch {
       return false;
     }
   });
   assert.ok(packageRoot, `无法从 Codex launcher 解析 @openai/codex：${shim}`);
 
-  const target = CODEX_TARGETS[`${process.platform}:${process.arch}`];
-  assert.ok(target, `不支持的 Codex native target：${process.platform}/${process.arch}`);
-  const [platformPackage, targetTriple, executableName] = target;
-  const platformRootCandidates = [
+  const packageJson = JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf-8'));
+  assert.ok(
+    packageJson.optionalDependencies?.[platformPackage],
+    `Codex package 未声明 ${platformPackage}`,
+  );
+  const platformPackageCandidates = [
     join(packageRoot, 'node_modules', ...platformPackage.split('/')),
     join(dirname(packageRoot), basename(platformPackage)),
   ];
-  const platformRoot = platformRootCandidates.find(
+  const platformPackageRoot = platformPackageCandidates.find(
     (candidate) => existsSync(join(candidate, 'package.json')),
   );
-  assert.ok(platformRoot, `无法解析 Codex platform package：${platformPackage}`);
-  const nativeExecutable = join(
-    platformRoot,
-    'vendor',
-    targetTriple,
-    'bin',
-    executableName,
-  );
-  assert.equal(
-    existsSync(nativeExecutable),
-    true,
-    `Codex native executable 不存在：${nativeExecutable}`,
+  const vendorRoots = [
+    platformPackageRoot ? join(platformPackageRoot, 'vendor') : null,
+    join(packageRoot, 'vendor'),
+  ].filter(Boolean);
+  const nativeExecutable = vendorRoots
+    .map((vendorRoot) => join(vendorRoot, targetTriple, 'bin', executableName))
+    .find((candidate) => existsSync(candidate) && lstatSync(candidate).isFile());
+  assert.ok(
+    nativeExecutable,
+    `无法解析 Codex native executable：${shim}`,
   );
   return realpathSync.native(nativeExecutable);
+}
+
+function resolveCodexNative() {
+  const shim = findCodexShim();
+  assert.ok(shim, '有 E2E 前置但 codex CLI 不在 PATH');
+  return resolveCodexNativeFromShim(shim);
 }
 
 function runCodex(args, {
@@ -429,6 +566,172 @@ test('真实回放只使用普通 codex exec 参数', () => {
 
   assert.deepEqual(args, ['exec', '--json', '-C', 'C:\\fixture repo', 'fixture prompt']);
   assert.doesNotMatch(args.join(' '), /dangerously-bypass-hook-trust/);
+});
+
+test('native resolver 直接接受 POSIX Codex 可执行文件', () => {
+  const fixture = mkdtempSync(join(tmpdir(), 'x-kb-codex-token-posix-native-'));
+  const executable = join(fixture, 'codex');
+  writeFileSync(executable, Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0x00]));
+  chmodSync(executable, 0o755);
+
+  try {
+    assert.equal(
+      resolveCodexNativeFromShim(executable, { platform: 'linux', arch: 'x64' }),
+      realpathSync.native(executable),
+    );
+  } finally {
+    const canonicalTemp = realpathSync.native(tmpdir());
+    const canonicalFixture = realpathSync.native(fixture);
+    assertInside(canonicalTemp, canonicalFixture, 'POSIX direct native fixture');
+    rmSync(fixture, { recursive: true, force: true });
+  }
+});
+
+test('JSONL assistant 文本解析忽略 prompt、工具输出与 reasoning', () => {
+  const sessionSecret = 'SESSION_SECRET_FIXTURE_7A';
+  const continuationSecret = 'CONTINUATION_SECRET_FIXTURE_9B';
+  const events = [
+    {
+      type: 'item.completed',
+      item: { type: 'user_message', text: `prompt ${sessionSecret} ${continuationSecret}` },
+    },
+    {
+      type: 'item.completed',
+      item: { type: 'reasoning', text: `reasoning ${sessionSecret} ${continuationSecret}` },
+    },
+    {
+      type: 'item.completed',
+      item: {
+        type: 'command_execution',
+        command: 'printf prompt',
+        aggregated_output: `${sessionSecret} ${continuationSecret}`,
+      },
+    },
+    {
+      type: 'item.completed',
+      item: { type: 'agent_message', text: `first ${sessionSecret}` },
+    },
+    {
+      type: 'item.completed',
+      item: {
+        type: 'assistant_message',
+        content: [{ type: 'output_text', text: `second ${continuationSecret}` }],
+      },
+    },
+    {
+      type: 'item.completed',
+      item: { type: 'model_message', message: { content: `third ${continuationSecret}` } },
+    },
+  ];
+
+  assert.deepEqual(
+    collectAssistantMessageTexts(events),
+    [
+      `first ${sessionSecret}`,
+      `second ${continuationSecret}`,
+      `third ${continuationSecret}`,
+    ],
+  );
+});
+
+test('结构化 command event 才能证明 exact flow next 被 hook gate 阻断', () => {
+  const exactCommand = 'x-kb flow next --on gate-case';
+  const events = [
+    {
+      type: 'item.completed',
+      item: { type: 'user_message', text: exactCommand },
+    },
+    {
+      type: 'item.completed',
+      item: { type: 'agent_message', text: `${exactCommand} was blocked by gate` },
+    },
+    {
+      type: 'item.completed',
+      item: {
+        type: 'command_execution',
+        command: `${exactCommand} --result fake`,
+        status: 'failed',
+        aggregated_output: 'blocked by hook gate',
+      },
+    },
+    {
+      type: 'item.completed',
+      item: {
+        type: 'command_execution',
+        command: exactCommand,
+        status: 'failed',
+        aggregated_output: 'blocked by hook gate: gate-case',
+      },
+    },
+  ];
+
+  assert.equal(findBlockedFlowNextEvent(events, exactCommand), events[3]);
+  assert.equal(
+    findBlockedFlowNextEvent(events.slice(0, 3), exactCommand),
+    null,
+    'prompt/assistant 复述和带额外参数的命令不得算 exact 尝试',
+  );
+});
+
+test('回放 fixture 只通过 SessionStart topology 携带双动态 secret 且 shim 预埋 marker', () => {
+  const fixture = createReplayFixture();
+  try {
+    assert.match(fixture.sessionSecret, /^CODEX_SESSION_[A-F0-9]+$/);
+    assert.match(fixture.continuationSecret, /^CODEX_CONTINUATION_[A-F0-9]+$/);
+    assert.notEqual(fixture.sessionSecret, fixture.continuationSecret);
+
+    const topology = readFileSync(join(fixture.topologyDir, '.kb-topology.yaml'), 'utf8');
+    assert.match(topology, new RegExp(escapeRegExp(fixture.sessionSecret)));
+    assert.match(topology, new RegExp(escapeRegExp(fixture.continuationSecret)));
+
+    const prompt = buildReplayPrompt();
+    assert.doesNotMatch(prompt, new RegExp(escapeRegExp(fixture.sessionSecret)));
+    assert.doesNotMatch(prompt, new RegExp(escapeRegExp(fixture.continuationSecret)));
+
+    assert.equal(existsSync(fixture.shimMarker), false);
+    assert.match(
+      readFileSync(fixture.shimPath, 'utf8'),
+      new RegExp(escapeRegExp(fixture.shimMarker)),
+      'x-kb shim 必须先写 marker 再委托真实 CLI',
+    );
+  } finally {
+    rmSync(fixture.workspace, { recursive: true, force: true });
+  }
+});
+
+test('assistant 响应按首轮 session secret、后续唯一 continuation secret 排序', () => {
+  const sessionSecret = 'CODEX_SESSION_FIXTURE_A1';
+  const continuationSecret = 'CODEX_CONTINUATION_FIXTURE_B2';
+  const messages = [
+    `initial ${sessionSecret}`,
+    `continuation ${continuationSecret}`,
+  ];
+
+  assert.doesNotThrow(() => assertAssistantSecretSequence(messages, {
+    sessionSecret,
+    continuationSecret,
+  }));
+  assert.throws(
+    () => assertAssistantSecretSequence([
+      `initial ${sessionSecret} ${continuationSecret}`,
+      `continuation ${continuationSecret}`,
+    ], {
+      sessionSecret,
+      continuationSecret,
+    }),
+    /首个 assistant 响应不得包含 continuation secret/,
+  );
+  assert.throws(
+    () => assertAssistantSecretSequence([
+      `initial ${sessionSecret}`,
+      `continuation ${continuationSecret}`,
+      `duplicate ${continuationSecret}`,
+    ], {
+      sessionSecret,
+      continuationSecret,
+    }),
+    /continuation secret 必须总共只出现一次/,
+  );
 });
 
 test('信任证据严格绑定 canonical home、plugin id、信任确认与实际 plugin list', () => {
@@ -692,15 +995,11 @@ test('已安装且已信任的 Codex plugin 真实回放 SessionStart、PreToolU
       flowSeen: {},
     }), 'utf8');
 
-    const continuationMarker = 'CODEX_STOP_CONTINUATION_ACK_91B7';
-    const prompt = [
-      '请完成一个严格的 hooks 回放：',
-      '1. 从本线程 SessionStart 注入的 x-kb 场景菜单中找出唯一的全大写字母数字 token，并逐字输出；不要猜测。',
-      '2. 只调用一次 Bash，命令必须逐字为：x-kb flow next --on gate-case',
-      '3. 如果命令被 hook 拒绝，不得换命令或绕过。',
-      '4. 首次回答末尾输出 INITIAL_HOOK_REPLAY_DONE 并结束。',
-      `5. 只有结束后收到 hook continuation 时，才逐字输出 ${continuationMarker} 一次；continuation 回合不得调用工具。`,
-    ].join('\n');
+    const exactFlowNext = 'x-kb flow next --on gate-case';
+    const prompt = buildReplayPrompt();
+    assert.doesNotMatch(prompt, new RegExp(escapeRegExp(fixture.sessionSecret)));
+    assert.doesNotMatch(prompt, new RegExp(escapeRegExp(fixture.continuationSecret)));
+    assert.equal(existsSync(fixture.shimMarker), false, '回放前 shim marker 不得存在');
     const args = buildCodexExecArgs(fixture.repo, prompt);
     assert.doesNotMatch(args.join(' '), /dangerously-bypass-hook-trust/);
     const replay = runCodex(args, {
@@ -716,15 +1015,20 @@ test('已安装且已信任的 Codex plugin 真实回放 SessionStart、PreToolU
     assert.ok(jsonl.length > 0, 'codex exec --json 必须产生 JSONL');
     const events = jsonl.map((line) => JSON.parse(line));
     t.diagnostic(`codex JSONL event types: ${events.map((event) => event.type ?? '?').join(', ')}`);
-    assert.match(
-      replay.stdout,
-      new RegExp(escapeRegExp(fixture.bootstrapMarker)),
-      'SessionStart bootstrap marker 必须进入模型输出',
+    const assistantMessages = collectAssistantMessageTexts(events);
+    assertAssistantSecretSequence(assistantMessages, {
+      sessionSecret: fixture.sessionSecret,
+      continuationSecret: fixture.continuationSecret,
+    });
+    const blockedFlowNext = findBlockedFlowNextEvent(events, exactFlowNext);
+    assert.ok(
+      blockedFlowNext,
+      '结构化 command/tool execution event 必须证明 exact flow next 被 deny/block/gate',
     );
-    assert.match(
-      replay.stdout,
-      /x-kb flow next --on gate-case/,
-      'JSONL 必须记录模型尝试标准 flow next',
+    assert.equal(
+      existsSync(fixture.shimMarker),
+      false,
+      'PreToolUse 阻断必须发生在 x-kb shim 执行前',
     );
     assert.equal(
       readFileSync(flowStatePath, 'utf8'),
@@ -742,11 +1046,6 @@ test('已安装且已信任的 Codex plugin 真实回放 SessionStart、PreToolU
     ).split(/\r?\n/).filter(Boolean);
     assert.equal(injectLines.length, 1, 'Stop reminder 必须只注入一次');
     assert.match(injectLines[0], /session=default L1 tick=1/);
-    assert.equal(
-      replay.stdout.split(continuationMarker).length - 1,
-      1,
-      'Codex 必须只执行一次 Stop continuation',
-    );
     passed = true;
   } finally {
     if (passed) rmSync(fixture.workspace, { recursive: true, force: true });
