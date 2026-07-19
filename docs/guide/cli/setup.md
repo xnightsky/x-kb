@@ -1,6 +1,7 @@
 # 在你的仓库里接入 x-kb
 
-本页只做所有 AI Coding 宿主共享的接入：让目标仓能够运行 x-kb、加载运行时 topology，并通过总闸控制召回。公共步骤完成后，再选择 Claude Code、Pi 或 CLI-only 宿主指南。
+本页只做所有 AI Coding 宿主共享的接入：让目标仓能够运行 x-kb、加载运行时 topology，并通过总闸控制召回。公共步骤完成后，再选择当前宿主的专页；x-kb 已原生适配 Claude Code、Pi 与 Codex。
+尚未适配的宿主走通用 CLI-only 指南。
 
 x-kb 是上游、与消费仓无关的工具。目标仓的场景、业务节点和规则都留在目标仓自己的运行时 topology 与规则文件中。
 
@@ -10,7 +11,8 @@ x-kb 是上游、与消费仓无关的工具。目标仓的场景、业务节点
 安装 CLI → 创建运行时 topology → validate / enable → 选择宿主接入
                                                     ├─ Claude Code 插件
                                                     ├─ Pi extension
-                                                    └─ CLI-only 提示词
+                                                    ├─ Codex plugin + hooks 信任
+                                                    └─ 其他 CLI-only 提示词
 ```
 
 ## 1. 安装 CLI
@@ -80,23 +82,24 @@ x-kb skills get core
 
 分类依据是 **x-kb 是否提供已验证的原生 adapter**，不是宿主产品本身是否拥有 hooks。
 
-| 能力 | Claude Code | Pi | Codex / 其他 CLI-only 宿主 |
-|---|---|---|---|
-| x-kb 接入方式 | 项目级插件 | 项目级 extension | CLI + 用户提示词 |
-| 场景菜单 | `SessionStart` 注入一次 | 首次 `context` 注入一次 | 用户首次注入或持久规则触发 |
-| flow 物理硬闸 | `PreToolUse(Bash)` | 不支持 | 不支持 |
-| 路由债提醒 | `Stop` | `agent_end` 后在下次 `context` 注入 | 不支持 |
-| flow 停滞催办 | 支持 | 不支持 | 不支持 |
-| 宿主命令 | 当前随包仅路由状态命令 | status/on/off/trace | 直接运行 `x-kb` |
-| 触发可靠性 | 原生事件驱动 | 原生事件驱动 | 依赖提示词，可能漏跑 |
+| 能力 | Claude Code | Pi | Codex | 其他未适配宿主 |
+|---|---|---|---|---|
+| x-kb 接入方式 | 项目级插件 | 项目级 extension | **用户级** plugin | CLI + 用户提示词 |
+| 场景菜单 | `SessionStart` 注入一次 | 首次 `context` 注入一次 | `SessionStart` 注入一次 | 用户首次注入或持久规则触发 |
+| flow 物理硬闸 | `PreToolUse(Bash)` | 不支持 | `PreToolUse(Bash)` | 不支持 |
+| 路由债提醒 | `Stop` | `agent_end` 后在下次 `context` 注入 | `Stop`，必要时一次 continuation | 不支持 |
+| flow 停滞催办 | 支持 | 不支持 | 支持 | 不支持 |
+| 宿主命令 | 当前随包仅路由状态命令 | status/on/off/trace | 直接运行 `x-kb` | 直接运行 `x-kb` |
+| 启用要求 | 安装并启用插件 | 安装 extension | 安装后在 `/hooks` 审查并信任，再新开线程 | 依赖提示词，可能漏跑 |
 
 按宿主继续：
 
 - [Claude Code](setup/claude-code.md)：安装项目级插件，获得 SessionStart 菜单、flow 硬闸与 Stop 检查。
 - [Pi](setup/pi.md)：安装项目级 extension，获得 context 菜单、agent_end 路由债与交互命令。
-- [Codex 与其他 CLI-only 宿主](setup/cli-only.md)：由用户手动首次注入，或写入全局／项目提示词。
+- [Codex](setup/codex.md)：安装用户级 plugin，在 `/hooks` 审查并信任三类 hooks，然后新开线程验证。
+- [其他 CLI-only 宿主](setup/cli-only.md)：由用户手动首次注入，或写入宿主官方支持的持久提示词。
 
-同一仓只需选择当前实际使用的宿主路径。CC/Pi 已安装原生 adapter 时，不必再额外写一份主动召回提示词。
+同一仓只需选择当前实际使用的宿主路径。已安装并启用原生 adapter 时，不必再额外写一份主动召回提示词。
 
 ## 后续：配置消费方 topology
 

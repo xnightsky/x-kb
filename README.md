@@ -3,7 +3,7 @@
 项目内部知识体系:**默认入口 kb-routing**(可再入调度器) + 成员 **召回(recall)**、**计划落地(plan)**、**外部源(websearch / ext-deepwiki / ext-context7 / ext-notion)**、**文档园丁(curate)**、**诊断(doctor)**。
 成员本身是纯 Markdown 指令 skill,不含运行时代码;路由决策收口在 kb-routing(判断零读取、先宣告后带目录分发、强提示词随任何调用走、AI 可自主直调=留白),成员靠 handoff 互相交接,外部源公共协议在 `docs/external-sources-protocol.md`,路径使用默认约定值(由 `cli/lib/kb-paths.mjs` `DEFAULT_PATHS` 维护),外侧可通过显式上下文/CLI 参数覆盖。
 
-> **两层看 x-kb**:上面是**概念层**(纯 Markdown skill 族 + 路由/召回/落地语义);其下还有一层**确定性编排层**——`x-kb` CLI(入口 `cli/kb-cli.mjs`,`package.json` 声明 `bin: x-kb`)读 `.kb-topology.yaml` 把拓扑投影成场景菜单/编排链/校验/渲染;`extension/` 给 Claude Code 与 pi 注入候选场景与路由债提醒;`cli.enable` 总闸(`x-kb enable|disable`)一键开关整个 KB 路由。**分工哲学:AI 选语义,CLI 只做确定性计算。**
+> **两层看 x-kb**:上面是**概念层**(纯 Markdown skill 族 + 路由/召回/落地语义);其下还有一层**确定性编排层**——`x-kb` CLI(入口 `cli/kb-cli.mjs`,`package.json` 声明 `bin: x-kb`)读 `.kb-topology.yaml` 把拓扑投影成场景菜单/编排链/校验/渲染;`extension/` 给 Claude Code、Codex、Pi 与 Kimi Code 注入候选场景及各宿主已实现的 flow gate／路由债提醒;`cli.enable` 总闸(`x-kb enable|disable`)一键开关整个 KB 路由。**分工哲学:AI 选语义,CLI 只做确定性计算。**
 >
 > **「怎么用 CLI」的真相源不在本文**:动词全集看自说明书 `x-kb skills get core`,拓扑维护看 `x-kb skills get topology`。本 README 只给概览与概念图,动词/参数细节以那两条命令为准——避免文档动词表再度漂移。
 
@@ -65,8 +65,8 @@
                    attention(空闲→菜单 / 僵住→催办)
                       │ hook 载荷
                       ▼
-            extension(Claude Code 插件 / pi extension)
-            SessionStart·UserPromptSubmit 注场景菜单 · PreToolUse flow 硬闸 · Stop 路由债提醒
+            extension(Claude Code / Codex 插件、Pi extension、Kimi 插件)
+            SessionStart·context·UserPromptSubmit 注场景菜单 · PreToolUse flow 硬闸 · Stop 路由债提醒
 ```
 
 > **对账(单真相源保证)**:`x-kb` 的 `kb-check-topology` 把 `.kb-topology.base.yaml` ↔ 三处镜像(**本 README 场景速查表** / 成员 `SKILLS.md` 子模式 / 链谱参考文档)单向对齐;镜像只跟随真相源,不各自维护。
@@ -304,8 +304,20 @@ pnpm -F @skill/kb run test:calibration      # resync 静态重放标定 runner
 pnpm -F @skill/kb run test:debt             # 路由债判定 reducer(kb-debt-core)
 pnpm -F @skill/kb run test:hook-events      # Claude adapter 菜单/deny 决策纯函数
 pnpm -F @skill/kb run test:debt-hook        # Claude adapter(kb-debt-hook)进程级集成
+pnpm -F @skill/kb run test:codex-events     # Codex 委托、flow 桶与 Stop 输出转换纯函数
+pnpm -F @skill/kb run test:codex-hook       # Codex wrapper 进程级集成
 pnpm -F @skill/kb run test:debt-pi          # Pi adapter(extension/pi)确定性
+pnpm -F @skill/kb run test:setup-extension  # 多宿主安装/刷新/卸载确定性编排
 ```
+
+Codex 另有不纳入无 token 聚合 `check` 的真实 CLI／模型回放：
+
+```bash
+pnpm -F @skill/kb run ittest:codex-plugin       # 隔离 CODEX_HOME 的 add/list/cache/remove，无 token
+pnpm -F @skill/kb run ittest:token:codex-hooks  # 可选真模型回放；需认证与人工 /hooks 信任证据
+```
+
+Codex plugin 目前只有用户级安装语义；接入时必须先接受影响范围，安装后在 `/hooks` 审查并信任三类 hooks，再新开线程。操作指南见 [`docs/guide/cli/setup/codex.md`](docs/guide/cli/setup/codex.md)。
 
 > **红线（必须支持）**：每个 KB cli/机制必配确定性测试，且**所有测试都纳入聚合 `check`**——不留孤儿测试。新增脚本时同步加 `check:*`/`test:*` 脚本并接进 `check`。**聚合清单的真相源是 `package.json` 的 `scripts.check`**（本表照它枚举，勿在此另立一份易漂的“当前公式”），一处对账、`pnpm -F @skill/kb run check` 全绿才算自洽。
 >
@@ -402,9 +414,11 @@ x-kb/                                    # 仓库根（package.json bin: x-kb �
 │       └── kb-topology-skills.mjs                    # skills（自说明书召回）
 │
 ├── extension/                           # 宿主扩展:候选场景注入 + flow 硬闸 + 路由债提醒（见 extension/README.md）
-│   ├── core/kb-debt-core.mjs            # 两 harness 共用的「债的数学」纯函数
+│   ├── core/                             # 多 adapter 共用的菜单、gate 与「债的数学」
 │   ├── claude/                          # Claude Code adapter（项目级插件:菜单/PreToolUse/Stop）
+│   ├── codex/ + .codex-plugin/          # Codex adapter（用户级 plugin:SessionStart/PreToolUse/Stop）
 │   ├── pi/index.mjs                     # pi CLI adapter（进程内 extension）
+│   ├── kimi/ + kimi.plugin.json          # Kimi Code adapter（用户级插件）
 │   └── package.json / README.md
 │
 ├── .recall/                             # recall-eval 联动队列（跨成员路由判分，位于仓库根）
@@ -415,7 +429,7 @@ x-kb/                                    # 仓库根（package.json bin: x-kb �
 │
 ├── tests/                               # 确定性测试（全部纳入 pnpm check，不留孤儿）
 │   ├── paths / flow / topology / topology-extends / cli / boundary / calibration
-│   └── debt / hook-events / debt-hook / debt-pi
+│   └── debt / hook-events / debt-hook / codex-events / codex-hook / debt-pi / setup-extension
 │
 └── docs/                                # 模块自身文档（设计/调研/协议/CLI 指南，见 docs/README.md）
 ```
