@@ -1,6 +1,7 @@
-export function shouldDelegate(hookEventName, input = {}) {
+export function shouldDelegate(payload = {}) {
+  const hookEventName = payload.hook_event_name;
   if (hookEventName === 'SessionStart' || hookEventName === 'PreToolUse') return true;
-  if (hookEventName === 'Stop') return input.stop_hook_active !== true;
+  if (hookEventName === 'Stop') return payload.stop_hook_active !== true;
   return false;
 }
 
@@ -8,8 +9,8 @@ export function resolveFlowSession(env = {}) {
   return env.KB_FLOW_SESSION || env.CLAUDE_CODE_SESSION_ID || 'default';
 }
 
-export function buildDelegatePayload(input, flowSession) {
-  return { ...input, session_id: flowSession };
+export function buildDelegatePayload(payload, env) {
+  return { ...payload, session_id: resolveFlowSession(env) };
 }
 
 export function transformDelegateOutput(hookEventName, stdout) {

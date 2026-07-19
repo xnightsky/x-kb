@@ -14,12 +14,20 @@ const ok = (name) => { pass++; console.log(`OK   ${name}`); };
 const bad = (name, error) => { fail++; console.log(`FAIL ${name}: ${error.message}`); };
 
 try {
-  assert.equal(shouldDelegate('SessionStart'), true, 'SessionStart 委托');
-  assert.equal(shouldDelegate('PreToolUse'), true, 'PreToolUse 委托');
-  assert.equal(shouldDelegate('Stop'), true, '首次 Stop 委托');
-  assert.equal(shouldDelegate('Stop', { stop_hook_active: false }), true, '显式非活跃 Stop 委托');
-  assert.equal(shouldDelegate('Stop', { stop_hook_active: true }), false, '活跃 Stop 不重复委托');
-  assert.equal(shouldDelegate('UnknownEvent'), false, '未知事件不委托');
+  assert.equal(shouldDelegate({ hook_event_name: 'SessionStart' }), true, 'SessionStart 委托');
+  assert.equal(shouldDelegate({ hook_event_name: 'PreToolUse' }), true, 'PreToolUse 委托');
+  assert.equal(shouldDelegate({ hook_event_name: 'Stop' }), true, '首次 Stop 委托');
+  assert.equal(
+    shouldDelegate({ hook_event_name: 'Stop', stop_hook_active: false }),
+    true,
+    '显式非活跃 Stop 委托',
+  );
+  assert.equal(
+    shouldDelegate({ hook_event_name: 'Stop', stop_hook_active: true }),
+    false,
+    '活跃 Stop 不重复委托',
+  );
+  assert.equal(shouldDelegate({ hook_event_name: 'UnknownEvent' }), false, '未知事件不委托');
   ok('委托事件白名单 + Stop 防重入');
 } catch (error) { bad('shouldDelegate', error); }
 
@@ -64,7 +72,10 @@ try {
     session_id: 'codex-session',
     tool_input: nested,
   };
-  const payload = buildDelegatePayload(input, 'flow-session');
+  const payload = buildDelegatePayload(input, {
+    KB_FLOW_SESSION: 'flow-session',
+    CLAUDE_CODE_SESSION_ID: 'claude-session',
+  });
 
   assert.notEqual(payload, input, '返回新对象');
   assert.deepEqual(payload, {
