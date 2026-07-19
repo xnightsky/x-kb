@@ -10,7 +10,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,6 +20,9 @@ import {
   applyEnablement,
   bootstrapTopologyContent,
   buildPlan,
+  codexDevSteps,
+  codexWriteWarningStep,
+  detectHosts,
   devCommand,
   ensureEnablement,
   hasCommand,
@@ -87,7 +90,7 @@ test('无 X_KB_DIR → 目标仓根 .kb-topology.yaml', () => {
 });
 
 test('X_KB_DIR 相对 → 按目标仓解析；绝对 → 原样', () => {
-  assert.equal(resolveTopologyTarget('/repo', '.tmp/.x-kb'), join('/repo/.tmp/.x-kb', '.kb-topology.yaml'));
+  assert.equal(resolveTopologyTarget('/repo', '.tmp/.x-kb'), join(resolve('/repo/.tmp/.x-kb'), '.kb-topology.yaml'));
   assert.equal(resolveTopologyTarget('/repo', '/abs/x-kb'), join('/abs/x-kb', '.kb-topology.yaml'));
 });
 
@@ -142,6 +145,72 @@ test('pi scope=user：install 无 -l（全局）', () => {
   const steps = hostSteps('pi', '/opt/x-kb', '/work/target', 'user');
   assert.deepEqual(steps[0].cmd.args, ['install', join('/opt/x-kb', 'extension')]);
   assert.ok(!steps[0].cmd.args.includes('-l'), 'user 级不带 -l');
+});
+
+// ---- Codex 插件生命周期 ----
+test('parseArgs 接受 --host codex；非法宿主提示含 codex', () => {
+  assert.equal(parseArgs(['--host', 'codex']).host, 'codex');
+  assert.match(parseArgs(['--host', 'bogus']).error, /codex/);
+});
+
+test('codex 常规安装：marketplace add(allowFail) → plugin add，且不传 --scope', () => {
+  const steps = hostSteps('codex', '/opt/x-kb', '/work/target');
+  assert.deepEqual(steps[0], codexWriteWarningStep());
+  assert.deepEqual(steps[0].title.split('\n'), [
+    '⚠ Codex plugin 当前为用户级安装；--scope 对 codex 不生效。',
+    '⚠ Codex 不会自动信任新安装或已变更的 hooks。安装后请在 Codex 中运行 /hooks，审查并信任 kb hooks。',
+  ]);
+  const commands = steps.filter((step) => step.cmd);
+  assert.deepEqual(commands.map((step) => step.cmd.args), [
+    ['plugin', 'marketplace', 'add', join('/opt/x-kb', 'extension')],
+    ['plugin', 'add', 'kb@x-kb'],
+  ]);
+  assert.equal(commands[0].allowFail, true);
+  assert.notEqual(commands[1].allowFail, true);
+  assert.ok(commands.every((step) => !step.cmd.args.includes('--scope')));
+});
+
+test('codex refresh：warning → plugin remove(allowFail) → plugin add，且不传 --scope', () => {
+  const steps = hostSteps('codex', '/opt/x-kb', '/work/target', 'user', true);
+  assert.deepEqual(steps[0], codexWriteWarningStep());
+  const commands = steps.filter((step) => step.cmd);
+  assert.deepEqual(commands.map((step) => step.cmd.args), [
+    ['plugin', 'remove', 'kb@x-kb'],
+    ['plugin', 'add', 'kb@x-kb'],
+  ]);
+  assert.equal(commands[0].allowFail, true);
+  assert.notEqual(commands[1].allowFail, true);
+  assert.ok(commands.every((step) => !step.cmd.args.includes('--scope')));
+});
+
+test('codex dev：仅打印同一隔离 CODEX_HOME 的说明/命令，不借用真实 auth.json', () => {
+  const steps = codexDevSteps('/opt/x-kb');
+  assert.ok(steps.every((step) => step.kind === 'note' || step.kind === 'dev'));
+  const output = steps.map((step) => [step.title, step.cmd && renderCmd(step.cmd)].filter(Boolean).join('\n')).join('\n');
+  assert.match(output, /CODEX_HOME 必须预先存在/);
+  assert.match(output, /先创建隔离 CODEX_HOME/);
+  assert.match(output, /plugin marketplace add/);
+  assert.match(output, /plugin add kb@x-kb/);
+  assert.match(output, /codex login/);
+  assert.match(output, /\/hooks/);
+  assert.match(output, /不得复制真实 auth\.json/);
+  const commands = steps.filter((step) => step.cmd);
+  assert.equal(commands.length, 4, 'marketplace add / plugin add / login / 启动');
+  assert.ok(commands.every((step) => step.kind === 'dev'), '所有命令都只能回显，不得执行');
+  assert.ok(commands.every((step) => step.cmd.env?.CODEX_HOME === '<隔离-CODEX_HOME>'));
+});
+
+test('buildPlan dev+codex：追加 codexDevSteps，不走普通安装命令', () => {
+  const steps = buildPlan({
+    xkbHome: '/opt/x-kb',
+    targetRepo: '/work/target',
+    hosts: [{ host: 'codex', present: true }],
+    topology: { dest: '/work/target/.kb-topology.yaml', exists: true },
+    dev: true,
+  });
+  assert.ok(steps.some((step) => step.cmd?.args.includes('marketplace') && step.kind === 'dev'));
+  assert.ok(steps.some((step) => step.cmd?.args.includes('login') && step.kind === 'dev'));
+  assert.ok(!steps.some((step) => step.cmd?.bin === 'codex' && !['dev'].includes(step.kind)));
 });
 
 // ---- devCommand：会话级加载 ----
@@ -407,7 +476,7 @@ test('hostUninstallSteps pi 含 extension 路径与 scope 标志', () => {
   const steps = hostUninstallSteps('pi', '/opt/x-kb', '/work/target', 'project');
   assert.equal(steps.length, 1);
   assert.ok(steps[0].cmd.args.includes('remove'));
-  assert.ok(steps[0].cmd.args.includes('/opt/x-kb/extension'));
+  assert.ok(steps[0].cmd.args.includes(join('/opt/x-kb', 'extension')));
   assert.ok(steps[0].cmd.args.includes('-l'));
   assert.equal(steps[0].allowFail, true);
 });
@@ -415,6 +484,15 @@ test('hostUninstallSteps pi 含 extension 路径与 scope 标志', () => {
 test('hostUninstallSteps pi scope=user 不带 -l', () => {
   const steps = hostUninstallSteps('pi', '/opt/x-kb', '/work/target', 'user');
   assert.ok(!steps[0].cmd.args.includes('-l'));
+});
+
+test('hostUninstallSteps codex：warning → allowFail remove，且不传 --scope', () => {
+  const steps = hostUninstallSteps('codex', '/opt/x-kb', '/work/target');
+  assert.deepEqual(steps[0], codexWriteWarningStep());
+  const remove = steps.find((step) => step.cmd);
+  assert.deepEqual(remove.cmd.args, ['plugin', 'remove', 'kb@x-kb']);
+  assert.equal(remove.allowFail, true);
+  assert.ok(!remove.cmd.args.includes('--scope'));
 });
 
 // ---- 更新 help 包含 --uninstall ----
@@ -503,6 +581,46 @@ test('--help → exit 0，打印用法与 --refresh/--scope/--dev', () => {
   assert.match(r.stdout, /--dev/);
 });
 
+test('--help：host 含 codex，并说明用户级安装与隔离 CODEX_HOME', () => {
+  const r = spawnSync(process.execPath, [script, '--help'], { encoding: 'utf-8' });
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /all\|claude\|pi\|kimi\|codex\|none/);
+  assert.match(r.stdout, /Codex.*用户级/);
+  assert.match(r.stdout, /隔离 CODEX_HOME/);
+});
+
+test('fake PATH 仅 codex：detectHosts 与 --dry-run --host all 均原生发现 Codex', () => {
+  const fakeBin = mkdtempSync(join(tmpdir(), 'kb-codex-path-'));
+  const repo = mkdtempSync(join(tmpdir(), 'kb-codex-dry-'));
+  const oldPath = process.env.PATH;
+  try {
+    const fakeCodex = join(fakeBin, process.platform === 'win32' ? 'codex.cmd' : 'codex');
+    writeFileSync(fakeCodex, process.platform === 'win32' ? '@echo off\r\nexit /b 0\r\n' : '#!/bin/sh\nexit 0\n');
+    if (process.platform !== 'win32') chmodSync(fakeCodex, 0o755);
+
+    process.env.PATH = fakeBin;
+    const detected = detectHosts('all');
+    assert.deepEqual(detected.find((entry) => entry.host === 'codex'), { host: 'codex', present: true });
+    assert.deepEqual(detected.filter((entry) => entry.present), [{ host: 'codex', present: true }]);
+
+    const r = spawnSync(process.execPath, [script, repo, '--dry-run', '--host', 'all'], {
+      encoding: 'utf-8',
+      env: { ...cleanEnv, PATH: fakeBin },
+    });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /codex✓/);
+    assert.ok(r.stdout.includes('⚠ Codex plugin 当前为用户级安装；--scope 对 codex 不生效。'));
+    assert.ok(r.stdout.includes('⚠ Codex 不会自动信任新安装或已变更的 hooks。安装后请在 Codex 中运行 /hooks，审查并信任 kb hooks。'));
+    assert.match(r.stdout, /codex plugin marketplace add/);
+    assert.match(r.stdout, /codex plugin add kb@x-kb/);
+  } finally {
+    if (oldPath === undefined) delete process.env.PATH;
+    else process.env.PATH = oldPath;
+    rmSync(fakeBin, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
 // ---- 真写 topology：隔离 temp 仓，走完整 topology + validate ----
 test('真跑 --host none：创建 topology（extends ${X_KB_HOME}）并通过 validate', () => {
   const dir = mkdtempSync(join(tmpdir(), 'kb-setup-real-'));
@@ -558,7 +676,7 @@ test('二次运行：topology 已存在则保留不覆盖（幂等）', () => {
 // ---- kimi 宿主：纯逻辑 ----
 test('parseArgs 接受 --host kimi；非法宿主仍报错', () => {
   assert.equal(parseArgs(['--host', 'kimi']).host, 'kimi');
-  assert.match(parseArgs(['--host', 'bogus']).error, /all\|claude\|pi\|kimi\|none/);
+  assert.match(parseArgs(['--host', 'bogus']).error, /all\|claude\|pi\|kimi\|codex\|none/);
 });
 
 test('resolveKimiHome：KIMI_CODE_HOME 覆盖优先，缺省 ~/.kimi-code', () => {

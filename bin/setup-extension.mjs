@@ -19,9 +19,21 @@
  * CLI 参数/选项见下方 HELP 常量（单一真相源，`--help` 原样输出）。
  */
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  accessSync,
+  constants as fsConstants,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { delimiter, dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { writeTopologySafely } from '../cli/lib/kb-topology-write.mjs';
 
@@ -29,7 +41,7 @@ import { writeTopologySafely } from '../cli/lib/kb-topology-write.mjs';
 export const XKB_HOME = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 const IS_WIN = process.platform === 'win32';
-const KNOWN_HOSTS = ['claude', 'pi', 'kimi'];
+const KNOWN_HOSTS = ['claude', 'pi', 'kimi', 'codex'];
 /** Kimi 插件 id（= manifest name，= installed.json 记录键 = 命令/技能命名空间）。 */
 const KIMI_PLUGIN_ID = 'x-kb';
 
@@ -42,12 +54,14 @@ const HELP = `bin/setup-extension.mjs — 一键把 x-kb 宿主 extension 装进
   [目标仓路径]          可选 · 单个 · 默认 = 当前目录
 
 选项:
-  -H, --host <值>       单值 · 默认 all · 取值 all|claude|pi|kimi|none（none = 只 topology+validate）
+  -H, --host <值>       单值 · 默认 all · 取值 all|claude|pi|kimi|codex|none（none = 只 topology+validate）
   -s, --scope <值>      持久装范围 · 默认 project · 取值 project（本仓）| user（全局，一次覆盖所有仓/worktree）
                         注：kimi 插件仅 per-user 全局（Kimi 无项目级 scope），--scope 对 kimi 无效、恒全局
+                        注：Codex plugin 仅用户级安装，--scope 对 codex 不生效
       --dev             开关 · 默认关 · 不持久装，改吐会话级加载命令（claude --plugin-dir / pi -e）；
                         kimi 无会话加载入口 → --dev 改为注册 root=源目录（免拷贝·改源即时生效）；
-                        测 worktree/dev 版 extension 用，零全局污染（不碰 marketplace）
+                        Codex → 打印隔离 CODEX_HOME 的 marketplace/add/login/启动命令，不碰真实 CODEX_HOME；
+                        测 worktree/dev 版 extension 用；真实 home 零全局污染（Codex marketplace 仅写隔离 home）
   -r, --refresh         开关 · 默认关 · 强刷宿主缓存、不升版本（改了 extension 源后让宿主重读；kimi 重拷 managed）
       --broadcast       开关 · 默认关 · 逐 worktree 铺开（仅 --scope project）：claude 只装主 checkout
                         （v2.1.200+ install 记录传播全 worktree）；为每 worktree 补 enablement 开关
@@ -81,6 +95,21 @@ export function bootstrapTopologyContent(exampleText) {
 }
 
 /**
+ * Codex 写操作前的用户级安装与 hooks 信任提示。
+ *
+ * @returns {{kind:'note', title:string}}
+ */
+export function codexWriteWarningStep() {
+  return {
+    kind: 'note',
+    title: [
+      '⚠ Codex plugin 当前为用户级安装；--scope 对 codex 不生效。',
+      '⚠ Codex 不会自动信任新安装或已变更的 hooks。安装后请在 Codex 中运行 /hooks，审查并信任 kb hooks。',
+    ].join('\n'),
+  };
+}
+
+/**
  * 构造某宿主 adapter 的**持久安装**步骤（cwd 均为目标仓）。
  *
  * 常规装：marketplace add / install（marketplace add 对「已添加」是良性失败，紧随的 install 仍成功）。
@@ -89,13 +118,14 @@ export function bootstrapTopologyContent(exampleText) {
  *
  * scope：`project` = claude `--scope project` / pi `-l`（本仓）；`user` = claude `--scope user` / pi 全局(无 -l)。
  * user 级一次覆盖所有仓/worktree（无 projectPath）；claude/pi 全局装与卸载均实测对称。
+ * Codex plugin 恒为用户级，忽略 scope；每条写命令前先提示安装范围与 `/hooks` 信任动作。
  *
- * @param {string} host
+ * @param {'claude'|'pi'|'codex'} host
  * @param {string} xkbHome
  * @param {string} targetRepo
  * @param {'project'|'user'} [scope='project']
  * @param {boolean} [refresh=false]
- * @returns {Array<{title:string, cmd:{bin:string,args:string[],cwd:string}, allowFail?:boolean}>}
+ * @returns {Array<{title:string, kind?:'note', cmd?:{bin:string,args:string[],cwd:string}, allowFail?:boolean}>}
  */
 export function hostSteps(host, xkbHome, targetRepo, scope = 'project', refresh = false) {
   const ext = join(xkbHome, 'extension');
@@ -141,6 +171,32 @@ export function hostSteps(host, xkbHome, targetRepo, scope = 'project', refresh 
       ];
     }
     return [install];
+  }
+  if (host === 'codex') {
+    const install = {
+      title: 'Codex：安装用户级 plugin kb@x-kb',
+      cmd: { bin: 'codex', args: ['plugin', 'add', 'kb@x-kb'], cwd: targetRepo },
+    };
+    if (refresh) {
+      return [
+        codexWriteWarningStep(),
+        {
+          title: 'Codex：移除旧 plugin 强刷缓存（未装则良性失败）',
+          cmd: { bin: 'codex', args: ['plugin', 'remove', 'kb@x-kb'], cwd: targetRepo },
+          allowFail: true,
+        },
+        install,
+      ];
+    }
+    return [
+      codexWriteWarningStep(),
+      {
+        title: 'Codex：注册 extension marketplace（已存在则良性失败）',
+        cmd: { bin: 'codex', args: ['plugin', 'marketplace', 'add', ext], cwd: targetRepo },
+        allowFail: true,
+      },
+      install,
+    ];
   }
   throw new Error(`未知宿主：${host}`);
 }
@@ -312,6 +368,51 @@ export function devCommand(host, xkbHome) {
 }
 
 /**
+ * 构造 Codex 隔离 home 的开发会话说明与待运行命令。
+ *
+ * @param {string} xkbHome
+ * @returns {Array<{kind:'note'|'dev', title:string, cmd?:{bin:string,args:string[],env:Record<string,string>}}>}
+ */
+export function codexDevSteps(xkbHome) {
+  const isolatedHome = '<隔离-CODEX_HOME>';
+  const env = { CODEX_HOME: isolatedHome };
+  return [
+    {
+      kind: 'note',
+      title: [
+        'Codex dev：先创建隔离 CODEX_HOME；CODEX_HOME 必须预先存在。',
+        `      以下 marketplace add、plugin add、login 与启动命令都使用同一个 ${isolatedHome}。`,
+        '      缺认证时在该 home 中运行 codex login；不得复制真实 auth.json。',
+      ].join('\n'),
+    },
+    {
+      kind: 'dev',
+      title: 'Codex dev：在隔离 home 注册 extension marketplace',
+      cmd: { bin: 'codex', args: ['plugin', 'marketplace', 'add', join(xkbHome, 'extension')], env },
+    },
+    {
+      kind: 'dev',
+      title: 'Codex dev：在隔离 home 安装 kb plugin',
+      cmd: { bin: 'codex', args: ['plugin', 'add', 'kb@x-kb'], env },
+    },
+    {
+      kind: 'dev',
+      title: 'Codex dev：隔离 home 缺认证时运行 login',
+      cmd: { bin: 'codex', args: ['login'], env },
+    },
+    {
+      kind: 'dev',
+      title: 'Codex dev：从同一隔离 home 启动 Codex',
+      cmd: { bin: 'codex', args: [], env },
+    },
+    {
+      kind: 'note',
+      title: 'Codex dev：启动后运行 /hooks，审查并信任 kb hooks。',
+    },
+  ];
+}
+
+/**
  * 解析运行时拓扑落盘目标：env X_KB_DIR（相对按目标仓解析）覆盖优先，否则目标仓根。
  * 与 CLI 的 envTopologyOverride 语义一致。
  *
@@ -423,7 +524,9 @@ export function buildPlan(o) {
       steps.push(kimiInstallStep({ xkbHome: o.xkbHome, kimiHome, dev, refresh }));
       continue;
     }
-    if (dev) {
+    if (dev && h.host === 'codex') {
+      steps.push(...codexDevSteps(o.xkbHome));
+    } else if (dev) {
       steps.push({ kind: 'dev', title: `${h.host}：会话级加载（不持久、不碰 marketplace）—— 运行它启动 dev 会话`, cmd: devCommand(h.host, o.xkbHome) });
     } else {
       steps.push(...hostSteps(h.host, o.xkbHome, o.targetRepo, scope, refresh));
@@ -460,14 +563,30 @@ export function renderCmd(cmd) {
  * @returns {boolean}
  */
 export function hasCommand(bin) {
-  const probe = spawnSync(bin, ['--version'], { stdio: 'ignore', shell: IS_WIN });
-  return !probe.error;
+  const pathEntries = /[\\/]/.test(bin)
+    ? ['']
+    : (process.env.PATH ?? '').split(delimiter).filter(Boolean);
+  const extensions = IS_WIN && extname(bin) === ''
+    ? ['', ...(process.env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';')]
+    : [''];
+
+  for (const directory of pathEntries) {
+    for (const extension of extensions) {
+      const candidate = directory ? join(directory, `${bin}${extension}`) : `${bin}${extension}`;
+      try {
+        if (!statSync(candidate).isFile()) continue;
+        if (!IS_WIN) accessSync(candidate, fsConstants.X_OK);
+        return true;
+      } catch {}
+    }
+  }
+  return false;
 }
 
 /**
  * 探测想要的宿主是否在 PATH。
  *
- * @param {'all'|'claude'|'pi'|'none'} want
+ * @param {'all'|'claude'|'pi'|'kimi'|'codex'|'none'} want
  * @returns {Array<{host:string, present:boolean}>}
  */
 export function detectHosts(want) {
@@ -637,11 +756,11 @@ function execKimiUninstall(step, { dryRun }) {
 /**
  * 构造某宿主的**卸载**步骤（install 的逆操作，allowFail=true）。
  *
- * @param {string} host
+ * @param {'claude'|'pi'|'codex'} host
  * @param {string} xkbHome
  * @param {string} targetRepo
  * @param {'project'|'user'} [scope='project']
- * @returns {Array<{title:string, cmd:{bin:string,args:string[],cwd:string}, allowFail:boolean}>}
+ * @returns {Array<{title:string, kind?:'note', cmd?:{bin:string,args:string[],cwd:string}, allowFail?:boolean}>}
  */
 export function hostUninstallSteps(host, xkbHome, targetRepo, scope = 'project') {
   const lvl = scope === 'user' ? '全局(user)' : '项目级';
@@ -660,6 +779,16 @@ export function hostUninstallSteps(host, xkbHome, targetRepo, scope = 'project')
       cmd: { bin: 'pi', args: ['remove', ext, ...localFlag], cwd: targetRepo },
       allowFail: true,
     }];
+  }
+  if (host === 'codex') {
+    return [
+      codexWriteWarningStep(),
+      {
+        title: 'Codex：移除用户级 plugin kb@x-kb',
+        cmd: { bin: 'codex', args: ['plugin', 'remove', 'kb@x-kb'], cwd: targetRepo },
+        allowFail: true,
+      },
+    ];
   }
   throw new Error(`未知宿主：${host}`);
 }
@@ -739,7 +868,7 @@ export function executePlan(steps, opts) {
  * 解析 argv（去掉 node 与脚本本身后的部分）。
  *
  * @param {string[]} argv
- * @returns {{target?:string, dryRun:boolean, host:string, scope:'project'|'user', refresh:boolean, dev:boolean, broadcast:boolean, help:boolean, error?:string}}
+ * @returns {{target?:string, dryRun:boolean, host:'all'|'claude'|'pi'|'kimi'|'codex'|'none', scope:'project'|'user', refresh:boolean, dev:boolean, broadcast:boolean, uninstall:boolean, help:boolean, error?:string}}
  */
 export function parseArgs(argv) {
   const out = { dryRun: false, host: 'all', scope: 'project', refresh: false, dev: false, broadcast: false, uninstall: false, help: false };
@@ -757,7 +886,7 @@ export function parseArgs(argv) {
       out.scope = v;
     } else if (a === '-H' || a === '--host') {
       const v = argv[++i];
-      if (!['all', 'claude', 'pi', 'kimi', 'none'].includes(v)) return { ...out, error: `--host 取值须为 all|claude|pi|kimi|none，收到：${v}` };
+      if (!['all', 'claude', 'pi', 'kimi', 'codex', 'none'].includes(v)) return { ...out, error: `--host 取值须为 all|claude|pi|kimi|codex|none，收到：${v}` };
       out.host = v;
     } else if (a.startsWith('-')) return { ...out, error: `未知选项：${a}` };
     else if (out.target === undefined) out.target = a;
