@@ -10,7 +10,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,6 +25,7 @@ import {
   detectHosts,
   devCommand,
   ensureEnablement,
+  executePlan,
   hasCommand,
   hostSteps,
   hostUninstallSteps,
@@ -186,18 +187,30 @@ test('codex refresh：warning → plugin remove(allowFail) → plugin add，且�
 test('codex dev：仅打印同一隔离 CODEX_HOME 的说明/命令，不借用真实 auth.json', () => {
   const steps = codexDevSteps('/opt/x-kb');
   assert.ok(steps.every((step) => step.kind === 'note' || step.kind === 'dev'));
-  const output = steps.map((step) => [step.title, step.cmd && renderCmd(step.cmd)].filter(Boolean).join('\n')).join('\n');
+  const output = steps.map((step) => [step.title, step.display ?? (step.cmd && renderCmd(step.cmd))].filter(Boolean).join('\n')).join('\n');
   assert.match(output, /CODEX_HOME 必须预先存在/);
   assert.match(output, /先创建隔离 CODEX_HOME/);
-  assert.match(output, /plugin marketplace add/);
-  assert.match(output, /plugin add kb@x-kb/);
   assert.match(output, /codex login/);
   assert.match(output, /\/hooks/);
   assert.match(output, /不得复制真实 auth\.json/);
   const commands = steps.filter((step) => step.cmd);
   assert.equal(commands.length, 4, 'marketplace add / plugin add / login / 启动');
+  assert.deepEqual(commands.map((step) => step.cmd.args), [
+    ['plugin', 'marketplace', 'add', join('/opt/x-kb', 'extension')],
+    ['plugin', 'add', 'kb@x-kb'],
+    ['login'],
+    [],
+  ]);
   assert.ok(commands.every((step) => step.kind === 'dev'), '所有命令都只能回显，不得执行');
   assert.ok(commands.every((step) => step.cmd.env?.CODEX_HOME === '<隔离-CODEX_HOME>'));
+  if (process.platform === 'win32') {
+    assert.match(
+      output,
+      /\$env:CODEX_HOME = '<隔离-CODEX_HOME>'; & 'codex' 'plugin' 'marketplace' 'add'/,
+      'Windows 应打印可复制的 PowerShell 环境赋值与调用语法',
+    );
+    assert.ok(commands.every((step) => step.display.startsWith("$env:CODEX_HOME = '<隔离-CODEX_HOME>'; & 'codex'")));
+  }
 });
 
 test('buildPlan dev+codex：追加 codexDevSteps，不走普通安装命令', () => {
@@ -375,6 +388,43 @@ test('renderCmd：cmd.env → 渲染成可复制的 KEY=val 前缀', () => {
 // ---- hasCommand ----
 test('hasCommand：绝对不存在的命令 → false', () => {
   assert.equal(hasCommand('definitely-not-a-real-cli-xyz-000'), false);
+});
+
+test('executePlan：真实 fake host 保持空格/元字符参数边界，且不执行注入 marker', () => {
+  const root = mkdtempSync(join(tmpdir(), 'kb exec-safe-'));
+  const cwd = join(root, 'cwd with space');
+  const binDir = join(root, 'bin');
+  const receivedPath = join(root, 'received args.json');
+  const markerPath = join(cwd, 'INJECTED marker.txt');
+  const helperPath = join(root, 'record args.mjs');
+  mkdirSync(cwd);
+  mkdirSync(binDir);
+  try {
+    writeFileSync(
+      helperPath,
+      `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(receivedPath)}, JSON.stringify(process.argv.slice(2)));\n`,
+    );
+    const fakeHost = join(binDir, process.platform === 'win32' ? 'fake-host.cmd' : 'fake-host');
+    if (process.platform === 'win32') {
+      writeFileSync(fakeHost, `@echo off\r\n"${process.execPath}" "${helperPath}" "%~1" "%~2"\r\n`);
+    } else {
+      writeFileSync(fakeHost, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(helperPath)} "$1" "$2"\n`);
+      chmodSync(fakeHost, 0o755);
+    }
+
+    const spacedArg = join(root, 'target path with space');
+    const injectedArg = 'SAFE&echo INJECTED>INJECTED marker.txt';
+    const ok = executePlan([{
+      title: '安全执行 fake host',
+      cmd: { bin: fakeHost, args: [spacedArg, injectedArg], cwd },
+    }], { dryRun: false });
+
+    assert.equal(ok, true);
+    assert.deepEqual(JSON.parse(readFileSync(receivedPath, 'utf-8')), [spacedArg, injectedArg]);
+    assert.equal(existsSync(markerPath), false, 'shell 元字符不得触发额外命令');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 // ---- ensureEnablement ----

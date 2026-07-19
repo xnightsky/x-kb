@@ -40,8 +40,18 @@ import { writeTopologySafely } from '../cli/lib/kb-topology-write.mjs';
 /** x-kb 安装根：本文件在 bin/ 下，上溯一级即仓库根（跟随正在跑的源码，零配置）。 */
 export const XKB_HOME = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
-const IS_WIN = process.platform === 'win32';
 const KNOWN_HOSTS = ['claude', 'pi', 'kimi', 'codex'];
+const WINDOWS_ARGV_ENV = '_X_KB_SETUP_EXTENSION_ARGV';
+const WINDOWS_BRIDGE_SCRIPT = [
+  "$ProgressPreference = 'SilentlyContinue'",
+  `$payload = ConvertFrom-Json -InputObject $env:${WINDOWS_ARGV_ENV}`,
+  '$target = [string]$payload[0]',
+  '$pass = if ($payload.Count -gt 1) { [string[]]$payload[1..($payload.Count - 1)] } else { [string[]]@() }',
+  '& $target @pass',
+  'if ($null -eq $LASTEXITCODE) { exit 0 }',
+  'exit $LASTEXITCODE',
+].join('; ');
+const WINDOWS_BRIDGE_ENCODED = Buffer.from(WINDOWS_BRIDGE_SCRIPT, 'utf16le').toString('base64');
 /** Kimi 插件 id（= manifest name，= installed.json 记录键 = 命令/技能命名空间）。 */
 const KIMI_PLUGIN_ID = 'x-kb';
 
@@ -368,14 +378,35 @@ export function devCommand(host, xkbHome) {
 }
 
 /**
+ * 把 Codex dev 命令渲染成当前平台可复制的环境赋值与调用语法。
+ *
+ * @param {{bin:string, args:string[], env:{CODEX_HOME:string}}} cmd
+ * @param {NodeJS.Platform} [platform=process.platform]
+ * @returns {string}
+ */
+function renderCodexDevCommand(cmd, platform = process.platform) {
+  if (platform === 'win32') {
+    const quote = (value) => `'${String(value).replaceAll("'", "''")}'`;
+    const invocation = [cmd.bin, ...cmd.args].map(quote).join(' ');
+    return `$env:CODEX_HOME = ${quote(cmd.env.CODEX_HOME)}; & ${invocation}`;
+  }
+  const quote = (value) => `'${String(value).replaceAll("'", "'\"'\"'")}'`;
+  return `CODEX_HOME=${quote(cmd.env.CODEX_HOME)} ${[cmd.bin, ...cmd.args].map(quote).join(' ')}`;
+}
+
+/**
  * 构造 Codex 隔离 home 的开发会话说明与待运行命令。
  *
  * @param {string} xkbHome
- * @returns {Array<{kind:'note'|'dev', title:string, cmd?:{bin:string,args:string[],env:Record<string,string>}}>}
+ * @returns {Array<{kind:'note'|'dev', title:string, cmd?:{bin:string,args:string[],env:Record<string,string>}, display?:string}>}
  */
 export function codexDevSteps(xkbHome) {
   const isolatedHome = '<隔离-CODEX_HOME>';
   const env = { CODEX_HOME: isolatedHome };
+  const devStep = (title, args) => {
+    const cmd = { bin: 'codex', args, env };
+    return { kind: 'dev', title, cmd, display: renderCodexDevCommand(cmd) };
+  };
   return [
     {
       kind: 'note',
@@ -385,26 +416,10 @@ export function codexDevSteps(xkbHome) {
         '      缺认证时在该 home 中运行 codex login；不得复制真实 auth.json。',
       ].join('\n'),
     },
-    {
-      kind: 'dev',
-      title: 'Codex dev：在隔离 home 注册 extension marketplace',
-      cmd: { bin: 'codex', args: ['plugin', 'marketplace', 'add', join(xkbHome, 'extension')], env },
-    },
-    {
-      kind: 'dev',
-      title: 'Codex dev：在隔离 home 安装 kb plugin',
-      cmd: { bin: 'codex', args: ['plugin', 'add', 'kb@x-kb'], env },
-    },
-    {
-      kind: 'dev',
-      title: 'Codex dev：隔离 home 缺认证时运行 login',
-      cmd: { bin: 'codex', args: ['login'], env },
-    },
-    {
-      kind: 'dev',
-      title: 'Codex dev：从同一隔离 home 启动 Codex',
-      cmd: { bin: 'codex', args: [], env },
-    },
+    devStep('Codex dev：在隔离 home 注册 extension marketplace', ['plugin', 'marketplace', 'add', join(xkbHome, 'extension')]),
+    devStep('Codex dev：在隔离 home 安装 kb plugin', ['plugin', 'add', 'kb@x-kb']),
+    devStep('Codex dev：隔离 home 缺认证时运行 login', ['login']),
+    devStep('Codex dev：从同一隔离 home 启动 Codex', []),
     {
       kind: 'note',
       title: 'Codex dev：启动后运行 /hooks，审查并信任 kb hooks。',
@@ -557,17 +572,20 @@ export function renderCmd(cmd) {
 // ---------------------------------------------------------------------------
 
 /**
- * 判定某命令是否在 PATH（ENOENT → 缺失；能起进程即视为存在，退出码不论）。
+ * 在 PATH 中解析可执行入口，不启动候选程序。
  *
  * @param {string} bin
- * @returns {boolean}
+ * @param {NodeJS.ProcessEnv} [env=process.env]
+ * @param {NodeJS.Platform} [platform=process.platform]
+ * @returns {string|null}
  */
-export function hasCommand(bin) {
+function resolveExecutablePath(bin, env = process.env, platform = process.platform) {
+  const isWin = platform === 'win32';
   const pathEntries = /[\\/]/.test(bin)
     ? ['']
-    : (process.env.PATH ?? '').split(delimiter).filter(Boolean);
-  const extensions = IS_WIN && extname(bin) === ''
-    ? ['', ...(process.env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';')]
+    : String(env.PATH ?? env.Path ?? '').split(isWin ? ';' : delimiter).filter(Boolean);
+  const extensions = isWin && extname(bin) === ''
+    ? ['', ...String(env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';').map((item) => item.trim()).filter(Boolean)]
     : [''];
 
   for (const directory of pathEntries) {
@@ -575,12 +593,54 @@ export function hasCommand(bin) {
       const candidate = directory ? join(directory, `${bin}${extension}`) : `${bin}${extension}`;
       try {
         if (!statSync(candidate).isFile()) continue;
-        if (!IS_WIN) accessSync(candidate, fsConstants.X_OK);
-        return true;
+        if (!isWin) accessSync(candidate, fsConstants.X_OK);
+        return candidate;
       } catch {}
     }
   }
-  return false;
+  return null;
+}
+
+/**
+ * 判定某命令能否从 PATH 或显式路径解析；只检查文件，不启动命令。
+ *
+ * @param {string} bin
+ * @returns {boolean}
+ */
+export function hasCommand(bin) {
+  return resolveExecutablePath(bin) !== null;
+}
+
+/**
+ * 把结构化命令解析为无需 shell 的安全启动参数。
+ *
+ * @param {{bin:string,args:string[],env?:Record<string,string>}} cmd
+ * @param {NodeJS.ProcessEnv} [env=process.env]
+ * @param {NodeJS.Platform} [platform=process.platform]
+ * @returns {{bin:string,args:string[],env:NodeJS.ProcessEnv}}
+ */
+function resolveCommandLaunch(cmd, env = process.env, platform = process.platform) {
+  const childEnv = { ...env, ...cmd.env };
+  if (platform !== 'win32') {
+    return { bin: resolveExecutablePath(cmd.bin, childEnv, platform) ?? cmd.bin, args: cmd.args, env: childEnv };
+  }
+
+  const resolved = resolveExecutablePath(cmd.bin, childEnv, platform) ?? cmd.bin;
+  const extension = extname(resolved).toLowerCase();
+  if (!['.cmd', '.bat', '.ps1'].includes(extension)) {
+    return { bin: resolved, args: cmd.args, env: childEnv };
+  }
+
+  const systemRoot = childEnv.SystemRoot ?? childEnv.SYSTEMROOT;
+  const bundledPowerShell = systemRoot
+    ? join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+    : null;
+  const powerShell = bundledPowerShell && existsSync(bundledPowerShell) ? bundledPowerShell : 'powershell.exe';
+  return {
+    bin: powerShell,
+    args: ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', WINDOWS_BRIDGE_ENCODED],
+    env: { ...childEnv, [WINDOWS_ARGV_ENV]: JSON.stringify([resolved, ...cmd.args]) },
+  };
 }
 
 /**
@@ -601,7 +661,7 @@ export function detectHosts(want) {
  * @returns {Array<{path:string, isMain:boolean}>}
  */
 export function resolveWorktrees(cwd) {
-  const wl = spawnSync('git', ['worktree', 'list', '--porcelain'], { cwd, encoding: 'utf-8', shell: IS_WIN });
+  const wl = spawnSync('git', ['worktree', 'list', '--porcelain'], { cwd, encoding: 'utf-8', shell: false });
   if (wl.status !== 0 || typeof wl.stdout !== 'string') return [];
   return parseWorktreeList(wl.stdout);
 }
@@ -817,10 +877,13 @@ function execCmd(step, { dryRun }) {
   console.log(`  ▸ ${step.title}`);
   console.log(`      $ ${renderCmd(step.cmd)}${step.cmd.cwd ? `   (cwd: ${step.cmd.cwd})` : ''}`);
   if (dryRun) return true;
-  const r = spawnSync(step.cmd.bin, step.cmd.args, {
+  const launch = resolveCommandLaunch(step.cmd);
+  const r = spawnSync(launch.bin, launch.args, {
     cwd: step.cmd.cwd,
     stdio: 'inherit',
-    shell: IS_WIN,
+    env: launch.env,
+    shell: false,
+    windowsHide: true,
   });
   if (r.error || r.status !== 0) {
     if (step.allowFail) {
@@ -836,7 +899,7 @@ function execCmd(step, { dryRun }) {
 /** 打印 dev 步骤：只回显会话级加载命令，从不代跑（交给用户去起会话）。 */
 function execDev(step) {
   console.log(`  ▸ ${step.title}`);
-  console.log(`      $ ${renderCmd(step.cmd)}`);
+  console.log(`      $ ${step.display ?? renderCmd(step.cmd)}`);
 }
 
 /**
