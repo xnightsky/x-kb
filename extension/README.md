@@ -21,7 +21,8 @@ extension/
 ├── codex/                  # Codex adapter = 用户级 plugin（薄 wrapper 复用 Claude adapter）
 │   ├── hooks/hooks.json    # SessionStart / PreToolUse(Bash) / Stop
 │   ├── kb-codex-events.mjs # 委托判定、flow 桶对齐与 Stop 输出转换
-│   └── kb-codex-hook.mjs   # 债务 session 隔离 + 有界委托
+│   ├── kb-codex-topology.mjs # 激活硬闸：仓内 runtime topology 定位 + 无副作用探针
+│   └── kb-codex-hook.mjs   # 硬闸接线 + 债务 session 隔离 + 单一 deadline 有界委托
 ├── pi/index.mjs            # pi CLI adapter = Pi extension（进程内：agent_end 检查点 + context 注入 + appendEntry 持久化）
 ├── kimi/                   # Kimi Code adapter = Kimi 插件（进程外 command hook：UserPromptSubmit 首轮 bootstrap + PreToolUse(Bash) 硬闸）
 │   ├── kb-kimi-events.mjs  # bootstrap 消息渲染纯函数（复用 core）+ gate 判定再导出
@@ -76,6 +77,8 @@ node bin/setup-extension.mjs <目标仓> --host codex --uninstall
 ```
 
 Codex plugin 同时注册 `SessionStart`、`PreToolUse(Bash)`、`Stop`。安装、刷新或卸载后，已启动线程不会自动改变；在 `/hooks` 完成审查／信任后新开线程。完整步骤与默认 flow 桶共享风险见 [`docs/guide/cli/setup/codex.md`](../docs/guide/cli/setup/codex.md)。
+
+> **用户级安装 ≠ 处处生效。** 每个 Codex hook 事件独立判定：只有当前 Git 仓维护着有效且已启用的**仓内**运行时 topology 时才走既有链路；缺失、只有 `.kb-topology.example.yaml`、畸形、`cli.enable:false`、非 Git 目录、仓外 `X_KB_DIR` 以及逃逸出仓的 symlink/junction 一律在读取 flow／债务状态、写日志与启动 delegate **之前**静默退出。Codex 若使用 `X_KB_DIR`，路径必须位于当前仓内；授权后 delegate 被钉死到该目录并强制严格运行时解析。普通 `x-kb` CLI 与其他宿主的 example fallback 不受影响。
 
 ### pi CLI（Pi extension）
 

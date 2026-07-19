@@ -4,6 +4,28 @@
 
 > **安装影响范围**：Codex plugin 当前只有**用户级**安装语义，会影响该 `CODEX_HOME` 下的所有仓库和 worktree。`--scope project|user` 对 Codex 都不生效，安装器也不会把 scope 参数传给 Codex。运行安装命令前应先确认你接受这个范围。
 
+## 激活条件（用户级安装 ≠ 处处生效）
+
+plugin 虽然装在用户级，但 x-kb 的知识配置属于各仓。**只有当前 Git 仓维护着一份有效且已启用的仓内运行时 topology 时，三类 hooks 才会生效**；否则本次事件在读取任何 flow / 债务状态、写任何日志、启动 delegate 之前就静默退出，既不注入也不阻断。
+
+每个 hook 事件独立判定，判定顺序为：解析输入 → 事件白名单与 `stop_hook_active` 短路 → 严格向上定位真实 `.git` → 选定仓内运行时 topology → 无副作用探针校验。
+
+| 情形 | 结果 |
+|---|---|
+| 仓内 `.kb-topology.yaml` 有效且 `cli.enable` 未关闭 | **生效**：既有 bootstrap / gate / Stop 行为不变 |
+| 只有 `.kb-topology.example.yaml` | 静默。模板不是「本仓已接入」的证据 |
+| `.kb-topology.yaml` 缺失或畸形 | 静默 |
+| `cli.enable: false` | 静默 |
+| 当前目录不在任何 Git 仓内 | 静默 |
+| `X_KB_DIR` 指向**当前仓之外** | 静默；不会退回用仓根 topology 顶替 |
+| 仓根 topology 是逃逸到仓外的 symlink / junction | 静默 |
+
+要点：
+
+- Codex 若使用 `X_KB_DIR`，该路径必须位于**当前仓内**（相对路径按仓根解析）。其 `.kb-topology.yaml` 存在时优先于仓根；不存在时回退仓根 runtime。
+- 授权成功后，delegate 与其召回的 CLI 被钉死到该 topology 所在目录并强制严格运行时解析，因此**不会**在中途竞态回退到 example。
+- **普通 `x-kb` CLI 与其他宿主不受影响**：手工调用仍保留既有 `.kb-topology.example.yaml` fallback，本硬闸只作用于 Codex hooks 的激活判定。
+
 ## 前置条件
 
 1. 已完成公共 [`setup.md`](../setup.md)，目标仓的 `x-kb validate` 通过且总闸已开启。
@@ -164,12 +186,25 @@ node bin/setup-extension.mjs <目标仓> --host codex
 
 普通安装使用当前 Codex home。只有 `--dev --host codex` 的隔离联调要求你预先创建单独的 `CODEX_HOME`；安装器只打印命令，不复制真实 `auth.json`。详见 [`extension-dev.md`](../extension-dev.md)。
 
+### hooks 已信任，但某个仓完全没反应
+
+先按「[激活条件](#激活条件用户级安装--处处生效)」自查——这多半是硬闸按预期静默，而不是故障。在该仓内依次确认：
+
+```bash
+git rev-parse --show-toplevel   # 必须在 Git 仓内
+x-kb validate                   # 运行时 topology 必须有效
+x-kb enable                     # cli.enable 必须为 true
+```
+
+若使用了 `X_KB_DIR`（含从 shell profile 继承来的全局值），确认它指向**当前仓内**的目录；指向别的仓时本仓不会被激活。
+
 ### gate 看到了别的会话实例
 
 这是默认 `flow/default` 桶共享的表现。退出相关 Codex 会话，以不同 `KB_FLOW_SESSION` 值重新启动每个需要隔离的会话；不要只在某一条 shell 命令前临时设置。
 
 ## 最小验收清单
 
+- [ ] 目标仓在 Git 仓内，且维护着**仓内**有效、已启用的运行时 topology（否则 hooks 按设计静默）。
 - [ ] `x-kb validate` 通过，`x-kb scenarios` 与 topology 预期一致。
 - [ ] 安装前看到了用户级范围与 `/hooks` 信任提示。
 - [ ] `/hooks` 中三类 `kb` hooks 已逐项审查并信任。

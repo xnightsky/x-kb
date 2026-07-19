@@ -38,6 +38,9 @@ function canonicalizeProbePath(filePath) {
 /**
  * 只读加载并校验当前运行时拓扑，输出固定协议 JSON。
  *
+ * 参数闸门是纵深防御：主防线在 `cli/kb-cli.mjs`——它先于 redirect 与格式解析精确
+ * 匹配 `__runtime-probe --json`，因此唯一调用方传入的参数恒满足此处校验。
+ *
  * @param {string[]} args - 已剥除格式参数的剩余参数。
  * @param {{wantJson?: boolean, rawArgs?: string[]}} [opts] - CLI 格式与原始参数上下文。
  * @returns {number} 拓扑有效时返回 0，无效时返回 1，参数不匹配时返回 2。

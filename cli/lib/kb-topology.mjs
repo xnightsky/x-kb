@@ -360,6 +360,7 @@ export function validateTopologySchema(data) {
  *
  * @param {string} [start=process.cwd()]
  * @param {{runtimeOnly?: boolean}} [opts] - 显式严格模式；环境变量为授权后 delegate 的等价入口。
+ *   只认布尔 `true`，`'true'` 等非布尔真值不生效（误用会退化为可回退 example）。
  * @returns {string}
  */
 export function resolveTopologyPath(start = process.cwd(), opts = {}) {
