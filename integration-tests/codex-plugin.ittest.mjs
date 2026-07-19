@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
+  chmodSync,
   closeSync,
   existsSync,
   lstatSync,
@@ -227,6 +228,50 @@ test('native resolver follows an npm shim to the platform executable instead of 
   }
 });
 
+test('resolver accepts direct Windows and POSIX executables without an npm package', () => {
+  const fixtureRoot = mkdtempSync(join(tmpdir(), 'x-kb-codex-direct-native-'));
+  const windowsExecutable = join(fixtureRoot, 'codex.exe');
+  const posixExecutable = join(fixtureRoot, 'codex');
+  writeFileSync(windowsExecutable, Buffer.from('MZfixture'));
+  writeFileSync(posixExecutable, Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0x00]));
+  chmodSync(posixExecutable, 0o755);
+
+  try {
+    const resolvedWindows = resolveCodexNativeFromShim(windowsExecutable, {
+      platform: 'win32',
+      arch: 'x64',
+    });
+    const resolvedPosix = resolveCodexNativeFromShim(posixExecutable, {
+      platform: 'linux',
+      arch: 'x64',
+    });
+    assert.equal(resolvedWindows, realpathSync.native(windowsExecutable));
+    assert.equal(resolvedPosix, realpathSync.native(posixExecutable));
+
+    const calls = [];
+    const fakeSpawn = (command, args, options) => {
+      calls.push({ command, args, options });
+      return { status: 0, stdout: 'codex-cli fixture', stderr: '' };
+    };
+    runCodex(['--version'], 'isolated-home', resolvedWindows, fakeSpawn);
+    assert.equal(calls[0].command, resolvedWindows);
+    assert.deepEqual(calls[0].args, ['--version']);
+    assert.equal(calls[0].options.shell, false);
+  } finally {
+    const canonicalTemp = realpathSync.native(tmpdir());
+    const resolvedFixture = realpathSync.native(fixtureRoot);
+    assertInside(canonicalTemp, resolvedFixture, 'direct native fixture');
+    rmSync(fixtureRoot, { recursive: true, force: true });
+  }
+});
+
+test('only ENOENT before version is classified as unavailable', () => {
+  assert.equal(isVersionUnavailable({ error: { code: 'ENOENT' } }), true);
+  assert.equal(isVersionUnavailable({ error: { code: 'ETIMEDOUT' } }), false);
+  assert.equal(isVersionUnavailable({ error: { code: 'EACCES' } }), false);
+  assert.equal(isVersionUnavailable({ status: 1 }), false);
+});
+
 test('initial real-home snapshot failure still cleans without running the operation', () => {
   const workspace = mkdtempSync(join(tmpdir(), 'x-kb-codex-initial-audit-'));
   const canonicalTemp = realpathSync.native(tmpdir());
@@ -296,14 +341,46 @@ function findCodexShim(pathValue = process.env.PATH || '', platform = process.pl
   return null;
 }
 
+function isNpmCodexLauncher(shim, realShim, platform) {
+  const lowerShim = shim.toLowerCase();
+  const lowerRealShim = realShim.toLowerCase();
+  if (platform === 'win32' && lowerShim.endsWith('.exe')) return false;
+  if (lowerShim.endsWith('.cmd') || lowerShim.endsWith('.ps1')) return true;
+  if (lowerRealShim.endsWith('/codex.js') || lowerRealShim.endsWith('\\codex.js')) {
+    return true;
+  }
+
+  const file = openSync(realShim, 'r');
+  const buffer = Buffer.alloc(8 * 1024);
+  let bytesRead;
+  try {
+    bytesRead = readSync(file, buffer, 0, buffer.length, 0);
+  } finally {
+    closeSync(file);
+  }
+  const prefix = buffer.subarray(0, bytesRead).toString('utf-8');
+  return /@openai[\\/]codex[\\/]bin[\\/]codex\.js|#!.*\bnode\b/i.test(prefix);
+}
+
 function resolveCodexNativeFromShim(
   shim,
   { platform = process.platform, arch = process.arch } = {},
 ) {
+  const realShim = realpathSync.native(shim);
+  assert.equal(lstatSync(realShim).isFile(), true, `Codex PATH entry is not a file: ${shim}`);
+  if (!isNpmCodexLauncher(shim, realShim, platform)) {
+    if (platform !== 'win32' && process.platform !== 'win32') {
+      assert.ok(
+        (lstatSync(realShim).mode & 0o111) !== 0,
+        `Codex executable is not executable: ${realShim}`,
+      );
+    }
+    return realShim;
+  }
+
   const target = CODEX_TARGETS[`${platform}:${arch}`];
   assert.ok(target, `unsupported Codex native target: ${platform} (${arch})`);
   const [platformPackage, targetTriple, executableName] = target;
-  const realShim = realpathSync.native(shim);
   const packageCandidates = [
     join(dirname(shim), 'node_modules', '@openai', 'codex'),
     basename(realShim) === 'codex.js' ? resolve(dirname(realShim), '..') : null,
@@ -355,8 +432,12 @@ function codexSpawnOptions(codexHome) {
   };
 }
 
-function runCodex(args, codexHome, nativeExecutable) {
-  return spawnSync(nativeExecutable, args, codexSpawnOptions(codexHome));
+function runCodex(args, codexHome, nativeExecutable, spawn = spawnSync) {
+  return spawn(nativeExecutable, args, codexSpawnOptions(codexHome));
+}
+
+function isVersionUnavailable(result) {
+  return result.error?.code === 'ENOENT';
 }
 
 function assertCodexSuccess(result, command) {
@@ -640,6 +721,10 @@ test('Codex CLI installs, lists, and removes the x-kb plugin in an isolated home
       t.diagnostic(`codex native executable: ${nativeExecutable}`);
 
       const version = runCodex(['--version'], codexHome, nativeExecutable);
+      if (isVersionUnavailable(version)) {
+        t.skip('codex CLI is unavailable: native executable disappeared before --version');
+        return;
+      }
       assertCodexSuccess(version, 'codex --version');
       t.diagnostic(version.stdout.trim());
 
