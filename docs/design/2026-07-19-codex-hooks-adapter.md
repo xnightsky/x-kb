@@ -96,7 +96,8 @@ codex/kb-codex-hook.mjs
   └─ 其他受支持事件
        │ clone payload：
        │   debt session = 原始 Codex session_id
-       │   delegate session_id = ambient KB_FLOW_SESSION || "default"
+       │   delegate session_id =
+       │     KB_FLOW_SESSION || CLAUDE_CODE_SESSION_ID || "default"
        │   KB_DEBT_STATE = <codex debt dir>/<debt session>.json
        ▼
      claude/kb-debt-hook.mjs
@@ -204,7 +205,7 @@ Codex wrapper 先保存原始 payload 的 `session_id` 作为 debt session；pay
 
 对齐规则：
 
-1. wrapper 读取 ambient `KB_FLOW_SESSION`；非空则把它作为 flow session，否则使用 `default`。
+1. wrapper 与 CLI 使用完全相同的 JavaScript truthiness 优先链：`KB_FLOW_SESSION || CLAUDE_CODE_SESSION_ID || "default"`。不要 trim 或自造空白判定；payload 进入既有 delegate 后继续使用其现有 sanitizer。
 2. wrapper 浅拷贝 payload，把交给 Claude delegate 的 `session_id` 改为该 flow session。
 3. 原始 Codex `session_id` 只用于前述 `KB_DEBT_STATE` 文件名，不因 payload 改写而丢失。
 4. `stop_hook_active=true` 在任何 payload 改写和 delegate 调用前短路。
@@ -215,7 +216,7 @@ Codex wrapper 先保存原始 payload 的 `session_id` 作为 debt session；pay
 <tmpdir>/kb-flow/default/<instance>.json
 ```
 
-如果操作者以 `KB_FLOW_SESSION=my-bucket codex` 启动 Codex，模型 shell 与 hook wrapper 都继承该值，flow 状态改落 `<tmpdir>/kb-flow/my-bucket/`。这是与 Kimi adapter 相同的“继承 ambient、不合成宿主会话”策略；代价是未显式设置时多个 Codex 会话共享 `default` flow 桶，但 gate 至少与模型实际 CLI 状态一致。债务状态仍按原始 Codex session 隔离。
+如果操作者以 `KB_FLOW_SESSION=my-bucket codex` 启动 Codex，模型 shell 与 hook wrapper 都继承该值，flow 状态改落 `<tmpdir>/kb-flow/my-bucket/`。这是与 Kimi adapter 相同的“继承 ambient、不合成宿主会话”策略；代价是未显式设置时多个 Codex 会话乃至不同仓库共享 `default` flow 桶，但 gate 至少与模型实际 CLI 状态一致。债务状态仍按原始 Codex session 隔离。
 
 ## 错误与输出协议
 
@@ -337,7 +338,7 @@ Codex 没有 Claude Code 的 `--plugin-dir`。`--dev --host codex` 不触碰真�
 新增 `tests/codex-hook-events.test.mjs`：
 
 - `stop_hook_active=true` 不委托、不输出。
-- delegate payload 默认把 `session_id` 映射为 `default`；显式 ambient `KB_FLOW_SESSION` 时映射为该值。
+- delegate payload 按 `KB_FLOW_SESSION || CLAUDE_CODE_SESSION_ID || "default"` 映射 `session_id`，三档优先级、空字符串与 sanitizer 碰撞边界均有用例。
 - SessionStart 与 PreToolUse 输出原样透传。
 - Stop `additionalContext` 转为 `decision:block + reason`。
 - 空输出、坏 JSON、未知形态留白。
@@ -353,6 +354,9 @@ Codex 没有 Claude Code 的 `--plugin-dir`。`--dev --host codex` 不触碰真�
 - Stop 有停滞实例提醒时只输出一次 continuation。
 - continuation Stop 不推进状态 tick。
 - 两个不同 Codex `session_id` 委托到同一 flow 桶时，债务状态文件仍按原始 session 分离。
+- 显式 `KB_DEBT_STATE` 原样保留且为最高优先；显式 `KB_DEBT_DIR` 按原始 Codex session 派生单文件。
+- payload 缺 `session_id` 时 debt session 依次回退 `KB_DEBT_SESSION`、`default`。
+- `stop_hook_active=true` 不委托，也不创建或修改任何债务状态目录/文件。
 - stdout/stderr 隔离和超时降级。
 - Codex hooks manifest 只注册三项事件，并指向 Codex wrapper。
 
@@ -454,8 +458,8 @@ codex plugin remove kb@x-kb
 | 风险 | 缓解 |
 |---|---|
 | `Stop` continuation 循环 | `stop_hook_active` 在 wrapper 最外层短路 |
-| Codex hook session 与模型 CLI flow 桶错位 | wrapper 只把 delegate payload 的 session 映射为 ambient `KB_FLOW_SESSION` 或 `default`，原始 session 继续钉债务状态 |
-| 多个 Codex 会话默认共享 `default` flow 桶 | 与模型 CLI 的真实默认行为保持一致；需要隔离时以 `KB_FLOW_SESSION=<bucket>` 启动 Codex |
+| Codex hook session 与模型 CLI flow 桶错位 | wrapper 按 CLI 的完整优先链 `KB_FLOW_SESSION || CLAUDE_CODE_SESSION_ID || default` 映射 delegate payload，原始 session 继续钉债务状态 |
+| 多个 Codex 会话/仓库默认共享 `default` flow 桶 | 与模型 CLI 的真实默认行为保持一致；共享 sync marker 可能让一个会话的 KB 动作重置其他会话的债务观察，共享停滞实例也可能被多会话提醒；需要隔离时以 `KB_FLOW_SESSION=<bucket>` 启动 Codex |
 | wrapper 多一层 Node 子进程 | 20 秒 hook timeout；异常/超时静默放行；确定性进程测试 |
 | Codex plugin 只有用户级 scope | 安装前后双提示；scope 不透传 |
 | hooks 安装后未自动信任 | 安装后明确要求 `/hooks` 审查；真机测试使用隔离配置、已安装 plugin 和人工信任证据，不使用 trust bypass |
@@ -471,7 +475,7 @@ codex plugin remove kb@x-kb
 | 2026-07-19 | Codex `Stop` 使用 `decision:block + reason`，以 `stop_hook_active` 保证最多 continuation 一次。 |
 | 2026-07-19 | Codex plugin 诚实标为用户级；安装前后均提示 `/hooks` 信任要求，不增加交互确认。 |
 | 2026-07-19 | 不写消费仓 `.codex/hooks.json`；dev 联调用隔离 `CODEX_HOME`。 |
-| 2026-07-19 | Codex delegate 的 flow session 使用 ambient `KB_FLOW_SESSION` 或 `default`；债务状态继续使用原始 Codex session，避免 gate 桶错位。 |
+| 2026-07-19 | Codex delegate 的 flow session 使用与 CLI 相同的 `KB_FLOW_SESSION || CLAUDE_CODE_SESSION_ID || default`；债务状态继续使用原始 Codex session，避免 gate 桶错位。 |
 | 2026-07-19 | 不借功能任务修改无关 Windows `HOME` 测试基线。 |
 
 ## 官方事实来源
