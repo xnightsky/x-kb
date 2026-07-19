@@ -51,6 +51,7 @@ const ACTION_ITEM_TYPES = new Set([
   'command_execution',
   'file_change',
   'mcp_tool_call',
+  'todo_list',
   'tool_call',
   'web_search',
 ]);
@@ -61,7 +62,6 @@ const NON_ACTION_ITEM_TYPES = new Set([
   'message',
   'model_message',
   'reasoning',
-  'todo_list',
   'user_message',
 ]);
 
@@ -777,6 +777,48 @@ async function waitForProcessClose(child) {
   });
 }
 
+async function observeProcessClose(closePromise) {
+  let timeoutHandle;
+  try {
+    return await Promise.race([
+      closePromise.then((close) => ({ type: 'close', close })),
+      new Promise((resolveTimeout) => {
+        timeoutHandle = setTimeout(
+          () => resolveTimeout({ type: 'timeout' }),
+          PROCESS_TREE_KILL_GRACE_MS,
+        );
+      }),
+    ]);
+  } finally {
+    clearTimeout(timeoutHandle);
+  }
+}
+
+function isTreeKillTargetMissing(error) {
+  if (error?.code === 'ESRCH' || error?.cause?.code === 'ESRCH') return true;
+  if (error?.code !== 'ERR_PROCESS_TREE_KILL') return false;
+  const stderr = typeof error.stderr === 'string' ? error.stderr : '';
+  return /\b(?:process|pid)\b[\s\S]*(?:not found|no running instance)|(?:not found|no running instance)[\s\S]*\b(?:process|pid)\b|找不到[\s\S]*(?:进程|pid)|没有运行的任务实例/i.test(stderr);
+}
+
+function createFallbackKillError(child, cause, returnedFalse = false) {
+  const error = new Error(
+    `fallback kill 回收 PID ${child.pid} 失败`
+      + (returnedFalse ? '：child.kill 返回 false' : ''),
+    cause ? { cause } : undefined,
+  );
+  error.code = 'ERR_PROCESS_FALLBACK_KILL';
+  return error;
+}
+
+function createProcessCloseTimeoutError(child) {
+  const error = new Error(
+    `PID ${child.pid} 在回收后 ${PROCESS_TREE_KILL_GRACE_MS}ms 内未触发 close`,
+  );
+  error.code = 'ERR_PROCESS_CLOSE_TIMEOUT';
+  return error;
+}
+
 async function runTreeKillCommand(pid) {
   const killer = spawn(
     'taskkill.exe',
@@ -813,6 +855,10 @@ async function runTreeKillCommand(pid) {
       { cause: result.error },
     );
     error.code = 'ERR_PROCESS_TREE_KILL';
+    error.status = result.status;
+    error.signal = result.signal;
+    error.stdout = result.stdout;
+    error.stderr = result.stderr;
     throw error;
   }
 }
@@ -840,6 +886,7 @@ async function runNativeProcess(command, args, {
   env = process.env,
   timeout = SETUP_TIMEOUT_MS,
   treeKiller = terminateProcessTree,
+  fallbackKiller = (child) => child.kill('SIGKILL'),
 }) {
   let child;
   try {
@@ -869,11 +916,7 @@ async function runNativeProcess(command, args, {
   child.once('error', (error) => {
     spawnError = error;
   });
-  let closeObserved = false;
-  const closePromise = waitForProcessClose(child).then((closeResult) => {
-    closeObserved = true;
-    return closeResult;
-  });
+  const closePromise = waitForProcessClose(child);
   let timeoutHandle;
   const outcome = await Promise.race([
     closePromise.then((close) => ({ type: 'close', close })),
@@ -893,40 +936,44 @@ async function runNativeProcess(command, args, {
     );
     timeoutError.code = 'ETIMEDOUT';
     let treeKillError;
-    let fallbackKillRequested = false;
     try {
       await treeKiller(child);
     } catch (caughtTreeKillError) {
       treeKillError = caughtTreeKillError;
-      const closeAfterTreeKill = await Promise.race([
-        closePromise.then((closeResult) => ({
-          type: 'close',
-          close: closeResult,
-        })),
-        delay(PROCESS_TREE_KILL_GRACE_MS).then(() => ({ type: 'still-open' })),
-      ]);
-      if (closeAfterTreeKill.type === 'close') {
-        close = closeAfterTreeKill.close;
-      } else if (
-        !closeObserved
-        && child.exitCode === null
-        && child.signalCode === null
-      ) {
-        fallbackKillRequested = true;
-        try {
-          child.kill('SIGKILL');
-        } catch {
-          // The close event below remains the source of process termination truth.
-        }
-      }
     }
-    close ??= await closePromise;
-    if (
-      treeKillError
-      && fallbackKillRequested
-      && close.status === null
-    ) {
+
+    if (treeKillError && !isTreeKillTargetMissing(treeKillError)) {
       error = treeKillError;
+    }
+
+    const closeAfterTreeKill = await observeProcessClose(closePromise);
+    if (closeAfterTreeKill.type === 'close') {
+      close = closeAfterTreeKill.close;
+    } else {
+      let fallbackKillError;
+      try {
+        const fallbackResult = await fallbackKiller(child);
+        if (fallbackResult === false) {
+          fallbackKillError = createFallbackKillError(child, undefined, true);
+        }
+      } catch (cause) {
+        fallbackKillError = createFallbackKillError(child, cause);
+      }
+      error ??= fallbackKillError;
+
+      const closeAfterFallback = await observeProcessClose(closePromise);
+      if (closeAfterFallback.type === 'close') {
+        close = closeAfterFallback.close;
+      } else {
+        close = {
+          status: child.exitCode,
+          signal: child.signalCode,
+        };
+        error ??= createProcessCloseTimeoutError(child);
+        child.stdout.destroy();
+        child.stderr.destroy();
+        child.unref();
+      }
     }
     error ??= timeoutError;
   } else {
@@ -1122,7 +1169,12 @@ test('结构化 command event 才能证明 exact flow next 被 hook gate 阻断'
     /恰好一个逻辑 execution\/tool item/,
     '任何额外 Bash/tool 都必须使回放失败',
   );
-  for (const actionType of ['mcp_tool_call', 'web_search', 'file_change']) {
+  for (const actionType of [
+    'mcp_tool_call',
+    'web_search',
+    'file_change',
+    'todo_list',
+  ]) {
     assert.throws(
       () => assertSingleBlockedFlowNextEvent([
         events[3],
@@ -1315,6 +1367,52 @@ test('spawnSync 超时必须明确报告 ETIMEDOUT', () => {
   );
 });
 
+test('tree-kill PID missing 只接受 POSIX ESRCH 或 taskkill not-found stderr', () => {
+  assert.equal(
+    isTreeKillTargetMissing(Object.assign(new Error('POSIX missing'), {
+      code: 'ESRCH',
+    })),
+    true,
+  );
+  assert.equal(
+    isTreeKillTargetMissing(Object.assign(new Error('wrapped POSIX missing'), {
+      code: 'ERR_PROCESS_TREE_KILL',
+      cause: Object.assign(new Error('kill ESRCH'), { code: 'ESRCH' }),
+    })),
+    true,
+  );
+  assert.equal(
+    isTreeKillTargetMissing(Object.assign(new Error('Windows missing'), {
+      code: 'ERR_PROCESS_TREE_KILL',
+      stderr: 'ERROR: The process "4242" not found.',
+    })),
+    true,
+  );
+  assert.equal(
+    isTreeKillTargetMissing(Object.assign(new Error('Windows no instance'), {
+      code: 'ERR_PROCESS_TREE_KILL',
+      stderr: 'ERROR: The process with PID 4242 could not be terminated. Reason: There is no running instance of the task.',
+    })),
+    true,
+  );
+  for (const error of [
+    Object.assign(new Error('general tree failure'), {
+      code: 'ERR_PROCESS_TREE_KILL',
+      stderr: 'ERROR: Access is denied.',
+    }),
+    Object.assign(new Error('ERROR: The process "4242" not found.'), {
+      code: 'ERR_PROCESS_TREE_KILL',
+      stderr: '',
+    }),
+    Object.assign(new Error('wrong code'), {
+      code: 'EACCES',
+      stderr: 'ERROR: The process "4242" not found.',
+    }),
+  ]) {
+    assert.equal(isTreeKillTargetMissing(error), false);
+  }
+});
+
 test('异步 runner 保留 stdout、stderr、exit status 与 signal 语义', async () => {
   const result = await runNativeProcess(
     process.execPath,
@@ -1340,7 +1438,7 @@ test('timeout 后 tree-kill 与短命进程自然 close 竞态保留 ETIMEDOUT',
   const releasePath = join(fixture, 'release.marker');
   let treeKillCalls = 0;
   const treeKillError = Object.assign(new Error('fixture tree-kill race'), {
-    code: 'ERR_PROCESS_TREE_KILL',
+    code: 'ESRCH',
   });
   try {
     const result = await runNativeProcess(
@@ -1389,6 +1487,91 @@ test('timeout 后 tree-kill 与短命进程自然 close 竞态保留 ETIMEDOUT',
   }
 });
 
+test('tree-kill 一般错误不能因根进程 close 而掩盖存活后代', async () => {
+  const canonicalTemp = realpathSync.native(tmpdir());
+  const fixture = realpathSync.native(
+    mkdtempSync(join(canonicalTemp, 'x-kb-codex-descendant-survives-')),
+  );
+  assertInside(canonicalTemp, fixture, 'descendant-survives fixture');
+  const parentPath = join(fixture, 'parent.mjs');
+  const descendantPath = join(fixture, 'descendant.mjs');
+  const readyPath = join(fixture, 'descendant.ready');
+  const markerPath = join(fixture, 'descendant.marker');
+  writeFileSync(
+    descendantPath,
+    [
+      "import { writeFileSync } from 'node:fs';",
+      'const marker = process.argv.at(-1);',
+      "setTimeout(() => writeFileSync(marker, 'descendant survived root close', 'utf8'), 600);",
+      'setInterval(() => {}, 1_000);',
+    ].join('\n'),
+    'utf8',
+  );
+  writeFileSync(
+    parentPath,
+    [
+      "import { spawn } from 'node:child_process';",
+      "import { writeFileSync } from 'node:fs';",
+      'const [, , descendantPath, readyPath, markerPath] = process.argv;',
+      "const descendant = spawn(process.execPath, [descendantPath, markerPath], { detached: true, shell: false, stdio: 'ignore', windowsHide: true });",
+      "descendant.once('spawn', () => writeFileSync(readyPath, JSON.stringify({ pid: descendant.pid }), 'utf8'));",
+      'descendant.unref();',
+      'setInterval(() => {}, 1_000);',
+    ].join('\n'),
+    'utf8',
+  );
+
+  const treeKillError = Object.assign(new Error('fixture descendant tree-kill failure'), {
+    code: 'ERR_PROCESS_TREE_KILL',
+    stderr: 'Access is denied.',
+  });
+  let descendantPid;
+  try {
+    const result = await runNativeProcess(
+      process.execPath,
+      [parentPath, descendantPath, readyPath, markerPath],
+      {
+        cwd: fixture,
+        timeout: 20,
+        treeKiller: async (rootChild) => {
+          for (let attempt = 0; attempt < 100 && !existsSync(readyPath); attempt += 1) {
+            await delay(10);
+          }
+          assert.equal(existsSync(readyPath), true, 'fixture 必须先记录 descendant PID');
+          rootChild.kill('SIGKILL');
+          throw treeKillError;
+        },
+      },
+    );
+    descendantPid = JSON.parse(readFileSync(readyPath, 'utf8')).pid;
+
+    assert.equal(result.error, treeKillError);
+    assert.equal(result.error?.code, 'ERR_PROCESS_TREE_KILL');
+    await delay(800);
+    assert.equal(
+      existsSync(markerPath),
+      true,
+      '一般 tree-kill 错误后 descendant marker 必须证明后代仍存活',
+    );
+  } finally {
+    if (Number.isInteger(descendantPid)) {
+      try {
+        process.kill(descendantPid, 'SIGKILL');
+      } catch (error) {
+        if (error?.code !== 'ESRCH') throw error;
+      }
+      await delay(100);
+    }
+    assert.equal(
+      lstatSync(fixture).isSymbolicLink(),
+      false,
+      `拒绝删除 descendant-survives fixture link：${fixture}`,
+    );
+    assertInside(canonicalTemp, realpathSync.native(fixture), 'descendant-survives fixture');
+    rmSync(fixture, { recursive: true, force: true });
+  }
+});
+
 test('timeout 时 tree-kill 失败且进程仍存活必须保留回收错误', async () => {
   const treeKillError = Object.assign(new Error('fixture live tree-kill failure'), {
     code: 'ERR_PROCESS_TREE_KILL',
@@ -1406,6 +1589,90 @@ test('timeout 时 tree-kill 失败且进程仍存活必须保留回收错误', a
 
   assert.equal(result.error, treeKillError);
   assert.equal(result.error?.code, 'ERR_PROCESS_TREE_KILL');
+});
+
+test('fallback kill 抛错或返回 false 且 child 不 close 时 runner 有界返回错误', {
+  timeout: 5_000,
+}, async () => {
+  for (const mode of ['throw', 'false']) {
+    let fallbackCalls = 0;
+    let capturedChild;
+    const fallbackError = Object.assign(new Error(`fixture fallback ${mode}`), {
+      code: 'ERR_FIXTURE_FALLBACK_KILL',
+    });
+    const startedAt = Date.now();
+    try {
+      const result = await runNativeProcess(
+        process.execPath,
+        ['-e', 'setInterval(() => {}, 1_000);'],
+        {
+          timeout: 10,
+          treeKiller: async () => {
+            throw Object.assign(new Error('fixture PID missing before fallback'), {
+              code: 'ESRCH',
+            });
+          },
+          fallbackKiller: (child) => {
+            fallbackCalls += 1;
+            capturedChild = child;
+            if (mode === 'throw') throw fallbackError;
+            return false;
+          },
+        },
+      );
+      const elapsed = Date.now() - startedAt;
+
+      assert.equal(fallbackCalls, 1, `${mode} fixture 必须调用可注入 fallback killer`);
+      assert.ok(elapsed < 1_500, `${mode} fixture 必须有界返回，实际 ${elapsed}ms`);
+      assert.equal(result.error?.code, 'ERR_PROCESS_FALLBACK_KILL');
+      assert.equal(capturedChild.exitCode, null, `${mode} fixture 返回时 child 必须仍存活`);
+      assert.equal(capturedChild.signalCode, null, `${mode} fixture 返回时 child 必须仍存活`);
+      assert.equal(capturedChild.stdout.destroyed, true, `${mode} fixture 必须释放 stdout pipe`);
+      assert.equal(capturedChild.stderr.destroyed, true, `${mode} fixture 必须释放 stderr pipe`);
+    } finally {
+      if (capturedChild?.exitCode === null && capturedChild?.signalCode === null) {
+        capturedChild.kill('SIGKILL');
+        await delay(100);
+      }
+    }
+  }
+});
+
+test('tree-kill 返回但 child 不 close 时 runner 仍有界进入 fallback', {
+  timeout: 5_000,
+}, async () => {
+  let fallbackCalls = 0;
+  let capturedChild;
+  const startedAt = Date.now();
+  try {
+    const result = await runNativeProcess(
+      process.execPath,
+      ['-e', 'setTimeout(() => process.exit(0), 1_200);'],
+      {
+        timeout: 10,
+        treeKiller: async () => {},
+        fallbackKiller: (child) => {
+          fallbackCalls += 1;
+          capturedChild = child;
+          return false;
+        },
+      },
+    );
+    const elapsed = Date.now() - startedAt;
+
+    assert.equal(fallbackCalls, 1);
+    assert.ok(elapsed < 900, `tree-kill success close wait 必须有界，实际 ${elapsed}ms`);
+    assert.equal(result.error?.code, 'ERR_PROCESS_FALLBACK_KILL');
+    assert.equal(capturedChild.exitCode, null);
+    assert.equal(capturedChild.signalCode, null);
+    assert.equal(capturedChild.stdout.destroyed, true);
+    assert.equal(capturedChild.stderr.destroyed, true);
+  } finally {
+    if (capturedChild?.exitCode === null && capturedChild?.signalCode === null) {
+      capturedChild.kill('SIGKILL');
+      await delay(100);
+    }
+  }
 });
 
 test('异步 runner 超时后回收整个后代进程树', async (t) => {
