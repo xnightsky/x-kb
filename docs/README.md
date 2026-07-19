@@ -9,7 +9,8 @@
 | 路径 | 内容 |
 | --- | --- |
 | [`architecture/`](architecture/README.md) | **常青架构规范**(无日期前缀):职责边界、topology schema 等「当前如何构建」的活规范;与 `design/` 的定点决策记录分家 |
-| [`research/`](research/README.md) | kb 体系设计调研:9 个维度分析 + 路由/拓扑/历史 manifest 设计 + 落地建议(共 14 篇) |
+| [`research/`](research/README.md) | kb 体系多维设计调研、路由/拓扑/历史 manifest 设计与落地建议 |
+| [`research/recall/`](research/recall/README.md) | 召回时机与注意力研究索引：连接研究、宿主注入契约、标定与案例 |
 | [`design/2026-05-29-kb-skill-v2.md`](design/2026-05-29-kb-skill-v2.md) | v2 改版方案:子模式 / 深度协议 / 级联 / 路径变量化(status: completed) |
 | [`design/2026-06-09-kb-gc-compaction-circuit.md`](design/2026-06-09-kb-gc-compaction-circuit.md) | 后置可达性 GC 压缩电路:垃圾回收时算可达性、无损降级(status: active) |
 | [`design/2026-06-09-recall-eval-migration.md`](design/2026-06-09-recall-eval-migration.md) | 行为测试迁移到 recall-eval 具名决策裁决:31 fixture→6 `.recall/` 队列、旧 harness 退役、decision 接入(status: active，**取代原 behavior-test.md**) |
