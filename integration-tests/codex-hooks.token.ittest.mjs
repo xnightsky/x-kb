@@ -47,6 +47,23 @@ const SETUP_TIMEOUT_MS = 30_000;
 const DEFAULT_E2E_TIMEOUT_MS = 180_000;
 const MAX_E2E_TIMEOUT_MS = 600_000;
 const PROCESS_TREE_KILL_GRACE_MS = 250;
+const ACTION_ITEM_TYPES = new Set([
+  'command_execution',
+  'file_change',
+  'mcp_tool_call',
+  'tool_call',
+  'web_search',
+]);
+const NON_ACTION_ITEM_TYPES = new Set([
+  'agent_message',
+  'assistant_message',
+  'error',
+  'message',
+  'model_message',
+  'reasoning',
+  'todo_list',
+  'user_message',
+]);
 
 function quotePowerShell(value) {
   return `'${String(value).replaceAll("'", "''")}'`;
@@ -240,13 +257,21 @@ function unwrapRecordedCommand(command) {
 }
 
 function collectStructuredExecutionEvents(events) {
-  return events.flatMap((event, eventIndex) => (
-    event?.type?.startsWith('item.')
-      && typeof event.item?.type === 'string'
-      && /execution|tool/i.test(event.item.type)
-      ? [{ event, eventIndex }]
-      : []
-  ));
+  return events.flatMap((event, eventIndex) => {
+    if (!event?.type?.startsWith('item.')) return [];
+    const itemType = event.item?.type;
+    assert.ok(
+      typeof itemType === 'string' && itemType,
+      'Codex JSONL item event 必须包含非空 item.type',
+    );
+    if (NON_ACTION_ITEM_TYPES.has(itemType)) return [];
+    assert.equal(
+      ACTION_ITEM_TYPES.has(itemType),
+      true,
+      `未知 Codex JSONL item type 必须失败关闭：${itemType}`,
+    );
+    return [{ event, eventIndex }];
+  });
 }
 
 function collectLogicalExecutions(events) {
@@ -867,14 +892,27 @@ async function runNativeProcess(command, args, {
       `${command} 超时（ETIMEDOUT）`,
     );
     timeoutError.code = 'ETIMEDOUT';
+    let treeKillError;
+    let fallbackKillRequested = false;
     try {
       await treeKiller(child);
-    } catch (treeKillError) {
-      const childExited = closeObserved
-        || child.exitCode !== null
-        || child.signalCode !== null;
-      if (!childExited) {
-        error = treeKillError;
+    } catch (caughtTreeKillError) {
+      treeKillError = caughtTreeKillError;
+      const closeAfterTreeKill = await Promise.race([
+        closePromise.then((closeResult) => ({
+          type: 'close',
+          close: closeResult,
+        })),
+        delay(PROCESS_TREE_KILL_GRACE_MS).then(() => ({ type: 'still-open' })),
+      ]);
+      if (closeAfterTreeKill.type === 'close') {
+        close = closeAfterTreeKill.close;
+      } else if (
+        !closeObserved
+        && child.exitCode === null
+        && child.signalCode === null
+      ) {
+        fallbackKillRequested = true;
         try {
           child.kill('SIGKILL');
         } catch {
@@ -882,7 +920,14 @@ async function runNativeProcess(command, args, {
         }
       }
     }
-    close = await closePromise;
+    close ??= await closePromise;
+    if (
+      treeKillError
+      && fallbackKillRequested
+      && close.status === null
+    ) {
+      error = treeKillError;
+    }
     error ??= timeoutError;
   } else {
     clearTimeout(timeoutHandle);
@@ -1077,6 +1122,38 @@ test('结构化 command event 才能证明 exact flow next 被 hook gate 阻断'
     /恰好一个逻辑 execution\/tool item/,
     '任何额外 Bash/tool 都必须使回放失败',
   );
+  for (const actionType of ['mcp_tool_call', 'web_search', 'file_change']) {
+    assert.throws(
+      () => assertSingleBlockedFlowNextEvent([
+        events[3],
+        {
+          type: 'item.completed',
+          item: {
+            id: `extra-${actionType}`,
+            type: actionType,
+            status: 'completed',
+          },
+        },
+      ], exactCommand),
+      /恰好一个逻辑 execution\/tool item/,
+      `额外 ${actionType} 动作必须使回放失败`,
+    );
+  }
+  assert.throws(
+    () => assertSingleBlockedFlowNextEvent([
+      events[3],
+      {
+        type: 'item.completed',
+        item: {
+          id: 'extra-unknown-action',
+          type: 'future_action',
+          status: 'completed',
+        },
+      },
+    ], exactCommand),
+    /未知 Codex JSONL item type.*future_action/,
+    '未知 item type 必须失败关闭',
+  );
   assert.throws(
     () => assertSingleBlockedFlowNextEvent([events[3], events[3]], exactCommand),
     /生命周期.*item\.completed.*重复/,
@@ -1255,28 +1332,61 @@ test('异步 runner 保留 stdout、stderr、exit status 与 signal 语义', asy
 });
 
 test('timeout 后 tree-kill 与短命进程自然 close 竞态保留 ETIMEDOUT', async () => {
+  const canonicalTemp = realpathSync.native(tmpdir());
+  const fixture = realpathSync.native(
+    mkdtempSync(join(canonicalTemp, 'x-kb-codex-kill-close-race-')),
+  );
+  assertInside(canonicalTemp, fixture, 'kill-close race fixture');
+  const releasePath = join(fixture, 'release.marker');
   let treeKillCalls = 0;
   const treeKillError = Object.assign(new Error('fixture tree-kill race'), {
     code: 'ERR_PROCESS_TREE_KILL',
   });
-  const result = await runNativeProcess(
-    process.execPath,
-    ['-e', 'setTimeout(() => process.exit(0), 40);'],
-    {
-      timeout: 10,
-      treeKiller: async () => {
-        treeKillCalls += 1;
-        await delay(500);
-        throw treeKillError;
+  try {
+    const result = await runNativeProcess(
+      process.execPath,
+      [
+        '-e',
+        [
+          "import { existsSync } from 'node:fs';",
+          'const release = process.argv.at(-1);',
+          'const waitForRelease = () => {',
+          '  if (existsSync(release)) {',
+          '    setTimeout(() => process.exit(0), 25);',
+          '    return;',
+          '  }',
+          '  setTimeout(waitForRelease, 5);',
+          '};',
+          'waitForRelease();',
+        ].join('\n'),
+        releasePath,
+      ],
+      {
+        cwd: fixture,
+        timeout: 10,
+        treeKiller: async () => {
+          treeKillCalls += 1;
+          writeFileSync(releasePath, 'tree-kill rejected first', 'utf8');
+          throw treeKillError;
+        },
       },
-    },
-  );
+    );
 
-  assert.equal(treeKillCalls, 1, 'fixture 必须稳定进入可注入 tree-kill 竞态');
-  assert.equal(result.status, 0, '短命进程必须在 tree-kill 返回前自然 close');
-  assert.equal(result.signal, null);
-  assert.equal(result.error?.code, 'ETIMEDOUT');
-  assert.notEqual(result.error, treeKillError);
+    assert.equal(treeKillCalls, 1, 'fixture 必须稳定进入可注入 tree-kill 竞态');
+    assert.equal(existsSync(releasePath), true, 'tree-kill 拒绝必须先释放短命进程');
+    assert.equal(result.status, 0, '短命进程必须在 tree-kill 拒绝后自然 close');
+    assert.equal(result.signal, null);
+    assert.equal(result.error?.code, 'ETIMEDOUT');
+    assert.notEqual(result.error, treeKillError);
+  } finally {
+    assert.equal(
+      lstatSync(fixture).isSymbolicLink(),
+      false,
+      `拒绝删除 kill-close race fixture link：${fixture}`,
+    );
+    assertInside(canonicalTemp, realpathSync.native(fixture), 'kill-close race fixture');
+    rmSync(fixture, { recursive: true, force: true });
+  }
 });
 
 test('timeout 时 tree-kill 失败且进程仍存活必须保留回收错误', async () => {
