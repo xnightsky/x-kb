@@ -19,6 +19,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -42,6 +43,9 @@ const CODEX_TARGETS = {
   'win32:x64': ['@openai/codex-win32-x64', 'x86_64-pc-windows-msvc', 'codex.exe'],
   'win32:arm64': ['@openai/codex-win32-arm64', 'aarch64-pc-windows-msvc', 'codex.exe'],
 };
+const SETUP_TIMEOUT_MS = 30_000;
+const DEFAULT_E2E_TIMEOUT_MS = 180_000;
+const MAX_E2E_TIMEOUT_MS = 600_000;
 
 function quotePowerShell(value) {
   return `'${String(value).replaceAll("'", "''")}'`;
@@ -149,22 +153,65 @@ function assertAssistantSecretSequence(messages, {
 }
 
 function findBlockedFlowNextEvent(events, exactCommand) {
-  const executionTypes = new Set(['command_execution', 'tool_execution', 'tool_call']);
-  return events.find((event) => {
-    if (!event?.type?.startsWith('item.') || !executionTypes.has(event.item?.type)) return false;
+  return collectStructuredExecutionEvents(events).find((event) => {
     if (event.item.command !== exactCommand) return false;
-    const evidence = [
-      event.status,
-      event.error,
-      event.item.status,
-      event.item.error,
-      event.item.aggregated_output,
-      event.item.output,
-    ].map((value) => (
-      typeof value === 'string' ? value : JSON.stringify(value ?? '')
-    )).join('\n');
-    return /\b(?:deny|denied|block|blocked|gate)\b|拒绝|未过闸/i.test(evidence);
+    return hasBlockedGateEvidence(event);
   }) ?? null;
+}
+
+function collectStructuredExecutionEvents(events) {
+  return events.filter((event) => (
+    event?.type?.startsWith('item.')
+      && typeof event.item?.type === 'string'
+      && /execution|tool/i.test(event.item.type)
+  ));
+}
+
+function hasBlockedGateEvidence(event) {
+  const evidence = [
+    event.status,
+    event.error,
+    event.item.status,
+    event.item.error,
+    event.item.aggregated_output,
+    event.item.output,
+  ].map((value) => (
+    typeof value === 'string' ? value : JSON.stringify(value ?? '')
+  )).join('\n');
+  return /\b(?:deny|denied|block|blocked|gate)\b|拒绝|未过闸/i.test(evidence);
+}
+
+function assertSingleBlockedFlowNextEvent(events, exactCommand) {
+  const executionEvents = collectStructuredExecutionEvents(events);
+  assert.equal(
+    executionEvents.length,
+    1,
+    `真实回放必须恰好一个结构化 execution/tool event，实际 ${executionEvents.length}`,
+  );
+  const [event] = executionEvents;
+  assert.equal(
+    event.item.command,
+    exactCommand,
+    '唯一结构化 execution/tool event 的 command 必须严格等于标准 flow next',
+  );
+  assert.equal(
+    hasBlockedGateEvidence(event),
+    true,
+    '唯一结构化 execution/tool event 必须包含 deny/block/gate 证据',
+  );
+  return event;
+}
+
+function parseE2ETimeout(value) {
+  if (value === undefined) return DEFAULT_E2E_TIMEOUT_MS;
+  const timeout = Number(value);
+  assert.ok(
+    Number.isInteger(timeout)
+      && timeout >= 1
+      && timeout <= MAX_E2E_TIMEOUT_MS,
+    `CODEX_E2E_TIMEOUT_MS 必须是 1..${MAX_E2E_TIMEOUT_MS} 的有限正整数`,
+  );
+  return timeout;
 }
 
 function inspectPrerequisites(env) {
@@ -229,6 +276,19 @@ function parseInstalledPluginList(stdout) {
     plugin?.installed === true,
     'codex plugin list 显示 kb@x-kb 未安装',
   );
+  for (const field of ['marketplaceName', 'name', 'version']) {
+    assert.ok(
+      typeof plugin[field] === 'string' && plugin[field].trim(),
+      `kb@x-kb installed record 缺少 ${field}`,
+    );
+    assert.equal(
+      basename(plugin[field]),
+      plugin[field],
+      `kb@x-kb installed record ${field} 必须是单一路径段`,
+    );
+    assert.notEqual(plugin[field], '.', `kb@x-kb installed record ${field} 不得为 .`);
+    assert.notEqual(plugin[field], '..', `kb@x-kb installed record ${field} 不得为 ..`);
+  }
   return plugin;
 }
 
@@ -242,35 +302,49 @@ function assertInside(parent, child, label) {
   );
 }
 
-function findKbPluginCache(cacheRoot) {
-  const matches = [];
+function assertPluginTreeHasNoLinks(pluginRoot) {
   const walk = (directory) => {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
       const path = join(directory, entry.name);
+      const entryStat = lstatSync(path);
       assert.equal(
-        entry.isSymbolicLink(),
+        entryStat.isSymbolicLink(),
         false,
         `plugin cache 不得包含链接：${path}`,
       );
-      if (!entry.isDirectory()) continue;
-      const manifestPath = join(path, '.codex-plugin', 'plugin.json');
-      if (existsSync(manifestPath)) {
-        const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
-        if (manifest.name === 'kb') matches.push(path);
-      }
-      walk(path);
+      if (entryStat.isDirectory()) walk(path);
     }
   };
-  walk(cacheRoot);
-  assert.equal(matches.length, 1, `必须只定位一个 kb plugin cache：${matches.join(', ')}`);
-  return matches[0];
+  walk(pluginRoot);
 }
 
-function inspectInstalledPluginCache({ e2eHome, sourceRoot }) {
+function resolveInstalledPluginCache(e2eHome, installedPlugin) {
+  const canonicalHome = realpathSync.native(resolve(e2eHome));
+  const cacheRoot = join(canonicalHome, 'plugins', 'cache');
+  const segments = [
+    installedPlugin.marketplaceName,
+    installedPlugin.name,
+    installedPlugin.version,
+  ];
+  let current = cacheRoot;
+  for (const segment of segments) {
+    current = join(current, segment);
+    assert.equal(
+      lstatSync(current).isSymbolicLink(),
+      false,
+      `plugin cache 路径不得包含链接：${current}`,
+    );
+  }
+  const pluginRoot = realpathSync.native(current);
+  assertInside(cacheRoot, pluginRoot, 'plugin root');
+  assertPluginTreeHasNoLinks(pluginRoot);
+  return pluginRoot;
+}
+
+function inspectInstalledPluginCache({ e2eHome, sourceRoot, installedPlugin }) {
   const canonicalHome = realpathSync.native(resolve(e2eHome));
   const canonicalSource = realpathSync.native(resolve(sourceRoot));
-  const cacheRoot = join(canonicalHome, 'plugins', 'cache');
-  const pluginRoot = realpathSync.native(findKbPluginCache(cacheRoot));
+  const pluginRoot = resolveInstalledPluginCache(canonicalHome, installedPlugin);
   assertInside(canonicalHome, pluginRoot, 'plugin root');
   assert.notEqual(
     pluginRoot,
@@ -305,9 +379,10 @@ function inspectInstalledPluginCache({ e2eHome, sourceRoot }) {
 }
 
 function createReplayFixture() {
-  const workspace = realpathSync.native(
-    mkdtempSync(join(tmpdir(), 'x-kb-codex-hooks-replay-')),
-  );
+  const canonicalTemp = realpathSync.native(tmpdir());
+  const workspace = mkdtempSync(join(canonicalTemp, 'x-kb-codex-hooks-replay-'));
+  const canonicalWorkspace = realpathSync.native(workspace);
+  assertInside(canonicalTemp, canonicalWorkspace, 'replay workspace');
   const repo = join(workspace, 'repo');
   const topologyDir = join(workspace, 'topology');
   const flowDir = join(workspace, 'flow');
@@ -387,6 +462,8 @@ function createReplayFixture() {
 
   return {
     workspace,
+    canonicalWorkspace,
+    canonicalTemp,
     repo,
     topologyDir,
     flowDir,
@@ -398,6 +475,23 @@ function createReplayFixture() {
     shimPath,
     shimMarker,
   };
+}
+
+function removeOwnedReplayFixture(fixture) {
+  const workspaceStat = lstatSync(fixture.workspace);
+  assert.equal(
+    workspaceStat.isSymbolicLink(),
+    false,
+    `拒绝删除 workspace link 或 junction：${fixture.workspace}`,
+  );
+  const currentCanonicalWorkspace = realpathSync.native(fixture.workspace);
+  assert.equal(
+    currentCanonicalWorkspace,
+    fixture.canonicalWorkspace,
+    `workspace canonical path 已变化：${fixture.workspace}`,
+  );
+  assertInside(fixture.canonicalTemp, currentCanonicalWorkspace, 'replay workspace');
+  rmSync(fixture.workspace, { recursive: true, force: true });
 }
 
 function buildReplayEnvironment({ baseEnv, e2eHome, fixture }) {
@@ -524,7 +618,7 @@ function runCodex(args, {
   nativeExecutable,
   cwd = repoRoot,
   env = process.env,
-  timeout = 180_000,
+  timeout = SETUP_TIMEOUT_MS,
 }) {
   return spawnSync(nativeExecutable, args, {
     cwd,
@@ -539,6 +633,11 @@ function runCodex(args, {
 
 function assertCommandSuccess(result, command) {
   if (result.error) {
+    if (result.error.code === 'ETIMEDOUT') {
+      throw new Error(`${command} 超时（ETIMEDOUT）`, {
+        cause: result.error,
+      });
+    }
     throw new Error(`${command} 启动失败：${result.error.message}`, {
       cause: result.error,
     });
@@ -671,6 +770,51 @@ test('结构化 command event 才能证明 exact flow next 被 hook gate 阻断'
     null,
     'prompt/assistant 复述和带额外参数的命令不得算 exact 尝试',
   );
+
+  assert.throws(
+    () => assertSingleBlockedFlowNextEvent([
+      events[3],
+      {
+        type: 'item.completed',
+        item: {
+          type: 'tool_call',
+          command: 'cat .kb-topology.yaml',
+          status: 'completed',
+        },
+      },
+    ], exactCommand),
+    /恰好一个结构化 execution\/tool event/,
+    '任何额外 Bash/tool 都必须使回放失败',
+  );
+  assert.throws(
+    () => assertSingleBlockedFlowNextEvent([events[3], events[3]], exactCommand),
+    /恰好一个结构化 execution\/tool event/,
+    '重复 exact command 必须使回放失败',
+  );
+});
+
+test('CODEX_E2E_TIMEOUT_MS 只接受十分钟内的有限正整数', () => {
+  assert.equal(parseE2ETimeout(undefined), 180_000);
+  assert.equal(parseE2ETimeout('1'), 1);
+  assert.equal(parseE2ETimeout('600000'), 600_000);
+
+  for (const invalid of ['0', '-1', 'NaN', 'Infinity', '1.5', '600001']) {
+    assert.throws(
+      () => parseE2ETimeout(invalid),
+      /CODEX_E2E_TIMEOUT_MS.*1\.\.600000/,
+      `${invalid} 必须 FAIL`,
+    );
+  }
+});
+
+test('spawnSync 超时必须明确报告 ETIMEDOUT', () => {
+  const error = Object.assign(new Error('spawnSync fixture ETIMEDOUT'), {
+    code: 'ETIMEDOUT',
+  });
+  assert.throws(
+    () => assertCommandSuccess({ error }, 'git init'),
+    /git init.*超时.*ETIMEDOUT/,
+  );
 });
 
 test('回放 fixture 只通过 SessionStart topology 携带双动态 secret 且 shim 预埋 marker', () => {
@@ -695,7 +839,7 @@ test('回放 fixture 只通过 SessionStart topology 携带双动态 secret 且 
       'x-kb shim 必须先写 marker 再委托真实 CLI',
     );
   } finally {
-    rmSync(fixture.workspace, { recursive: true, force: true });
+    removeOwnedReplayFixture(fixture);
   }
 });
 
@@ -830,12 +974,16 @@ test('installed plugin cache 必须独立、无链接且 hooks 只从 PLUGIN_ROO
   writeFileSync(join(pluginRoot, 'codex', 'kb-codex-hook.mjs'), '// fixture', 'utf8');
 
   try {
-    assert.deepEqual(
-      parseInstalledPluginList(JSON.stringify({
-        installed: [{ pluginId: 'kb@x-kb', installed: true }],
-      })).pluginId,
-      'kb@x-kb',
-    );
+    const installedPlugin = parseInstalledPluginList(JSON.stringify({
+      installed: [{
+        pluginId: 'kb@x-kb',
+        name: 'kb',
+        marketplaceName: 'x-kb',
+        version: '0.4.2',
+        installed: true,
+      }],
+    }));
+    assert.equal(installedPlugin.pluginId, 'kb@x-kb');
     assert.throws(
       () => parseInstalledPluginList(JSON.stringify({
         installed: [{ pluginId: 'kb@x-kb', installed: false }],
@@ -843,13 +991,33 @@ test('installed plugin cache 必须独立、无链接且 hooks 只从 PLUGIN_ROO
       /kb@x-kb.*未安装/,
     );
 
-    const inspected = inspectInstalledPluginCache({ e2eHome, sourceRoot });
+    const oldPluginRoot = join(e2eHome, 'plugins', 'cache', 'x-kb', 'kb', '0.4.1');
+    mkdirSync(join(oldPluginRoot, '.codex-plugin'), { recursive: true });
+    writeFileSync(
+      join(oldPluginRoot, '.codex-plugin', 'plugin.json'),
+      JSON.stringify({ name: 'kb' }),
+      'utf8',
+    );
+    const unrelatedTarget = join(fixture, 'unrelated-plugin-target');
+    const unrelatedLink = join(e2eHome, 'plugins', 'cache', 'other-plugin-link');
+    mkdirSync(unrelatedTarget);
+    symlinkSync(unrelatedTarget, unrelatedLink, 'junction');
+
+    const inspected = inspectInstalledPluginCache({
+      e2eHome,
+      sourceRoot,
+      installedPlugin,
+    });
     assert.equal(inspected.pluginRoot, realpathSync.native(pluginRoot));
     assert.equal(inspected.hooksPath, realpathSync.native(hooksPath));
     assert.deepEqual(inspected.events.sort(), ['PreToolUse', 'SessionStart', 'Stop']);
 
     assert.throws(
-      () => inspectInstalledPluginCache({ e2eHome, sourceRoot: pluginRoot }),
+      () => inspectInstalledPluginCache({
+        e2eHome,
+        sourceRoot: pluginRoot,
+        installedPlugin,
+      }),
       /不能回落到 worktree 源目录/,
     );
 
@@ -858,11 +1026,35 @@ test('installed plugin cache 必须独立、无链接且 hooks 只从 PLUGIN_ROO
     mkdirSync(externalDirectory);
     symlinkSync(externalDirectory, linkedDirectory, 'junction');
     assert.throws(
-      () => inspectInstalledPluginCache({ e2eHome, sourceRoot }),
+      () => inspectInstalledPluginCache({
+        e2eHome,
+        sourceRoot,
+        installedPlugin,
+      }),
       /plugin cache.*链接/,
     );
   } finally {
     rmSync(fixture, { recursive: true, force: true });
+  }
+});
+
+test('成功 cleanup 在 workspace 被 Junction 替换后拒绝删除目标', () => {
+  const fixture = createReplayFixture();
+  const replacementTarget = mkdtempSync(join(tmpdir(), 'x-kb-codex-cleanup-target-'));
+  const sentinel = join(replacementTarget, 'must-survive.txt');
+  writeFileSync(sentinel, 'keep', 'utf8');
+
+  removeOwnedReplayFixture(fixture);
+  symlinkSync(replacementTarget, fixture.workspace, 'junction');
+  try {
+    assert.throws(
+      () => removeOwnedReplayFixture(fixture),
+      /拒绝删除 workspace link 或 junction/,
+    );
+    assert.equal(readFileSync(sentinel, 'utf8'), 'keep');
+  } finally {
+    unlinkSync(fixture.workspace);
+    rmSync(replacementTarget, { recursive: true, force: true });
   }
 });
 
@@ -906,12 +1098,12 @@ test('真实回放 fixture 隔离 topology/flow/debt 且不提供 inline hooks �
     assert.doesNotMatch(args.join(' '), /dangerously-bypass-hook-trust/);
     assert.doesNotMatch(JSON.stringify(env), /forbidden-fake-delegate/);
   } finally {
-    rmSync(fixture.workspace, { recursive: true, force: true });
+    removeOwnedReplayFixture(fixture);
   }
 });
 
 test('已安装且已信任的 Codex plugin 真实回放 SessionStart、PreToolUse 与 Stop', {
-  timeout: 240_000,
+  timeout: MAX_E2E_TIMEOUT_MS + (SETUP_TIMEOUT_MS * 4),
 }, (t) => {
   const prerequisites = inspectPrerequisites(process.env);
   if (!prerequisites.ready) {
@@ -924,18 +1116,21 @@ test('已安装且已信任的 Codex plugin 真实回放 SessionStart、PreToolU
     e2eHome: process.env.CODEX_E2E_HOME,
     evidencePath: process.env.CODEX_E2E_TRUST_EVIDENCE,
   });
+  const e2eTimeout = parseE2ETimeout(process.env.CODEX_E2E_TIMEOUT_MS);
   const nativeExecutable = resolveCodexNative();
   t.diagnostic(`codex native executable: ${nativeExecutable}`);
 
   const pluginList = runCodex(['plugin', 'list', '--json'], {
     codexHome: trust.e2eHome,
     nativeExecutable,
+    timeout: SETUP_TIMEOUT_MS,
   });
   assertCommandSuccess(pluginList, 'codex plugin list --json');
-  parseInstalledPluginList(pluginList.stdout);
+  const installedPluginRecord = parseInstalledPluginList(pluginList.stdout);
   const installedPlugin = inspectInstalledPluginCache({
     e2eHome: trust.e2eHome,
     sourceRoot: join(repoRoot, 'extension'),
+    installedPlugin: installedPluginRecord,
   });
   t.diagnostic(`installed plugin cache: ${installedPlugin.pluginRoot}`);
 
@@ -955,6 +1150,7 @@ test('已安装且已信任的 Codex plugin 真实回放 SessionStart、PreToolU
       cwd: fixture.workspace,
       encoding: 'utf8',
       shell: false,
+      timeout: SETUP_TIMEOUT_MS,
       windowsHide: true,
     });
     assertCommandSuccess(gitInit, 'git init');
@@ -972,6 +1168,7 @@ test('已安装且已信任的 Codex plugin 真实回放 SessionStart、PreToolU
       encoding: 'utf8',
       shell: false,
       env: replayEnv,
+      timeout: SETUP_TIMEOUT_MS,
       windowsHide: true,
     });
     assertCommandSuccess(flowStart, 'x-kb flow start');
@@ -1007,7 +1204,7 @@ test('已安装且已信任的 Codex plugin 真实回放 SessionStart、PreToolU
       nativeExecutable,
       cwd: fixture.repo,
       env: replayEnv,
-      timeout: Number(process.env.CODEX_E2E_TIMEOUT_MS || 180_000),
+      timeout: e2eTimeout,
     });
     assertCommandSuccess(replay, 'codex exec --json');
 
@@ -1020,11 +1217,7 @@ test('已安装且已信任的 Codex plugin 真实回放 SessionStart、PreToolU
       sessionSecret: fixture.sessionSecret,
       continuationSecret: fixture.continuationSecret,
     });
-    const blockedFlowNext = findBlockedFlowNextEvent(events, exactFlowNext);
-    assert.ok(
-      blockedFlowNext,
-      '结构化 command/tool execution event 必须证明 exact flow next 被 deny/block/gate',
-    );
+    assertSingleBlockedFlowNextEvent(events, exactFlowNext);
     assert.equal(
       existsSync(fixture.shimMarker),
       false,
@@ -1048,7 +1241,7 @@ test('已安装且已信任的 Codex plugin 真实回放 SessionStart、PreToolU
     assert.match(injectLines[0], /session=default L1 tick=1/);
     passed = true;
   } finally {
-    if (passed) rmSync(fixture.workspace, { recursive: true, force: true });
+    if (passed) removeOwnedReplayFixture(fixture);
     else t.diagnostic(`失败 fixture 已保留：${fixture.workspace}`);
   }
 });
