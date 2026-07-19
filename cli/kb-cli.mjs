@@ -153,6 +153,11 @@ if (cmd === 'trace-on' || cmd === 'trace-off') {
   process.exit(runToggleCli(cmd === 'trace-on', { keyPath: ['cli', 'trace', 'enable'], label: 'KB 召回 trace' }));
 }
 
+if (cmd === '__runtime-probe') {
+  const { runRuntimeProbeCli } = await import('./commands/kb-runtime-probe.mjs');
+  process.exit(runRuntimeProbeCli());
+}
+
 // 外部子命令插件回退（Git 式）：内置全未命中时，才尝试 PATH 上的 x-kb-<cmd>。
 // 仅显式触发、不启动扫 PATH、不 import 插件、不写 KB sync 标记；递归/信号/退出码保真见 kb-cli-subcmd.mjs。
 // rest = 子命令名之后的原始参数（git 剥名透传）。命中即透传退出，未命中回落下方硬失败。

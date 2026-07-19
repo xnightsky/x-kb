@@ -8,11 +8,31 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, readFileSync, writeFileSync, mkdtempSync, rmSync, existsSync, mkdirSync, utimesSync } from 'node:fs';
+import {
+  chmodSync,
+  readFileSync,
+  writeFileSync,
+  mkdtempSync,
+  rmSync,
+  existsSync,
+  mkdirSync,
+  realpathSync,
+  statSync,
+  symlinkSync,
+  utimesSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseTopology, validateTopologySchema, baseTopologyPath, getRouterId, isKbEnabled, getEnabledScenarios } from '../cli/lib/kb-topology.mjs';
+import {
+  parseTopology,
+  validateTopologySchema,
+  baseTopologyPath,
+  getRouterId,
+  isKbEnabled,
+  getEnabledScenarios,
+  resolveTopologyPath,
+} from '../cli/lib/kb-topology.mjs';
 import {
   validateTopologyExtended,
   MAX_MACHINE_STATES,
@@ -111,6 +131,174 @@ try {
   assert.equal(runCli(['plugins', 'list', '--bad']).status, 2);
   ok('plugins list 空态与错误码契约');
 } catch (e) { bad('plugins list errors', e); }
+
+// 1f. 私有 runtime probe：固定协议、有效/启用、canonical path，且不碰 sync / trace
+{
+  const testName = '__runtime-probe --json 返回 v1 严格 JSON 且无 sync/trace 副作用';
+  const dir = mkdtempSync(join(tmpdir(), 'kb-runtime-probe-'));
+  try {
+    const configDir = join(dir, 'config');
+    const flowDir = join(dir, 'flow');
+    const tracePath = join(dir, 'recall-trace.jsonl');
+    const markerPath = join(flowDir, 'probe-session.sync');
+    mkdirSync(configDir);
+    mkdirSync(flowDir);
+    const topologyFile = join(configDir, '.kb-topology.yaml');
+    writeFileSync(
+      topologyFile,
+      `extends: ${JSON.stringify(baseTopologyPath)}\nversion: 2\nskills: {}\ncli:\n  flow:\n    machines: []\n  scenarios: []\n  trace:\n    enable: true\n    path: ${JSON.stringify(tracePath)}\n`,
+      'utf-8',
+    );
+    writeFileSync(markerPath, 'existing-sync\n', 'utf-8');
+    writeFileSync(tracePath, '{"existing":"trace"}\n', 'utf-8');
+    const oldTime = new Date('2020-01-02T03:04:05.000Z');
+    utimesSync(markerPath, oldTime, oldTime);
+    utimesSync(tracePath, oldTime, oldTime);
+    const before = {
+      marker: { content: readFileSync(markerPath, 'utf-8'), mtimeMs: statSync(markerPath).mtimeMs },
+      trace: { content: readFileSync(tracePath, 'utf-8'), mtimeMs: statSync(tracePath).mtimeMs },
+    };
+
+    const r = runCliEnv(['__runtime-probe', '--json'], {
+      KB_CLI_PATH: '',
+      X_KB_DIR: configDir,
+      X_KB_RUNTIME_TOPOLOGY_ONLY: '1',
+      KB_FLOW_DIR: flowDir,
+      KB_FLOW_SESSION: 'probe-session',
+    });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.equal(r.stderr, '');
+    const data = JSON.parse(r.stdout);
+    assert.deepEqual(Object.keys(data), ['protocol', 'ok', 'enabled', 'path', 'errors']);
+    assert.equal(data.protocol, 'x-kb-runtime-probe/v1');
+    assert.equal(data.ok, true);
+    assert.equal(data.enabled, true);
+    assert.equal(data.path, realpathSync(topologyFile));
+    assert.deepEqual(data.errors, []);
+    assert.deepEqual(
+      { content: readFileSync(markerPath, 'utf-8'), mtimeMs: statSync(markerPath).mtimeMs },
+      before.marker,
+    );
+    assert.deepEqual(
+      { content: readFileSync(tracePath, 'utf-8'), mtimeMs: statSync(tracePath).mtimeMs },
+      before.trace,
+    );
+    ok(testName);
+  } catch (e) { bad(testName, e); }
+  finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+// 1g. 非法 runtime：协议仍可解析，ok/enabled 均 false，退出 1
+{
+  const testName = '__runtime-probe 非法 topology 返回 ok:false';
+  const dir = mkdtempSync(join(tmpdir(), 'kb-runtime-probe-invalid-'));
+  try {
+    const topologyFile = join(dir, '.kb-topology.yaml');
+    writeFileSync(topologyFile, 'version: invalid\n', 'utf-8');
+    const r = runCliEnv(['__runtime-probe', '--json'], {
+      KB_CLI_PATH: '',
+      X_KB_DIR: dir,
+      X_KB_RUNTIME_TOPOLOGY_ONLY: '1',
+    });
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    const data = JSON.parse(r.stdout);
+    assert.equal(data.protocol, 'x-kb-runtime-probe/v1');
+    assert.equal(data.ok, false);
+    assert.equal(data.enabled, false);
+    assert.equal(data.path, realpathSync(topologyFile));
+    assert.ok(data.errors.length > 0);
+    ok(testName);
+  } catch (e) { bad(testName, e); }
+  finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+// 1h. cli.enable:false 只关闭注入，不把有效 topology 误判为 invalid
+{
+  const testName = '__runtime-probe cli.enable:false 返回 ok:true/enabled:false';
+  const dir = mkdtempSync(join(tmpdir(), 'kb-runtime-probe-disabled-'));
+  try {
+    const topologyFile = join(dir, '.kb-topology.yaml');
+    writeFileSync(
+      topologyFile,
+      `extends: ${JSON.stringify(baseTopologyPath)}\nversion: 2\nskills: {}\ncli:\n  enable: false\n  flow:\n    machines: []\n  scenarios: []\n`,
+      'utf-8',
+    );
+    const r = runCliEnv(['__runtime-probe', '--json'], {
+      KB_CLI_PATH: '',
+      X_KB_DIR: dir,
+      X_KB_RUNTIME_TOPOLOGY_ONLY: '1',
+    });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const data = JSON.parse(r.stdout);
+    assert.equal(data.ok, true);
+    assert.equal(data.enabled, false);
+    assert.equal(data.path, realpathSync(topologyFile));
+    assert.deepEqual(data.errors, []);
+    ok(testName);
+  } catch (e) { bad(testName, e); }
+  finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+// 1i. runtime-only 缺失时禁止 example 回退；普通 validate 保持既有回退
+{
+  const testName = 'runtime-only 缺失不回退 example，普通 validate --json 仍回退';
+  const dir = mkdtempSync(join(tmpdir(), 'kb-runtime-probe-missing-'));
+  try {
+    const probe = runCliEnv(['__runtime-probe', '--json'], {
+      KB_CLI_PATH: '',
+      X_KB_DIR: dir,
+      X_KB_RUNTIME_TOPOLOGY_ONLY: '1',
+    });
+    assert.equal(probe.status, 1, probe.stdout + probe.stderr);
+    const probeData = JSON.parse(probe.stdout);
+    assert.equal(probeData.ok, false);
+    assert.equal(probeData.enabled, false);
+    assert.equal(probeData.path, join(realpathSync(dir), '.kb-topology.yaml'));
+    assert.match(probeData.errors.join('\n'), /拓扑文件不存在/);
+
+    const validate = runCliEnv(['validate', '--json'], {
+      KB_CLI_PATH: '',
+      X_KB_DIR: dir,
+      X_KB_RUNTIME_TOPOLOGY_ONLY: '',
+    });
+    assert.equal(validate.status, 0, validate.stdout + validate.stderr);
+    const validateData = JSON.parse(validate.stdout);
+    assert.equal(validateData.ok, true);
+    assert.equal(validateData.path, realpathSync(join(kbRoot, '.kb-topology.example.yaml')));
+    ok(testName);
+  } catch (e) { bad(testName, e); }
+  finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+// 1j. 普通 resolver 保留链接侧路径，避免改变相对 extends 的既有解析基准
+{
+  const testName = 'resolveTopologyPath 普通模式保持链接侧 runtime 路径';
+  const dir = mkdtempSync(join(tmpdir(), 'kb-topology-link-'));
+  const oldDir = process.env.X_KB_DIR;
+  const oldRuntimeOnly = process.env.X_KB_RUNTIME_TOPOLOGY_ONLY;
+  try {
+    delete process.env.X_KB_DIR;
+    delete process.env.X_KB_RUNTIME_TOPOLOGY_ONLY;
+    const realRoot = join(dir, 'real-repo');
+    const linkedRoot = join(dir, 'linked-repo');
+    mkdirSync(join(realRoot, '.git'), { recursive: true });
+    writeFileSync(join(realRoot, '.kb-topology.yaml'), 'version: 2\n', 'utf-8');
+    symlinkSync(realRoot, linkedRoot, process.platform === 'win32' ? 'junction' : 'dir');
+
+    assert.equal(
+      resolveTopologyPath(linkedRoot),
+      resolve(linkedRoot, '.kb-topology.yaml'),
+      '普通调用不应 realpath 链接，否则相对 extends 的基准会漂移',
+    );
+    ok(testName);
+  } catch (e) { bad(testName, e); }
+  finally {
+    if (oldDir === undefined) delete process.env.X_KB_DIR; else process.env.X_KB_DIR = oldDir;
+    if (oldRuntimeOnly === undefined) delete process.env.X_KB_RUNTIME_TOPOLOGY_ONLY;
+    else process.env.X_KB_RUNTIME_TOPOLOGY_ONLY = oldRuntimeOnly;
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
 
 // 2. validate --json
 try {
