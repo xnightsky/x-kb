@@ -47,7 +47,7 @@ export function runRuntimeProbeCli(args = [], opts = {}) {
   const exactJson = rawArgs.length === 1 && rawArgs[0] === '--json';
   if (!opts.wantJson || args.length !== 0 || !exactJson) return 2;
 
-  const resolvedPath = resolveTopologyPath();
+  const resolvedPath = resolveTopologyPath(process.cwd(), { runtimeOnly: true });
   const loaded = loadTopology(resolvedPath);
   const errors = loaded.ok && loaded.data
     ? validateTopologyExtended(loaded.data)

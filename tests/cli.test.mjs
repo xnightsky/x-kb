@@ -92,6 +92,7 @@ try {
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /plugins\s+外部插件工具/);
   assert.match(r.stdout, /x-kb plugins list/);
+  assert.doesNotMatch(r.stdout + r.stderr, /__runtime-probe/);
   ok('help 静态提示 plugins list（空 PATH 仍成功）');
 } catch (e) { bad('help plugin hint', e); }
 
@@ -244,6 +245,18 @@ try {
   const testName = 'runtime-only 缺失不回退 example，普通 validate --json 仍回退';
   const dir = mkdtempSync(join(tmpdir(), 'kb-runtime-probe-missing-'));
   try {
+    const probeWithoutDelegateEnv = runCliEnv(['__runtime-probe', '--json'], {
+      KB_CLI_PATH: '',
+      X_KB_DIR: dir,
+      X_KB_RUNTIME_TOPOLOGY_ONLY: '',
+    });
+    assert.equal(probeWithoutDelegateEnv.status, 1, probeWithoutDelegateEnv.stdout + probeWithoutDelegateEnv.stderr);
+    const implicitStrictData = JSON.parse(probeWithoutDelegateEnv.stdout);
+    assert.equal(implicitStrictData.ok, false);
+    assert.equal(implicitStrictData.enabled, false);
+    assert.equal(implicitStrictData.path, join(realpathSync(dir), '.kb-topology.yaml'));
+    assert.match(implicitStrictData.errors.join('\n'), /拓扑文件不存在/);
+
     const probe = runCliEnv(['__runtime-probe', '--json'], {
       KB_CLI_PATH: '',
       X_KB_DIR: dir,
@@ -306,7 +319,45 @@ try {
   }
 }
 
-// 1k. probe 必须沿链接侧路径解析相对 extends，仅协议 path canonicalize
+// 1k. 显式 runtimeOnly option 与授权后的 env delegate 均严格；默认调用仍回退 example
+{
+  const testName = 'resolveTopologyPath runtimeOnly option/env delegate 与普通 fallback 分离';
+  const dir = mkdtempSync(join(tmpdir(), 'kb-topology-runtime-only-option-'));
+  const oldDir = process.env.X_KB_DIR;
+  const oldRuntimeOnly = process.env.X_KB_RUNTIME_TOPOLOGY_ONLY;
+  try {
+    const repo = join(dir, 'repo');
+    const configDir = join(repo, 'config');
+    mkdirSync(join(repo, '.git'), { recursive: true });
+    mkdirSync(configDir);
+    writeFileSync(join(repo, '.kb-topology.example.yaml'), 'version: 2\n', 'utf-8');
+    process.env.X_KB_DIR = configDir;
+    delete process.env.X_KB_RUNTIME_TOPOLOGY_ONLY;
+
+    assert.equal(resolveTopologyPath(repo), join(repo, '.kb-topology.example.yaml'));
+    assert.equal(
+      resolveTopologyPath(repo, { runtimeOnly: true }),
+      join(configDir, '.kb-topology.yaml'),
+      'probe 显式 strict option 不应依赖 delegate env',
+    );
+
+    process.env.X_KB_RUNTIME_TOPOLOGY_ONLY = '1';
+    assert.equal(
+      resolveTopologyPath(repo),
+      join(configDir, '.kb-topology.yaml'),
+      '授权后的 delegate env 保留同一严格执行契约',
+    );
+    ok(testName);
+  } catch (e) { bad(testName, e); }
+  finally {
+    if (oldDir === undefined) delete process.env.X_KB_DIR; else process.env.X_KB_DIR = oldDir;
+    if (oldRuntimeOnly === undefined) delete process.env.X_KB_RUNTIME_TOPOLOGY_ONLY;
+    else process.env.X_KB_RUNTIME_TOPOLOGY_ONLY = oldRuntimeOnly;
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// 1l. probe 必须沿链接侧路径解析相对 extends，仅协议 path canonicalize
 {
   const testName = '__runtime-probe 链接侧相对 extends 有效且输出 canonical path';
   const dir = mkdtempSync(join(tmpdir(), 'kb-runtime-probe-link-'));
@@ -351,7 +402,7 @@ try {
   finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
-// 1l. 私有探针只接受精确 --json；其他参数静默失败且不产生 I/O
+// 1m. 私有探针只接受精确 --json；其他参数静默失败且不产生 I/O
 {
   const testName = '__runtime-probe 非精确参数静默非零且无副作用';
   const dir = mkdtempSync(join(tmpdir(), 'kb-runtime-probe-args-'));
@@ -410,9 +461,9 @@ try {
   finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
-// 1m. 私有参数闸门早于 KB_CLI_PATH redirect，错误调用绝不执行外部脚本
+// 1n. 私有参数闸门早于 KB_CLI_PATH redirect，错误与合法调用均不执行外部脚本
 {
-  const testName = '__runtime-probe 错误参数早于 redirect 静默拒绝';
+  const testName = '__runtime-probe 合法/错误调用均早于 redirect';
   const dir = mkdtempSync(join(tmpdir(), 'kb-runtime-probe-redirect-'));
   try {
     const redirectCli = join(dir, 'redirect-sentinel.mjs');
@@ -432,6 +483,21 @@ try {
     assert.equal(r.stdout, '');
     assert.equal(r.stderr, '');
     assert.equal(existsSync(sentinel), false, '私有参数闸门前不得执行 KB_CLI_PATH 目标');
+
+    writeFileSync(join(dir, '.kb-topology.yaml'), readFileSync(baseTopologyPath, 'utf-8'), 'utf-8');
+    const valid = runCliEnv(['__runtime-probe', '--json'], {
+      KB_CLI_PATH: redirectCli,
+      PROBE_REDIRECT_SENTINEL: sentinel,
+      X_KB_DIR: dir,
+      X_KB_RUNTIME_TOPOLOGY_ONLY: '',
+    });
+    assert.equal(valid.status, 0, valid.stdout + valid.stderr);
+    assert.equal(valid.stderr, '');
+    assert.deepEqual(
+      Object.keys(JSON.parse(valid.stdout)),
+      ['protocol', 'ok', 'enabled', 'path', 'errors'],
+    );
+    assert.equal(existsSync(sentinel), false, '合法 probe 也不得执行 KB_CLI_PATH 目标');
     ok(testName);
   } catch (e) { bad(testName, e); }
   finally { rmSync(dir, { recursive: true, force: true }); }
