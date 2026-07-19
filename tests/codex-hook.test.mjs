@@ -61,7 +61,7 @@ else if (payload.hook_event_name === 'Stop') {
 after(() => rmSync(workDir, { recursive: true, force: true }));
 
 const ISOLATED_ENV_KEYS = [
-  'KB_CODEX_DEBUG',
+  'KB_DEBT_DEBUG',
   'KB_CODEX_DELEGATE_PATH',
   'KB_CODEX_DELEGATE_TIMEOUT_MS',
   'KB_DEBT_DIR',
@@ -164,7 +164,7 @@ test('delegate 缺失、非零与无效 stdout 均静默放行', () => {
   }));
 });
 
-test('delegate stderr 默认丢弃，仅 KB_CODEX_DEBUG 非空时转发', () => {
+test('delegate stderr 默认丢弃，仅 KB_DEBT_DEBUG 非空时转发', () => {
   const quiet = runHook(JSON.stringify({ hook_event_name: 'SessionStart' }), {
     KB_CODEX_DELEGATE_PATH: delegatePath,
     FAKE_STDERR: 'delegate diagnostic',
@@ -175,7 +175,7 @@ test('delegate stderr 默认丢弃，仅 KB_CODEX_DEBUG 非空时转发', () => 
 
   const debug = runHook(JSON.stringify({ hook_event_name: 'SessionStart' }), {
     KB_CODEX_DELEGATE_PATH: delegatePath,
-    KB_CODEX_DEBUG: '1',
+    KB_DEBT_DEBUG: '1',
     FAKE_STDERR: 'delegate diagnostic',
   });
   assert.equal(debug.status, 0);

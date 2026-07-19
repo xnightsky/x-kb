@@ -53,7 +53,7 @@ async function main() {
       windowsHide: true,
     });
 
-    if (env.KB_CODEX_DEBUG && child.stderr) process.stderr.write(child.stderr);
+    if (env.KB_DEBT_DEBUG && child.stderr) process.stderr.write(child.stderr);
     if (child.error || child.status !== 0) return;
 
     const output = transformDelegateOutput(payload.hook_event_name, child.stdout);
