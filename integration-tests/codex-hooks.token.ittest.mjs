@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import {
   chmodSync,
   closeSync,
@@ -32,6 +33,7 @@ import {
   relative,
   resolve,
 } from 'node:path';
+import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -47,6 +49,8 @@ const SETUP_TIMEOUT_MS = 30_000;
 const DEFAULT_E2E_TIMEOUT_MS = 180_000;
 const MAX_E2E_TIMEOUT_MS = 600_000;
 const PROCESS_TREE_KILL_GRACE_MS = 250;
+const PROCESS_CLEANUP_OPERATION_TIMEOUT_MS = 1_000;
+const TASKKILL_TIMEOUT_MS = 750;
 const ACTION_ITEM_TYPES = new Set([
   'command_execution',
   'file_change',
@@ -794,6 +798,32 @@ async function observeProcessClose(closePromise) {
   }
 }
 
+async function observeOperation(operation, timeout, createTimeoutError) {
+  let timeoutHandle;
+  const operationOutcome = Promise.resolve()
+    .then(operation)
+    .then(
+      (value) => ({ type: 'success', value }),
+      (error) => ({ type: 'error', error }),
+    );
+  try {
+    return await Promise.race([
+      operationOutcome,
+      new Promise((resolveTimeout) => {
+        timeoutHandle = setTimeout(
+          () => resolveTimeout({
+            type: 'error',
+            error: createTimeoutError(),
+          }),
+          timeout,
+        );
+      }),
+    ]);
+  } finally {
+    clearTimeout(timeoutHandle);
+  }
+}
+
 function isTreeKillTargetMissing(error) {
   if (error?.code === 'ESRCH' || error?.cause?.code === 'ESRCH') return true;
   if (error?.code !== 'ERR_PROCESS_TREE_KILL') return false;
@@ -819,8 +849,23 @@ function createProcessCloseTimeoutError(child) {
   return error;
 }
 
-async function runTreeKillCommand(pid) {
-  const killer = spawn(
+function createCleanupOperationTimeoutError(kind, child, timeout) {
+  const code = kind === 'tree'
+    ? 'ERR_PROCESS_TREE_KILL_TIMEOUT'
+    : 'ERR_PROCESS_FALLBACK_KILL_TIMEOUT';
+  const error = new Error(
+    `${kind === 'tree' ? 'tree-kill' : 'fallback kill'} 回收 PID ${child.pid}`
+      + ` 超过 ${timeout}ms deadline`,
+  );
+  error.code = code;
+  return error;
+}
+
+async function runTreeKillCommand(pid, {
+  timeout = TASKKILL_TIMEOUT_MS,
+  processSpawner = spawn,
+} = {}) {
+  const killer = processSpawner(
     'taskkill.exe',
     ['/PID', String(pid), '/T', '/F'],
     {
@@ -833,32 +878,69 @@ async function runTreeKillCommand(pid) {
   const stderr = [];
   killer.stdout.on('data', (chunk) => stdout.push(chunk));
   killer.stderr.on('data', (chunk) => stderr.push(chunk));
-  const result = await new Promise((resolveKill) => {
-    let error;
-    killer.once('error', (spawnError) => {
-      error = spawnError;
-    });
-    killer.once('close', (status, signal) => {
-      resolveKill({
-        status,
-        signal,
-        error,
-        stdout: Buffer.concat(stdout).toString('utf8'),
-        stderr: Buffer.concat(stderr).toString('utf8'),
-      });
-    });
+  let spawnError;
+  killer.on('error', (error) => {
+    spawnError ??= error;
   });
-  if (result.error || result.status !== 0) {
+  let timeoutHandle;
+  const result = await Promise.race([
+    new Promise((resolveKill) => {
+      killer.once('close', (status, signal) => {
+        resolveKill({
+          type: 'close',
+          status,
+          signal,
+        });
+      });
+    }),
+    new Promise((resolveTimeout) => {
+      timeoutHandle = setTimeout(() => {
+        resolveTimeout({ type: 'timeout' });
+      }, timeout);
+    }),
+  ]);
+  clearTimeout(timeoutHandle);
+
+  if (result.type === 'timeout') {
+    let killError;
+    let killResult;
+    try {
+      killResult = killer.kill('SIGKILL');
+    } catch (error) {
+      killError = error;
+    }
+    killer.stdout.destroy();
+    killer.stderr.destroy();
+    killer.unref();
+    const error = new Error(
+      `taskkill 回收 PID ${pid} 超过 ${timeout}ms deadline`,
+      killError ? { cause: killError } : undefined,
+    );
+    error.code = 'ERR_TASKKILL_TIMEOUT';
+    error.killResult = killResult;
+    error.stdout = Buffer.concat(stdout).toString('utf8');
+    error.stderr = Buffer.concat(stderr).toString('utf8');
+    throw error;
+  }
+
+  const completed = {
+    status: result.status,
+    signal: result.signal,
+    error: spawnError,
+    stdout: Buffer.concat(stdout).toString('utf8'),
+    stderr: Buffer.concat(stderr).toString('utf8'),
+  };
+  if (completed.error || completed.status !== 0) {
     const error = new Error(
       `taskkill 回收 PID ${pid} 失败`
-        + `\nstdout:\n${result.stdout}\nstderr:\n${result.stderr}`,
-      { cause: result.error },
+        + `\nstdout:\n${completed.stdout}\nstderr:\n${completed.stderr}`,
+      { cause: completed.error },
     );
     error.code = 'ERR_PROCESS_TREE_KILL';
-    error.status = result.status;
-    error.signal = result.signal;
-    error.stdout = result.stdout;
-    error.stderr = result.stderr;
+    error.status = completed.status;
+    error.signal = completed.signal;
+    error.stdout = completed.stdout;
+    error.stderr = completed.stderr;
     throw error;
   }
 }
@@ -887,6 +969,7 @@ async function runNativeProcess(command, args, {
   timeout = SETUP_TIMEOUT_MS,
   treeKiller = terminateProcessTree,
   fallbackKiller = (child) => child.kill('SIGKILL'),
+  cleanupOperationTimeout = PROCESS_CLEANUP_OPERATION_TIMEOUT_MS,
 }) {
   let child;
   try {
@@ -936,10 +1019,17 @@ async function runNativeProcess(command, args, {
     );
     timeoutError.code = 'ETIMEDOUT';
     let treeKillError;
-    try {
-      await treeKiller(child);
-    } catch (caughtTreeKillError) {
-      treeKillError = caughtTreeKillError;
+    const treeKillOutcome = await observeOperation(
+      () => treeKiller(child),
+      cleanupOperationTimeout,
+      () => createCleanupOperationTimeoutError(
+        'tree',
+        child,
+        cleanupOperationTimeout,
+      ),
+    );
+    if (treeKillOutcome.type === 'error') {
+      treeKillError = treeKillOutcome.error;
     }
 
     if (treeKillError && !isTreeKillTargetMissing(treeKillError)) {
@@ -951,13 +1041,29 @@ async function runNativeProcess(command, args, {
       close = closeAfterTreeKill.close;
     } else {
       let fallbackKillError;
-      try {
-        const fallbackResult = await fallbackKiller(child);
-        if (fallbackResult === false) {
-          fallbackKillError = createFallbackKillError(child, undefined, true);
+      const fallbackKillOutcome = await observeOperation(
+        () => fallbackKiller(child),
+        cleanupOperationTimeout,
+        () => createCleanupOperationTimeoutError(
+          'fallback',
+          child,
+          cleanupOperationTimeout,
+        ),
+      );
+      if (fallbackKillOutcome.type === 'error') {
+        if (
+          fallbackKillOutcome.error?.code
+          === 'ERR_PROCESS_FALLBACK_KILL_TIMEOUT'
+        ) {
+          fallbackKillError = fallbackKillOutcome.error;
+        } else {
+          fallbackKillError = createFallbackKillError(
+            child,
+            fallbackKillOutcome.error,
+          );
         }
-      } catch (cause) {
-        fallbackKillError = createFallbackKillError(child, cause);
+      } else if (fallbackKillOutcome.value === false) {
+        fallbackKillError = createFallbackKillError(child, undefined, true);
       }
       error ??= fallbackKillError;
 
@@ -1411,6 +1517,157 @@ test('tree-kill PID missing 只接受 POSIX ESRCH 或 taskkill not-found stderr'
   ]) {
     assert.equal(isTreeKillTargetMissing(error), false);
   }
+});
+
+test('treeKiller never-resolve 必须在 deadline 后返回明确错误', {
+  timeout: 3_000,
+}, async () => {
+  let capturedChild;
+  let guardHandle;
+  const startedAt = Date.now();
+  try {
+    const outcome = await Promise.race([
+      runNativeProcess(
+        process.execPath,
+        ['-e', 'setInterval(() => {}, 1_000);'],
+        {
+          timeout: 10,
+          cleanupOperationTimeout: 30,
+          treeKiller: (child) => {
+            capturedChild = child;
+            return new Promise(() => {});
+          },
+        },
+      ).then((result) => ({ type: 'result', result })),
+      new Promise((resolveGuard) => {
+        guardHandle = setTimeout(
+          () => resolveGuard({ type: 'guard-timeout' }),
+          1_000,
+        );
+      }),
+    ]);
+    const elapsed = Date.now() - startedAt;
+
+    assert.equal(outcome.type, 'result', 'treeKiller never-resolve 不得触发测试 guard');
+    assert.ok(elapsed < 900, `treeKiller deadline 必须短期返回，实际 ${elapsed}ms`);
+    assert.equal(outcome.result.error?.code, 'ERR_PROCESS_TREE_KILL_TIMEOUT');
+  } finally {
+    clearTimeout(guardHandle);
+    if (capturedChild?.exitCode === null && capturedChild?.signalCode === null) {
+      capturedChild.kill('SIGKILL');
+      await delay(100);
+    }
+  }
+});
+
+test('fallbackKiller never-resolve 必须在 deadline 后返回明确错误', {
+  timeout: 3_000,
+}, async () => {
+  let capturedChild;
+  let guardHandle;
+  const startedAt = Date.now();
+  try {
+    const outcome = await Promise.race([
+      runNativeProcess(
+        process.execPath,
+        ['-e', 'setInterval(() => {}, 1_000);'],
+        {
+          timeout: 10,
+          cleanupOperationTimeout: 30,
+          treeKiller: async () => {
+            throw Object.assign(new Error('fixture target missing'), {
+              code: 'ESRCH',
+            });
+          },
+          fallbackKiller: (child) => {
+            capturedChild = child;
+            return new Promise(() => {});
+          },
+        },
+      ).then((result) => ({ type: 'result', result })),
+      new Promise((resolveGuard) => {
+        guardHandle = setTimeout(
+          () => resolveGuard({ type: 'guard-timeout' }),
+          1_000,
+        );
+      }),
+    ]);
+    const elapsed = Date.now() - startedAt;
+
+    assert.equal(outcome.type, 'result', 'fallbackKiller never-resolve 不得触发测试 guard');
+    assert.ok(elapsed < 900, `fallbackKiller deadline 必须短期返回，实际 ${elapsed}ms`);
+    assert.equal(outcome.result.error?.code, 'ERR_PROCESS_FALLBACK_KILL_TIMEOUT');
+  } finally {
+    clearTimeout(guardHandle);
+    if (capturedChild?.exitCode === null && capturedChild?.signalCode === null) {
+      capturedChild.kill('SIGKILL');
+      await delay(100);
+    }
+  }
+});
+
+test('treeKiller deadline 后的迟到 reject 不产生未处理 rejection', async () => {
+  const unhandled = [];
+  const onUnhandled = (reason) => unhandled.push(reason);
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    const result = await runNativeProcess(
+      process.execPath,
+      ['-e', 'setTimeout(() => process.exit(0), 60);'],
+      {
+        timeout: 10,
+        cleanupOperationTimeout: 20,
+        treeKiller: () => new Promise((resolveLate, rejectLate) => {
+          setTimeout(
+            () => rejectLate(Object.assign(new Error('late tree-kill reject'), {
+              code: 'ERR_LATE_TREE_KILL',
+            })),
+            200,
+          );
+        }),
+      },
+    );
+    assert.equal(result.error?.code, 'ERR_PROCESS_TREE_KILL_TIMEOUT');
+    await delay(250);
+    assert.deepEqual(unhandled, []);
+  } finally {
+    process.removeListener('unhandledRejection', onUnhandled);
+  }
+});
+
+test('taskkill subprocess never-close 必须 deadline 后 kill、释放管道并 unref', async () => {
+  const fakeKiller = new EventEmitter();
+  fakeKiller.stdout = new PassThrough();
+  fakeKiller.stderr = new PassThrough();
+  let killCalls = 0;
+  let unrefCalls = 0;
+  fakeKiller.kill = () => {
+    killCalls += 1;
+    return false;
+  };
+  fakeKiller.unref = () => {
+    unrefCalls += 1;
+  };
+  const startedAt = Date.now();
+
+  await assert.rejects(
+    runTreeKillCommand(2_147_483_647, {
+      timeout: 30,
+      processSpawner: () => fakeKiller,
+    }),
+    (error) => {
+      assert.equal(error.code, 'ERR_TASKKILL_TIMEOUT');
+      return true;
+    },
+  );
+  const elapsed = Date.now() - startedAt;
+  assert.ok(elapsed < 500, `taskkill deadline 必须短期返回，实际 ${elapsed}ms`);
+  assert.equal(killCalls, 1);
+  assert.equal(unrefCalls, 1);
+  assert.equal(fakeKiller.stdout.destroyed, true);
+  assert.equal(fakeKiller.stderr.destroyed, true);
+  assert.doesNotThrow(() => fakeKiller.emit('close', 1, null));
+  assert.doesNotThrow(() => fakeKiller.emit('error', new Error('late taskkill error')));
 });
 
 test('异步 runner 保留 stdout、stderr、exit status 与 signal 语义', async () => {
