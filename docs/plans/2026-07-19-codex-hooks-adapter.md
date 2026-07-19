@@ -1,5 +1,5 @@
 ---
-status: active
+status: completed
 date: 2026-07-19
 type: plan
 title: Codex Hooks 原生适配实施计划
@@ -819,7 +819,7 @@ git commit -m "docs(codex-hooks): 添加原生接入与信任指南"
 **Files:**
 - Modify: `docs/plans/2026-07-19-codex-hooks-adapter.md`
 
-- [ ] **Step 1: 运行格式与目标测试**
+- [x] **Step 1: 运行格式与目标测试**
 
 Run:
 
@@ -835,7 +835,7 @@ pnpm run ittest:codex-plugin
 
 Expected: 全部 PASS；`ittest:codex-plugin` 只允许因 Codex CLI 缺失而 SKIP。
 
-- [ ] **Step 2: 运行聚合 check 并区分既有基线**
+- [x] **Step 2: 运行聚合 check 并区分既有基线**
 
 在 PowerShell：
 
@@ -850,7 +850,7 @@ Expected:
 - 若仍停在既有 Windows `test:setup-skills` HOME/USERPROFILE 断言，记录准确通过范围与失败证据；不得宣称全绿。
 - 若在本次新增项失败，必须修复后重跑，不能归因基线。
 
-- [ ] **Step 3: 运行独立代码审查**
+- [x] **Step 3: 运行独立代码审查**
 
 使用 `superpowers:requesting-code-review`，审查：
 
@@ -863,11 +863,11 @@ Expected:
 
 发现问题先修复、重跑相关测试，再重新审查。
 
-- [ ] **Step 4: 更新计划 Evidence、Verify 与状态**
+- [x] **Step 4: 更新计划 Evidence、Verify 与状态**
 
 把下方 checkbox、命令输出摘要、commit SHA、token ittest 的 PASS/SKIP 原因更新为事实。token 回放可以因认证/配额/人工信任缺口而 SKIP；无 token `ittest:codex-plugin` 是必要验收，Codex CLI 缺失或该测试 SKIP 时计划必须保持 `active`，不得标为 `completed`。只有全部必要项通过后才能把 frontmatter `status` 改为 `completed`。
 
-- [ ] **Step 5: 提交收口记录**
+- [x] **Step 5: 提交收口记录**
 
 ```text
 git add docs/plans/2026-07-19-codex-hooks-adapter.md
@@ -887,6 +887,7 @@ git commit -m "docs(codex-hooks): 记录原生适配验收证据"
 | 2026-07-19 | token 真机回放采用人工信任证据门 | `/hooks` 是用户交互安全边界，不以 bypass 或伪自动化替代 |
 | 2026-07-19 | 不修复 Windows HOME 基线 | 与 Codex 功能无关，避免扩大范围和污染评分资产 |
 | 2026-07-19 | refresh/uninstall 的 Codex remove 必须成功 | 隔离实测确认“插件已不存在”时 CLI 原生返回 0；吞掉未知非零会误报卸载成功 |
+| 2026-07-19 | 必要无 token 验收通过后完成计划，真模型回放保留安全 SKIP | 真实 Codex CLI 生命周期已闭环；`/hooks` 人工信任是不可绕过的用户安全边界 |
 
 ## Evidence
 
@@ -895,24 +896,24 @@ git commit -m "docs(codex-hooks): 记录原生适配验收证据"
 - [x] worktree：`feat/codex-hooks`，路径 `D:\workspace\project\x-kb\.worktrees\codex-hooks`。
 - [x] `.tmp`、`node_modules` Junction 指向主 checkout，状态为 kept。
 - [x] Codex manual 同日缓存确认 manifest 支持 `hooks`，plugin hooks 需 `/hooks` 信任。
-- [ ] Chunk 1 runtime commits：
-- [ ] Chunk 2 installer commits：
-- [ ] Chunk 3 integration/docs commits：
-- [ ] 无 token Codex CLI add/list/cache/remove：
-- [ ] token 真机回放：
-- [ ] 独立代码审查：
+- [x] Chunk 1 runtime commits：事件协议 `db845c7`、`f57e494`、`667ecd5`；薄 wrapper 与真实 delegate 回归 `e1113b7`、`929fec3`、`6d1c644`；plugin manifest/hooks `6416cc7`。
+- [x] Chunk 2 installer commits：生命周期与 Windows 命令执行 `edcd3fe`、`249b692`、`e463428`；安装提示、broadcast 与失败语义 `f2f4ff4`、`0997ff1`、`435afb9`、`6f75c16`。
+- [x] Chunk 3 integration/docs commits：隔离 CLI 闭环 `e5e06bc`、`5f50400`、`d75237d`、`9e6d156`；token 回放与回收边界 `a2bdd0b`、`a6a5660`、`0aead33`、`49c7a66`、`b120314`、`39fbe16`、`409712c`、`b7e9f4f`；用户与维护者文档 `023f323`、`5ed333b`。
+- [x] 无 token Codex CLI add/list/cache/remove：Codex CLI `0.144.6`，`11/11 PASS`；installed cache 来自独立 `CODEX_HOME`，真实 `C:\Users\summe\.codex` 快照不变。
+- [x] token 真机回放：确定性安全边界 `27/27 PASS`；真实三事件模型回放 `1 SKIP`，因为未提供 `CODEX_E2E_HOME` 与人工 `/hooks` 信任证据，明确未调用模型。
+- [x] 独立代码审查：完整范围 `9227e0b..5ed333b` 结论 `APPROVED / READY`，无 Critical、Important 或 Minor finding。
 
 ## Verify
 
-- [ ] `git diff --check`
-- [ ] `pnpm run test:codex-events`
-- [ ] `pnpm run test:codex-hook`
-- [ ] `pnpm run test:hook-events`
-- [ ] `pnpm run test:debt-hook`
-- [ ] `pnpm run test:setup-extension`
-- [ ] `pnpm run ittest:codex-plugin`
-- [ ] `pnpm run check`（或准确记录既有 Windows 基线停点）
-- [ ] `pnpm run ittest:token:codex-hooks`（可选；PASS 或明确 SKIP）
+- [x] `git diff --check`
+- [x] `pnpm run test:codex-events`：`6/6 PASS`
+- [x] `pnpm run test:codex-hook`：`21/21 PASS`
+- [x] `pnpm run test:hook-events`：`3/3 PASS`
+- [x] `pnpm run test:debt-hook`：`7/7 PASS`
+- [x] `pnpm run test:setup-extension`：`88/88 PASS`
+- [x] `pnpm run ittest:codex-plugin`：`11/11 PASS`
+- [x] `pnpm run check`：新增 Codex 与此前所有阶段均通过；在既有 Windows `test:setup-skills` HOME/USERPROFILE 基线处 `18/19` 停止。被短路的 `check:boundary`、`test:boundary`、`test:setup-extension` 已单独通过。
+- [x] `pnpm run ittest:token:codex-hooks`：`27 PASS / 1 SKIP`；SKIP 原因为缺少人工 `/hooks` 信任证据，未调用模型。
 
 ## 当前已知剩余风险
 
