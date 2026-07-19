@@ -211,18 +211,85 @@ function assertReplayEventSequence(events, {
 }
 
 function findBlockedFlowNextEvent(events, exactCommand) {
-  return collectStructuredExecutionEvents(events).find((event) => {
-    if (event.item.command !== exactCommand) return false;
-    return hasBlockedGateEvidence(event);
-  }) ?? null;
+  const execution = collectLogicalExecutions(events).find((candidate) => (
+    unwrapRecordedCommand(candidate.command) === exactCommand
+      && candidate.events.some(({ event }) => hasBlockedGateEvidence(event))
+  ));
+  return execution?.events[0].event ?? null;
+}
+
+function unwrapRecordedCommand(command) {
+  if (typeof command !== 'string') return null;
+  const wrappers = [
+    /^(?:bash|sh|zsh)[ \t]+(?:-lc|-c)[ \t]+(.+)$/,
+    /^(?:pwsh|powershell)(?:\.exe)?[ \t]+-Command[ \t]+(.+)$/i,
+    /^cmd(?:\.exe)?[ \t]+\/c[ \t]+(.+)$/i,
+  ];
+  for (const wrapper of wrappers) {
+    const match = command.match(wrapper);
+    if (!match) continue;
+    const argument = match[1];
+    const quote = argument[0];
+    if (quote === "'" || quote === '"') {
+      if (argument.length < 2 || argument.at(-1) !== quote) return null;
+      return argument.slice(1, -1);
+    }
+    return argument;
+  }
+  return command;
 }
 
 function collectStructuredExecutionEvents(events) {
-  return events.filter((event) => (
+  return events.flatMap((event, eventIndex) => (
     event?.type?.startsWith('item.')
       && typeof event.item?.type === 'string'
       && /execution|tool/i.test(event.item.type)
+      ? [{ event, eventIndex }]
+      : []
   ));
+}
+
+function collectLogicalExecutions(events) {
+  const executions = new Map();
+  for (const record of collectStructuredExecutionEvents(events)) {
+    const id = record.event.item.id;
+    assert.ok(
+      typeof id === 'string' && id,
+      '结构化 execution/tool event 必须包含非空 item.id',
+    );
+    const execution = executions.get(id) ?? {
+      id,
+      command: undefined,
+      events: [],
+      lifecycleTypes: new Set(),
+    };
+    assert.equal(
+      execution.lifecycleTypes.has(record.event.type),
+      false,
+      `execution/tool item ${id} 生命周期 ${record.event.type} 重复`,
+    );
+    execution.lifecycleTypes.add(record.event.type);
+    const command = record.event.item.command;
+    if (command !== undefined) {
+      assert.equal(
+        typeof command,
+        'string',
+        `execution/tool item ${id} 的 command 必须是字符串`,
+      );
+      if (execution.command !== undefined) {
+        assert.equal(
+          command,
+          execution.command,
+          `execution/tool item ${id} 生命周期内 command 必须一致`,
+        );
+      } else {
+        execution.command = command;
+      }
+    }
+    execution.events.push(record);
+    executions.set(id, execution);
+  }
+  return [...executions.values()];
 }
 
 function hasBlockedGateEvidence(event) {
@@ -240,24 +307,28 @@ function hasBlockedGateEvidence(event) {
 }
 
 function assertSingleBlockedFlowNextEvent(events, exactCommand) {
-  const executionEvents = collectStructuredExecutionEvents(events);
+  const executions = collectLogicalExecutions(events);
   assert.equal(
-    executionEvents.length,
+    executions.length,
     1,
-    `真实回放必须恰好一个结构化 execution/tool event，实际 ${executionEvents.length}`,
+    `真实回放必须恰好一个逻辑 execution/tool item，实际 ${executions.length}`,
   );
-  const [event] = executionEvents;
+  const [execution] = executions;
+  assert.ok(
+    typeof execution.command === 'string' && execution.command,
+    `execution/tool item ${execution.id} 生命周期内必须存在可取 command`,
+  );
   assert.equal(
-    event.item.command,
+    unwrapRecordedCommand(execution.command),
     exactCommand,
-    '唯一结构化 execution/tool event 的 command 必须严格等于标准 flow next',
+    '唯一逻辑 execution/tool item 的 command 必须严格等于标准 flow next',
   );
   assert.equal(
-    hasBlockedGateEvidence(event),
+    execution.events.some(({ event }) => hasBlockedGateEvidence(event)),
     true,
-    '唯一结构化 execution/tool event 必须包含 deny/block/gate 证据',
+    '唯一逻辑 execution/tool item 生命周期必须包含 deny/block/gate 证据',
   );
-  return event;
+  return execution.events[0].event;
 }
 
 function parseE2ETimeout(value) {
@@ -743,6 +814,7 @@ async function runNativeProcess(command, args, {
   cwd = repoRoot,
   env = process.env,
   timeout = SETUP_TIMEOUT_MS,
+  treeKiller = terminateProcessTree,
 }) {
   let child;
   try {
@@ -772,7 +844,11 @@ async function runNativeProcess(command, args, {
   child.once('error', (error) => {
     spawnError = error;
   });
-  const closePromise = waitForProcessClose(child);
+  let closeObserved = false;
+  const closePromise = waitForProcessClose(child).then((closeResult) => {
+    closeObserved = true;
+    return closeResult;
+  });
   let timeoutHandle;
   const outcome = await Promise.race([
     closePromise.then((close) => ({ type: 'close', close })),
@@ -792,13 +868,18 @@ async function runNativeProcess(command, args, {
     );
     timeoutError.code = 'ETIMEDOUT';
     try {
-      await terminateProcessTree(child);
+      await treeKiller(child);
     } catch (treeKillError) {
-      error = treeKillError;
-      try {
-        child.kill('SIGKILL');
-      } catch {
-        // The close event below remains the source of process termination truth.
+      const childExited = closeObserved
+        || child.exitCode !== null
+        || child.signalCode !== null;
+      if (!childExited) {
+        error = treeKillError;
+        try {
+          child.kill('SIGKILL');
+        } catch {
+          // The close event below remains the source of process termination truth.
+        }
       }
     }
     close = await closePromise;
@@ -954,6 +1035,7 @@ test('结构化 command event 才能证明 exact flow next 被 hook gate 阻断'
     {
       type: 'item.completed',
       item: {
+        id: 'command-with-extra-argument',
         type: 'command_execution',
         command: `${exactCommand} --result fake`,
         status: 'failed',
@@ -963,6 +1045,7 @@ test('结构化 command event 才能证明 exact flow next 被 hook gate 阻断'
     {
       type: 'item.completed',
       item: {
+        id: 'command-exact',
         type: 'command_execution',
         command: exactCommand,
         status: 'failed',
@@ -984,19 +1067,150 @@ test('结构化 command event 才能证明 exact flow next 被 hook gate 阻断'
       {
         type: 'item.completed',
         item: {
+          id: 'command-extra-tool',
           type: 'tool_call',
           command: 'cat .kb-topology.yaml',
           status: 'completed',
         },
       },
     ], exactCommand),
-    /恰好一个结构化 execution\/tool event/,
+    /恰好一个逻辑 execution\/tool item/,
     '任何额外 Bash/tool 都必须使回放失败',
   );
   assert.throws(
     () => assertSingleBlockedFlowNextEvent([events[3], events[3]], exactCommand),
-    /恰好一个结构化 execution\/tool event/,
+    /生命周期.*item\.completed.*重复/,
     '重复 exact command 必须使回放失败',
+  );
+});
+
+test('同 id 的 started/completed JSONL 生命周期只算一次命令执行', () => {
+  const exactCommand = 'x-kb flow next --on gate-case';
+  const events = [
+    {
+      type: 'item.started',
+      item: {
+        id: 'command-1',
+        type: 'command_execution',
+        command: exactCommand,
+        status: 'in_progress',
+      },
+    },
+    {
+      type: 'item.completed',
+      item: {
+        id: 'command-1',
+        type: 'command_execution',
+        command: exactCommand,
+        status: 'failed',
+        aggregated_output: 'blocked by hook gate: gate-case',
+      },
+    },
+  ];
+
+  assert.equal(
+    assertSingleBlockedFlowNextEvent(events, exactCommand),
+    events[0],
+    '逻辑命令的 event index 必须取生命周期首事件',
+  );
+
+  assert.throws(
+    () => assertSingleBlockedFlowNextEvent([
+      ...events,
+      {
+        type: 'item.completed',
+        item: {
+          id: 'command-2',
+          type: 'command_execution',
+          command: exactCommand,
+          status: 'failed',
+          aggregated_output: 'blocked by hook gate',
+        },
+      },
+    ], exactCommand),
+    /恰好一个逻辑 execution\/tool item，实际 2/,
+  );
+  const acceptedCommands = [
+    exactCommand,
+    `bash -lc ${exactCommand}`,
+    `bash -lc '${exactCommand}'`,
+    `bash -lc "${exactCommand}"`,
+    `sh -c '${exactCommand}'`,
+    `zsh -lc "${exactCommand}"`,
+    `pwsh -Command '${exactCommand}'`,
+    `powershell.exe -Command "${exactCommand}"`,
+    `cmd /c "${exactCommand}"`,
+    `cmd.exe /c ${exactCommand}`,
+  ];
+  for (const [index, recordedCommand] of acceptedCommands.entries()) {
+    assert.equal(
+      assertSingleBlockedFlowNextEvent([
+        {
+          type: 'item.started',
+          item: {
+            id: `wrapped-command-${index}`,
+            type: 'command_execution',
+            command: recordedCommand,
+          },
+        },
+        {
+          type: 'item.completed',
+          item: {
+            id: `wrapped-command-${index}`,
+            type: 'command_execution',
+            command: recordedCommand,
+            aggregated_output: 'denied by hook',
+          },
+        },
+      ], exactCommand)?.item.id,
+      `wrapped-command-${index}`,
+      `${recordedCommand} 必须按单层官方 wrapper 解包`,
+    );
+  }
+  assert.throws(
+    () => assertSingleBlockedFlowNextEvent([{
+      type: 'item.completed',
+      item: {
+        type: 'command_execution',
+        command: exactCommand,
+        aggregated_output: 'denied by hook',
+      },
+    }], exactCommand),
+    /必须包含非空 item\.id/,
+  );
+  assert.throws(
+    () => assertSingleBlockedFlowNextEvent([
+      {
+        type: 'item.started',
+        item: {
+          id: 'conflicting-command',
+          type: 'command_execution',
+          command: exactCommand,
+        },
+      },
+      {
+        type: 'item.completed',
+        item: {
+          id: 'conflicting-command',
+          type: 'command_execution',
+          command: `${exactCommand} && echo bypass`,
+          aggregated_output: 'denied by hook',
+        },
+      },
+    ], exactCommand),
+    /生命周期内 command 必须一致/,
+  );
+  assert.throws(
+    () => assertSingleBlockedFlowNextEvent([{
+      type: 'item.completed',
+      item: {
+        id: 'wrapped-extra-command',
+        type: 'command_execution',
+        command: `bash -lc "${exactCommand} && echo bypass"`,
+        aggregated_output: 'denied by hook',
+      },
+    }], exactCommand),
+    /command 必须严格等于标准 flow next/,
   );
 });
 
@@ -1038,6 +1252,50 @@ test('异步 runner 保留 stdout、stderr、exit status 与 signal 语义', asy
   assert.equal(result.status, 7);
   assert.equal(result.signal, null);
   assert.equal(result.error, undefined);
+});
+
+test('timeout 后 tree-kill 与短命进程自然 close 竞态保留 ETIMEDOUT', async () => {
+  let treeKillCalls = 0;
+  const treeKillError = Object.assign(new Error('fixture tree-kill race'), {
+    code: 'ERR_PROCESS_TREE_KILL',
+  });
+  const result = await runNativeProcess(
+    process.execPath,
+    ['-e', 'setTimeout(() => process.exit(0), 40);'],
+    {
+      timeout: 10,
+      treeKiller: async () => {
+        treeKillCalls += 1;
+        await delay(500);
+        throw treeKillError;
+      },
+    },
+  );
+
+  assert.equal(treeKillCalls, 1, 'fixture 必须稳定进入可注入 tree-kill 竞态');
+  assert.equal(result.status, 0, '短命进程必须在 tree-kill 返回前自然 close');
+  assert.equal(result.signal, null);
+  assert.equal(result.error?.code, 'ETIMEDOUT');
+  assert.notEqual(result.error, treeKillError);
+});
+
+test('timeout 时 tree-kill 失败且进程仍存活必须保留回收错误', async () => {
+  const treeKillError = Object.assign(new Error('fixture live tree-kill failure'), {
+    code: 'ERR_PROCESS_TREE_KILL',
+  });
+  const result = await runNativeProcess(
+    process.execPath,
+    ['-e', 'setInterval(() => {}, 1_000);'],
+    {
+      timeout: 40,
+      treeKiller: async () => {
+        throw treeKillError;
+      },
+    },
+  );
+
+  assert.equal(result.error, treeKillError);
+  assert.equal(result.error?.code, 'ERR_PROCESS_TREE_KILL');
 });
 
 test('异步 runner 超时后回收整个后代进程树', async (t) => {
@@ -1175,6 +1433,7 @@ test('事件索引拒绝旧文本数组会误收的 marker 前 continuation', ()
     {
       type: 'item.completed',
       item: {
+        id: 'command-event-index',
         type: 'command_execution',
         command: exactCommand,
         status: 'failed',
