@@ -23,6 +23,8 @@ import {
 } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import {
+  basename,
+  delimiter,
   dirname,
   isAbsolute,
   join,
@@ -37,6 +39,16 @@ const SNAPSHOT_MAX_DEPTH = 64;
 const SNAPSHOT_MAX_ENTRIES = 10_000;
 const SNAPSHOT_MAX_FILE_BYTES = 64 * 1024 * 1024;
 const SNAPSHOT_MAX_TOTAL_BYTES = 256 * 1024 * 1024;
+const CODEX_TARGETS = {
+  'linux:x64': ['@openai/codex-linux-x64', 'x86_64-unknown-linux-musl', 'codex'],
+  'linux:arm64': ['@openai/codex-linux-arm64', 'aarch64-unknown-linux-musl', 'codex'],
+  'android:x64': ['@openai/codex-linux-x64', 'x86_64-unknown-linux-musl', 'codex'],
+  'android:arm64': ['@openai/codex-linux-arm64', 'aarch64-unknown-linux-musl', 'codex'],
+  'darwin:x64': ['@openai/codex-darwin-x64', 'x86_64-apple-darwin', 'codex'],
+  'darwin:arm64': ['@openai/codex-darwin-arm64', 'aarch64-apple-darwin', 'codex'],
+  'win32:x64': ['@openai/codex-win32-x64', 'x86_64-pc-windows-msvc', 'codex.exe'],
+  'win32:arm64': ['@openai/codex-win32-arm64', 'aarch64-pc-windows-msvc', 'codex.exe'],
+};
 
 test('schema failure still compares the real-home snapshot and cleans the workspace', () => {
   const events = [];
@@ -137,6 +149,10 @@ test('snapshot changes when a linked directory target changes', () => {
     writeFileSync(targetFile, '{"value":2}', 'utf-8');
     const after = snapshotTree(link);
     assert.notDeepEqual(after, before);
+    assert.ok(
+      after.every((entry) => !('target' in entry) && !('targetRealpath' in entry)),
+      'snapshot must not expose raw link targets',
+    );
   } finally {
     unlinkSync(link);
     const canonicalTemp = realpathSync.native(tmpdir());
@@ -148,6 +164,7 @@ test('snapshot changes when a linked directory target changes', () => {
 
 test('Codex subprocess options enforce a 30 second timeout and timeout errors are explicit', () => {
   assert.equal(codexSpawnOptions('isolated-home').timeout, 30_000);
+  assert.equal(codexSpawnOptions('isolated-home').shell, false);
   const timeoutError = Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' });
   assert.throws(
     () => assertCodexSuccess(
@@ -158,25 +175,188 @@ test('Codex subprocess options enforce a 30 second timeout and timeout errors ar
   );
 });
 
-function codexIsAvailable() {
-  if (process.platform !== 'win32') return true;
-  return spawnSync('where.exe', ['codex'], { encoding: 'utf-8' }).status === 0;
+test('native resolver follows an npm shim to the platform executable instead of cmd', () => {
+  const fixtureRoot = mkdtempSync(join(tmpdir(), 'x-kb-codex-native-'));
+  const binRoot = join(fixtureRoot, 'bin');
+  const shim = join(binRoot, 'codex.cmd');
+  const packageRoot = join(binRoot, 'node_modules', '@openai', 'codex');
+  const platformPackageRoot = join(
+    packageRoot,
+    'node_modules',
+    '@openai',
+    'codex-win32-x64',
+  );
+  const nativeExecutable = join(
+    platformPackageRoot,
+    'vendor',
+    'x86_64-pc-windows-msvc',
+    'bin',
+    'codex.exe',
+  );
+  mkdirSync(dirname(nativeExecutable), { recursive: true });
+  writeFileSync(shim, '@echo off\r\n', 'utf-8');
+  writeFileSync(
+    join(packageRoot, 'package.json'),
+    JSON.stringify({
+      name: '@openai/codex',
+      optionalDependencies: {
+        '@openai/codex-win32-x64': 'npm:@openai/codex@fixture-win32-x64',
+      },
+    }),
+    'utf-8',
+  );
+  writeFileSync(
+    join(platformPackageRoot, 'package.json'),
+    JSON.stringify({ name: '@openai/codex-win32-x64' }),
+    'utf-8',
+  );
+  writeFileSync(nativeExecutable, 'fixture', 'utf-8');
+
+  try {
+    const resolved = resolveCodexNativeFromShim(shim, {
+      platform: 'win32',
+      arch: 'x64',
+    });
+    assert.equal(resolved, realpathSync.native(nativeExecutable));
+    assert.doesNotMatch(resolved, /\.cmd$/i);
+  } finally {
+    const canonicalTemp = realpathSync.native(tmpdir());
+    const resolvedFixture = realpathSync.native(fixtureRoot);
+    assertInside(canonicalTemp, resolvedFixture, 'native resolver fixture');
+    rmSync(fixtureRoot, { recursive: true, force: true });
+  }
+});
+
+test('initial real-home snapshot failure still cleans without running the operation', () => {
+  const workspace = mkdtempSync(join(tmpdir(), 'x-kb-codex-initial-audit-'));
+  const canonicalTemp = realpathSync.native(tmpdir());
+  const canonicalWorkspace = realpathSync.native(workspace);
+  const snapshotError = new Error('initial snapshot failed');
+  const events = [];
+
+  assert.throws(
+    () => runWithSnapshotAudit({
+      captureSnapshot() {
+        events.push('snapshot');
+        throw snapshotError;
+      },
+      operation() {
+        events.push('operation');
+      },
+      cleanup() {
+        events.push('cleanup');
+        removeOwnedWorkspace(workspace, canonicalWorkspace, canonicalTemp);
+      },
+    }),
+    (error) => error === snapshotError,
+  );
+  assert.deepEqual(events, ['snapshot', 'cleanup']);
+  assert.equal(existsSync(workspace), false);
+});
+
+test('snapshot rejects nested links inside a critical root target', () => {
+  const fixtureRoot = mkdtempSync(join(tmpdir(), 'x-kb-codex-nested-link-'));
+  const target = join(fixtureRoot, 'target');
+  const nestedTarget = join(fixtureRoot, 'nested-target');
+  const nestedLink = join(target, 'nested');
+  const rootLink = join(fixtureRoot, 'plugins');
+  mkdirSync(target);
+  mkdirSync(nestedTarget);
+  symlinkSync(
+    nestedTarget,
+    nestedLink,
+    process.platform === 'win32' ? 'junction' : 'dir',
+  );
+  symlinkSync(target, rootLink, process.platform === 'win32' ? 'junction' : 'dir');
+
+  try {
+    assert.throws(() => snapshotTree(rootLink), /nested link/i);
+  } finally {
+    unlinkSync(rootLink);
+    unlinkSync(nestedLink);
+    const canonicalTemp = realpathSync.native(tmpdir());
+    const resolvedFixture = realpathSync.native(fixtureRoot);
+    assertInside(canonicalTemp, resolvedFixture, 'nested link fixture');
+    rmSync(fixtureRoot, { recursive: true, force: true });
+  }
+});
+
+function findCodexShim(pathValue = process.env.PATH || '', platform = process.platform) {
+  const names = platform === 'win32'
+    ? ['codex.exe', 'codex.cmd', 'codex.ps1', 'codex']
+    : ['codex'];
+  for (const pathEntry of pathValue.split(delimiter)) {
+    const directory = pathEntry.trim().replace(/^"(.*)"$/, '$1');
+    if (!directory) continue;
+    for (const name of names) {
+      const candidate = join(directory, name);
+      if (existsSync(candidate)) return candidate;
+    }
+  }
+  return null;
+}
+
+function resolveCodexNativeFromShim(
+  shim,
+  { platform = process.platform, arch = process.arch } = {},
+) {
+  const target = CODEX_TARGETS[`${platform}:${arch}`];
+  assert.ok(target, `unsupported Codex native target: ${platform} (${arch})`);
+  const [platformPackage, targetTriple, executableName] = target;
+  const realShim = realpathSync.native(shim);
+  const packageCandidates = [
+    join(dirname(shim), 'node_modules', '@openai', 'codex'),
+    basename(realShim) === 'codex.js' ? resolve(dirname(realShim), '..') : null,
+  ].filter(Boolean);
+  const packageRoot = packageCandidates.find((candidate) => {
+    const packageJson = join(candidate, 'package.json');
+    if (!existsSync(packageJson)) return false;
+    try {
+      return JSON.parse(readFileSync(packageJson, 'utf-8')).name === '@openai/codex';
+    } catch {
+      return false;
+    }
+  });
+  assert.ok(packageRoot, `Codex shim found but @openai/codex package is unresolved: ${shim}`);
+
+  const packageJson = JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf-8'));
+  assert.ok(
+    packageJson.optionalDependencies?.[platformPackage],
+    `Codex package does not declare ${platformPackage}`,
+  );
+  const platformPackageCandidates = [
+    join(packageRoot, 'node_modules', ...platformPackage.split('/')),
+    join(dirname(packageRoot), basename(platformPackage)),
+  ];
+  const platformPackageRoot = platformPackageCandidates.find(
+    (candidate) => existsSync(join(candidate, 'package.json')),
+  );
+  const vendorRoots = [
+    platformPackageRoot ? join(platformPackageRoot, 'vendor') : null,
+    join(packageRoot, 'vendor'),
+  ].filter(Boolean);
+  const nativeExecutable = vendorRoots
+    .map((vendorRoot) => join(vendorRoot, targetTriple, 'bin', executableName))
+    .find((candidate) => existsSync(candidate) && lstatSync(candidate).isFile());
+  assert.ok(
+    nativeExecutable,
+    `Codex shim found but native executable is unresolved: ${shim}`,
+  );
+  return realpathSync.native(nativeExecutable);
 }
 
 function codexSpawnOptions(codexHome) {
   return {
     cwd: repoRoot,
     encoding: 'utf-8',
+    shell: false,
     timeout: CODEX_TIMEOUT_MS,
     env: { ...process.env, CODEX_HOME: codexHome },
   };
 }
 
-function runCodex(args, codexHome) {
-  const command = process.platform === 'win32'
-    ? [process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', 'codex', ...args]]
-    : ['codex', args];
-  return spawnSync(command[0], command[1], codexSpawnOptions(codexHome));
+function runCodex(args, codexHome, nativeExecutable) {
+  return spawnSync(nativeExecutable, args, codexSpawnOptions(codexHome));
 }
 
 function assertCodexSuccess(result, command) {
@@ -255,11 +435,22 @@ function snapshotTree(root) {
       mtimeMs: stat.mtimeMs,
     };
     if (stat.isSymbolicLink()) {
-      entry.target = readlinkSync(path);
+      assert.equal(depth, 0, `nested link is not allowed in critical snapshot: ${name}`);
+      const rawTarget = readlinkSync(path);
+      entry.targetHash = createHash('sha256').update(rawTarget).digest('hex');
       let targetRealpath;
       let targetStat;
       try {
-        targetRealpath = realpathSync.native(path);
+        const immediateTarget = isAbsolute(rawTarget)
+          ? rawTarget
+          : resolve(dirname(path), rawTarget);
+        const immediateTargetStat = lstatSync(immediateTarget);
+        assert.equal(
+          immediateTargetStat.isSymbolicLink(),
+          false,
+          `nested link is not allowed as critical root target: ${name}`,
+        );
+        targetRealpath = realpathSync.native(immediateTarget);
         targetStat = lstatSync(targetRealpath);
       } catch (error) {
         if (error?.code !== 'ENOENT') throw error;
@@ -267,8 +458,12 @@ function snapshotTree(root) {
         addEntry(entry);
         return;
       }
-      entry.targetRealpath = targetRealpath;
-      entry.targetType = targetStat.isDirectory() ? 'directory' : 'file';
+      entry.targetRealpathHash = createHash('sha256').update(targetRealpath).digest('hex');
+      entry.targetType = targetStat.isDirectory()
+        ? 'directory'
+        : targetStat.isFile()
+          ? 'file'
+          : 'other';
       addEntry(entry);
 
       if (activeRealpaths.has(targetRealpath)) {
@@ -382,6 +577,30 @@ function runAuditedOperation({ operation, audit, cleanup }) {
   return result;
 }
 
+function runWithSnapshotAudit({
+  captureSnapshot,
+  operation,
+  cleanup,
+  compareSnapshots = (before, after) => assert.deepEqual(after, before),
+  onAuditSuccess = () => {},
+}) {
+  let beforeSnapshot;
+  let beforeSnapshotReady = false;
+  return runAuditedOperation({
+    operation() {
+      beforeSnapshot = captureSnapshot();
+      beforeSnapshotReady = true;
+      return operation();
+    },
+    audit() {
+      if (!beforeSnapshotReady) return;
+      compareSnapshots(beforeSnapshot, captureSnapshot());
+      onAuditSuccess();
+    },
+    cleanup,
+  });
+}
+
 function removeOwnedWorkspace(workspace, canonicalWorkspace, canonicalTemp) {
   const workspaceStat = lstatSync(workspace);
   assert.equal(
@@ -400,26 +619,27 @@ function removeOwnedWorkspace(workspace, canonicalWorkspace, canonicalTemp) {
 }
 
 test('Codex CLI installs, lists, and removes the x-kb plugin in an isolated home', (t) => {
-  const workspace = mkdtempSync(join(tmpdir(), 'x-kb-codex-plugin-'));
-  const codexHome = join(workspace, 'codex-home');
-  mkdirSync(codexHome, { recursive: true });
-  const realCodexHome = resolve(process.env.CODEX_HOME || join(homedir(), '.codex'));
-  const realHomeBefore = snapshotRealHome(realCodexHome);
-  const canonicalWorkspace = realpathSync.native(workspace);
   const canonicalTemp = realpathSync.native(tmpdir());
+  const workspace = mkdtempSync(join(tmpdir(), 'x-kb-codex-plugin-'));
+  const canonicalWorkspace = join(canonicalTemp, basename(workspace));
+  const codexHome = join(workspace, 'codex-home');
+  const realCodexHome = resolve(process.env.CODEX_HOME || join(homedir(), '.codex'));
 
-  runAuditedOperation({
+  runWithSnapshotAudit({
+    captureSnapshot() {
+      return snapshotRealHome(realCodexHome);
+    },
     operation() {
-      if (!codexIsAvailable()) {
+      mkdirSync(codexHome, { recursive: true });
+      const shim = findCodexShim();
+      if (!shim) {
         t.skip('codex CLI is unavailable');
         return;
       }
+      const nativeExecutable = resolveCodexNativeFromShim(shim);
+      t.diagnostic(`codex native executable: ${nativeExecutable}`);
 
-      const version = runCodex(['--version'], codexHome);
-      if (version.error?.code === 'ENOENT') {
-        t.skip('codex CLI is unavailable');
-        return;
-      }
+      const version = runCodex(['--version'], codexHome, nativeExecutable);
       assertCodexSuccess(version, 'codex --version');
       t.diagnostic(version.stdout.trim());
 
@@ -427,12 +647,14 @@ test('Codex CLI installs, lists, and removes the x-kb plugin in an isolated home
       const marketplaceAdd = runCodex(
         ['plugin', 'marketplace', 'add', extensionRoot],
         codexHome,
+        nativeExecutable,
       );
       assertCodexSuccess(marketplaceAdd, 'codex plugin marketplace add');
 
       const marketplaceList = runCodex(
         ['plugin', 'marketplace', 'list', '--json'],
         codexHome,
+        nativeExecutable,
       );
       assertCodexSuccess(marketplaceList, 'codex plugin marketplace list --json');
       const marketplaces = JSON.parse(marketplaceList.stdout);
@@ -441,7 +663,11 @@ test('Codex CLI installs, lists, and removes the x-kb plugin in an isolated home
         marketplaceList.stdout,
       );
 
-      const pluginAdd = runCodex(['plugin', 'add', 'kb@x-kb'], codexHome);
+      const pluginAdd = runCodex(
+        ['plugin', 'add', 'kb@x-kb'],
+        codexHome,
+        nativeExecutable,
+      );
       assertCodexSuccess(pluginAdd, 'codex plugin add kb@x-kb');
 
       const cacheRoot = join(codexHome, 'plugins', 'cache');
@@ -476,7 +702,11 @@ test('Codex CLI installs, lists, and removes the x-kb plugin in an isolated home
       );
       t.diagnostic(`plugin cache: ${pluginCache}`);
 
-      const pluginList = runCodex(['plugin', 'list', '--json'], codexHome);
+      const pluginList = runCodex(
+        ['plugin', 'list', '--json'],
+        codexHome,
+        nativeExecutable,
+      );
       assertCodexSuccess(pluginList, 'codex plugin list --json');
       const installedPlugins = JSON.parse(pluginList.stdout);
       assert.ok(
@@ -486,10 +716,18 @@ test('Codex CLI installs, lists, and removes the x-kb plugin in an isolated home
         pluginList.stdout,
       );
 
-      const pluginRemove = runCodex(['plugin', 'remove', 'kb@x-kb'], codexHome);
+      const pluginRemove = runCodex(
+        ['plugin', 'remove', 'kb@x-kb'],
+        codexHome,
+        nativeExecutable,
+      );
       assertCodexSuccess(pluginRemove, 'codex plugin remove kb@x-kb');
 
-      const pluginListAfter = runCodex(['plugin', 'list', '--json'], codexHome);
+      const pluginListAfter = runCodex(
+        ['plugin', 'list', '--json'],
+        codexHome,
+        nativeExecutable,
+      );
       assertCodexSuccess(pluginListAfter, 'codex plugin list --json after remove');
       const installedPluginsAfter = JSON.parse(pluginListAfter.stdout);
       assert.ok(
@@ -500,12 +738,14 @@ test('Codex CLI installs, lists, and removes the x-kb plugin in an isolated home
       );
       t.diagnostic('commands passed: marketplace add/list, plugin add/list/remove/list-after');
     },
-    audit() {
+    compareSnapshots(before, after) {
       assert.deepEqual(
-        snapshotRealHome(realCodexHome),
-        realHomeBefore,
+        after,
+        before,
         `real CODEX_HOME changed: ${realCodexHome}`,
       );
+    },
+    onAuditSuccess() {
       t.diagnostic(`real CODEX_HOME unchanged: ${realCodexHome}`);
     },
     cleanup() {
