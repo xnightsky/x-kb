@@ -122,6 +122,14 @@ function createGitWorktreeFamily(root) {
   return { main, linked };
 }
 
+function resolveGitOnlyPath() {
+  const lookup = spawnSync(process.platform === 'win32' ? 'where.exe' : 'which', ['git'], { encoding: 'utf-8' });
+  assert.equal(lookup.status, 0, lookup.stderr);
+  const gitExecutable = lookup.stdout.split(/\r?\n/).find(Boolean);
+  assert.ok(gitExecutable, '测试环境必须能定位 git');
+  return dirname(gitExecutable);
+}
+
 let pass = 0;
 let fail = 0;
 const test = (n, fn) => {
@@ -241,7 +249,7 @@ test('codex 常规安装：marketplace add(allowFail) → plugin add，且不传
   assert.ok(commands.every((step) => !step.cmd.args.includes('--scope')));
 });
 
-test('codex refresh：warning → plugin remove(allowFail) → plugin add，且不传 --scope', () => {
+test('codex refresh：warning → plugin remove(必须成功) → plugin add，且不传 --scope', () => {
   const steps = hostSteps('codex', '/opt/x-kb', '/work/target', 'user', true);
   assert.deepEqual(steps[0], codexWriteWarningStep());
   const commands = steps.filter((step) => step.cmd);
@@ -249,7 +257,7 @@ test('codex refresh：warning → plugin remove(allowFail) → plugin add，且�
     ['plugin', 'remove', 'kb@x-kb'],
     ['plugin', 'add', 'kb@x-kb'],
   ]);
-  assert.equal(commands[0].allowFail, true);
+  assert.notEqual(commands[0].allowFail, true, 'Codex remove 对未知非零必须硬失败');
   assert.notEqual(commands[1].allowFail, true);
   assert.ok(commands.every((step) => !step.cmd.args.includes('--scope')));
 });
@@ -662,12 +670,12 @@ test('hostUninstallSteps pi scope=user 不带 -l', () => {
   assert.ok(!steps[0].cmd.args.includes('-l'));
 });
 
-test('hostUninstallSteps codex：warning → allowFail remove，且不传 --scope', () => {
+test('hostUninstallSteps codex：warning → 必须成功的 remove，且不传 --scope', () => {
   const steps = hostUninstallSteps('codex', '/opt/x-kb', '/work/target');
   assert.deepEqual(steps[0], codexWriteWarningStep());
   const remove = steps.find((step) => step.cmd);
   assert.deepEqual(remove.cmd.args, ['plugin', 'remove', 'kb@x-kb']);
-  assert.equal(remove.allowFail, true);
+  assert.notEqual(remove.allowFail, true, 'Codex remove 对未知非零必须硬失败');
   assert.ok(!remove.cmd.args.includes('--scope'));
 });
 
@@ -893,6 +901,26 @@ test('Codex plugin add 非零：安装器失败，且不得打印安装成功提
   }
 });
 
+test('Codex refresh remove 非零：安装器失败，不执行 plugin add 且无安装成功提示', () => {
+  const root = mkdtempSync(join(tmpdir(), 'kb-codex-refresh-remove-failure-'));
+  const repo = join(root, 'repo');
+  mkdirSync(repo);
+  spawnSync('git', ['init', '-q'], { cwd: repo });
+  const { binDir, marker } = createFakeCodex(root);
+  try {
+    const r = spawnSync(process.execPath, [script, repo, '--host', 'codex', '--refresh'], {
+      encoding: 'utf-8',
+      env: fakeCodexEnv(binDir, marker, { FAKE_CODEX_REMOVE_EXIT: '9' }),
+    });
+    assert.equal(r.status, 1, r.stdout);
+    assert.deepEqual(readFakeCodexCalls(marker), [['plugin', 'remove', 'kb@x-kb']]);
+    assert.ok(!r.stdout.includes('codex plugin add kb@x-kb'), 'remove 失败后不得继续 plugin add');
+    assert.ok(!r.stdout.includes(CODEX_INSTALL_SUCCESS));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('Codex 普通 uninstall：只 remove 一次，并在成功后打印精确卸载提示', () => {
   const root = mkdtempSync(join(tmpdir(), 'kb-codex-uninstall-'));
   const repo = join(root, 'repo');
@@ -914,6 +942,26 @@ test('Codex 普通 uninstall：只 remove 一次，并在成功后打印精确�
   }
 });
 
+test('Codex 普通 uninstall remove 非零：退出失败且不打印卸载成功提示', () => {
+  const root = mkdtempSync(join(tmpdir(), 'kb-codex-uninstall-failure-'));
+  const repo = join(root, 'repo');
+  mkdirSync(repo);
+  spawnSync('git', ['init', '-q'], { cwd: repo });
+  const { binDir, marker } = createFakeCodex(root);
+  const success = '✓ Codex plugin 已卸载。已加载的 hooks 将在新开线程或重新加载 Codex 后消失。';
+  try {
+    const r = spawnSync(process.execPath, [script, repo, '--host', 'codex', '--uninstall'], {
+      encoding: 'utf-8',
+      env: fakeCodexEnv(binDir, marker, { FAKE_CODEX_REMOVE_EXIT: '9' }),
+    });
+    assert.equal(r.status, 1, r.stdout);
+    assert.deepEqual(readFakeCodexCalls(marker), [['plugin', 'remove', 'kb@x-kb']]);
+    assert.ok(!r.stdout.includes(success));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('Codex broadcast：每 worktree 保留 topology/validate，但用户级 add/remove 只在主 checkout 各一次', () => {
   const root = mkdtempSync(join(tmpdir(), 'kb-codex-broadcast-'));
   const { main } = createGitWorktreeFamily(root);
@@ -926,6 +974,7 @@ test('Codex broadcast：每 worktree 保留 topology/validate，但用户级 add
     });
     assert.equal(install.status, 0, install.stderr);
     assert.equal(install.stdout.split('校验合并后的 topology').length - 1, 2, '每个 worktree 都保留 validate');
+    assert.equal(install.stdout.split('创建运行时 topology').length - 1, 2, '每个 worktree 都保留 topology 步骤');
     assert.equal(install.stdout.split(CODEX_SCOPE_WARNING).length - 1, 1, 'Codex warning 只随主 checkout 写操作出现一次');
     assert.ok(install.stdout.indexOf(CODEX_TRUST_WARNING) < install.stdout.indexOf('codex plugin marketplace add'));
     assert.equal(install.stdout.split(CODEX_INSTALL_SUCCESS).length - 1, 1);
@@ -943,6 +992,24 @@ test('Codex broadcast：每 worktree 保留 topology/validate，但用户级 add
     assert.ok(uninstall.stdout.indexOf(CODEX_TRUST_WARNING) < uninstall.stdout.indexOf('codex plugin remove'));
     assert.deepEqual(readFakeCodexCalls(marker), [['plugin', 'remove', 'kb@x-kb']]);
     assert.equal(uninstall.stdout.split(uninstallSuccess).length - 1, 1);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Codex broadcast uninstall remove 非零：只调用主 checkout 一次，退出失败且无卸载成功提示', () => {
+  const root = mkdtempSync(join(tmpdir(), 'kb-codex-broadcast-uninstall-failure-'));
+  const { main } = createGitWorktreeFamily(root);
+  const { binDir, marker } = createFakeCodex(root);
+  const success = '✓ Codex plugin 已卸载。已加载的 hooks 将在新开线程或重新加载 Codex 后消失。';
+  try {
+    const r = spawnSync(process.execPath, [script, main, '--host', 'codex', '--uninstall', '--broadcast'], {
+      encoding: 'utf-8',
+      env: fakeCodexEnv(binDir, marker, { FAKE_CODEX_REMOVE_EXIT: '9' }),
+    });
+    assert.equal(r.status, 1, r.stdout);
+    assert.deepEqual(readFakeCodexCalls(marker), [['plugin', 'remove', 'kb@x-kb']]);
+    assert.ok(!r.stdout.includes(success));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -967,6 +1034,37 @@ test('Codex broadcast plugin add 非零：主 checkout 失败即中止，非主�
     assert.ok(r.stdout.includes(`codex plugin add kb@x-kb   (cwd: ${mainDisplay})`), 'plugin add 只在主 checkout');
     assert.ok(!r.stdout.includes(`codex plugin add kb@x-kb   (cwd: ${linkedDisplay})`), '非主 worktree 不得重复 plugin add');
     assert.ok(!r.stdout.includes(CODEX_INSTALL_SUCCESS), '失败路径不得打印精确安装成功提示');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('broadcast 未选中或未发现 Codex：安装/卸载总结不声称用户级一次性处理，且 topology 数不减', () => {
+  const root = mkdtempSync(join(tmpdir(), 'kb-codex-broadcast-summary-'));
+  const { main } = createGitWorktreeFamily(root);
+  const gitOnlyPath = resolveGitOnlyPath();
+  const pathKey = Object.keys(cleanEnv).find((key) => key.toLowerCase() === 'path');
+  const isolatedEnv = { ...cleanEnv };
+  if (pathKey) delete isolatedEnv[pathKey];
+  isolatedEnv.PATH = gitOnlyPath;
+  try {
+    for (const { host, env } of [
+      { host: 'none', env: cleanEnv },
+      { host: 'codex', env: isolatedEnv },
+    ]) {
+      for (const uninstall of [false, true]) {
+        const args = [script, main, '--host', host, '--broadcast', '--dry-run'];
+        if (uninstall) args.push('--uninstall');
+        const r = spawnSync(process.execPath, args, { encoding: 'utf-8', env });
+        assert.equal(r.status, 0, r.stderr);
+        assert.ok(!r.stdout.includes('codex 用户级只装一次'), `${host}/${uninstall ? 'uninstall' : 'install'} 不得误报 Codex 安装`);
+        assert.ok(!r.stdout.includes('codex 用户级 plugin'), `${host}/${uninstall ? 'uninstall' : 'install'} 不得误报 Codex 卸载`);
+        if (!uninstall) {
+          assert.equal(r.stdout.split('创建运行时 topology').length - 1, 2);
+          assert.equal(r.stdout.split('校验合并后的 topology').length - 1, 2);
+        }
+      }
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

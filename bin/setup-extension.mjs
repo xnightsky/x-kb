@@ -194,9 +194,8 @@ export function hostSteps(host, xkbHome, targetRepo, scope = 'project', refresh 
       return [
         codexWriteWarningStep(),
         {
-          title: 'Codex：移除旧 plugin 强刷缓存（未装则良性失败）',
+          title: 'Codex：移除旧 plugin 强刷缓存',
           cmd: { bin: 'codex', args: ['plugin', 'remove', 'kb@x-kb'], cwd: targetRepo },
-          allowFail: true,
         },
         install,
       ];
@@ -862,7 +861,7 @@ function execKimiUninstall(step, { dryRun }) {
 }
 
 /**
- * 构造某宿主的**卸载**步骤（install 的逆操作，allowFail=true）。
+ * 构造某宿主的**卸载**步骤。Claude/Pi 的未安装态可良性跳过；Codex remove 的未知非零必须失败。
  *
  * @param {'claude'|'pi'|'codex'} host
  * @param {string} xkbHome
@@ -894,7 +893,6 @@ export function hostUninstallSteps(host, xkbHome, targetRepo, scope = 'project')
       {
         title: 'Codex：移除用户级 plugin kb@x-kb',
         cmd: { bin: 'codex', args: ['plugin', 'remove', 'kb@x-kb'], cwd: targetRepo },
-        allowFail: true,
       },
     ];
   }
@@ -1037,11 +1035,13 @@ function runBroadcast(opts, targetRepo, hosts) {
     process.exit(1);
   }
   const mainWt = worktrees.find((w) => w.isMain);
+  const wantCodex = hosts.some((h) => h.host === 'codex' && h.present);
+  const codexScopeSummary = wantCodex ? '；codex 用户级只装一次' : '';
 
   console.log(`x-kb setup:extension（broadcast·逐 worktree 铺开）${opts.dryRun ? '（dry-run，不落地）' : ''}`);
   console.log(`  x-kb 安装根 : ${XKB_HOME}`);
   console.log(`  主 checkout : ${mainWt?.path ?? '（未定位）'}`);
-  console.log(`  worktree    : ${worktrees.length} 个（claude install 记录传播全 worktree；codex 用户级只装一次；每 worktree 补 enablement 开关）`);
+  console.log(`  worktree    : ${worktrees.length} 个（claude install 记录传播全 worktree${codexScopeSummary}；每 worktree 补 enablement 开关）`);
   console.log(`  宿主        : ${hosts.map((h) => `${h.host}${h.present ? '✓' : '✗'}`).join('  ') || '（none）'}`);
   console.log('');
 
@@ -1071,8 +1071,9 @@ function runBroadcast(opts, targetRepo, hosts) {
 
   if (opts.dryRun) console.log('✓ broadcast dry-run 完成：以上为将执行的计划，未改动任何文件或宿主。');
   else {
-    if (hosts.some((h) => h.host === 'codex' && h.present)) console.log(CODEX_INSTALL_SUCCESS);
-    console.log('✓ broadcast 完成：claude install 在主 checkout（记录传播全 worktree）+ codex 用户级只装一次 + 每 worktree 已补 enablement 开关；pi 逐 worktree；每 worktree topology 就绪。');
+    if (wantCodex) console.log(CODEX_INSTALL_SUCCESS);
+    const codexCompletion = wantCodex ? ' + codex 用户级只装一次' : '';
+    console.log(`✓ broadcast 完成：claude install 在主 checkout（记录传播全 worktree）${codexCompletion} + 每 worktree 已补 enablement 开关；pi 逐 worktree；每 worktree topology 就绪。`);
     if (opts.refresh) {
       console.log('⚠ 注意：本次带 --refresh，执行过 claude plugin disable，会顺手关掉同一机器的 user-scope 兜底。');
       console.log('   若依赖 user-scope 兜底，请检查并重开。');
@@ -1100,11 +1101,12 @@ function runUninstallBroadcast(opts, targetRepo, hosts) {
   const wantPi = hosts.some((h) => h.host === 'pi' && h.present);
   const wantKimi = hosts.some((h) => h.host === 'kimi' && h.present);
   const wantCodex = hosts.some((h) => h.host === 'codex' && h.present);
+  const codexScopeSummary = wantCodex ? '；codex 主 checkout 卸一次' : '';
 
   console.log(`x-kb unsetup:extension（broadcast·逐 worktree 卸载）${opts.dryRun ? '（dry-run，不落地）' : ''}`);
   console.log(`  x-kb 安装根 : ${XKB_HOME}`);
   console.log(`  主 checkout : ${mainWt?.path ?? '（未定位）'}`);
-  console.log(`  worktree    : ${worktrees.length} 个（逐 worktree 移除 enablement；claude/codex 主 checkout 各卸一次·pi 逐 worktree 卸）`);
+  console.log(`  worktree    : ${worktrees.length} 个（逐 worktree 移除 enablement；claude 主 checkout 卸一次${codexScopeSummary}·pi 逐 worktree 卸）`);
   console.log(`  宿主        : ${hosts.map((h) => `${h.host}${h.present ? '✓' : '✗'}`).join('  ') || '（none）'}`);
   console.log('');
 
@@ -1152,7 +1154,8 @@ function runUninstallBroadcast(opts, targetRepo, hosts) {
   if (opts.dryRun) console.log('✓ uninstall broadcast dry-run 完成：以上为将卸载的计划，未改动任何文件或宿主。');
   else {
     if (wantCodex) console.log(CODEX_UNINSTALL_SUCCESS);
-    console.log('✓ uninstall broadcast 完成：已逐 worktree 移除 enablement + 主 checkout 卸 claude install/codex 用户级 plugin + pi 逐 worktree 卸（不删 topology）。');
+    const codexCompletion = wantCodex ? '/codex 用户级 plugin' : '';
+    console.log(`✓ uninstall broadcast 完成：已逐 worktree 移除 enablement + 主 checkout 卸 claude install${codexCompletion} + pi 逐 worktree 卸（不删 topology）。`);
   }
 }
 
