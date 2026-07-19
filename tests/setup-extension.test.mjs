@@ -10,18 +10,22 @@
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   XKB_HOME,
   applyDisablement,
   applyEnablement,
   bootstrapTopologyContent,
   buildPlan,
+  codexDevSteps,
+  codexWriteWarningStep,
+  detectHosts,
   devCommand,
   ensureEnablement,
+  executePlan,
   hasCommand,
   hostSteps,
   hostUninstallSteps,
@@ -47,6 +51,84 @@ const script = join(kbRoot, 'bin', 'setup-extension.mjs');
 // 用清掉 X_KB_DIR 的 env 测「默认落仓根」，另用显式 env 测「X_KB_DIR 被尊重」。
 const cleanEnv = { ...process.env };
 delete cleanEnv.X_KB_DIR;
+
+const CODEX_SCOPE_WARNING = '⚠ Codex plugin 当前为用户级安装；--scope 对 codex 不生效。';
+const CODEX_TRUST_WARNING = '⚠ Codex 不会自动信任新安装或已变更的 hooks。安装后请在 Codex 中运行 /hooks，审查并信任 kb hooks。';
+const CODEX_INSTALL_SUCCESS = '✓ Codex plugin 已安装。下一步：在 Codex 中运行 /hooks，审查并信任 kb hooks；随后新开线程验证 SessionStart bootstrap。';
+
+function createFakeCodex(root) {
+  const binDir = join(root, 'bin');
+  const marker = join(root, 'codex-calls.jsonl');
+  const helper = join(root, 'fake-codex.mjs');
+  mkdirSync(binDir);
+  writeFileSync(
+    helper,
+    [
+      "import { appendFileSync } from 'node:fs';",
+      'const args = process.argv.slice(2);',
+      "appendFileSync(process.env.FAKE_CODEX_MARKER, JSON.stringify(args) + '\\n');",
+      "if (args[0] === 'plugin' && args[1] === 'marketplace') process.exit(Number(process.env.FAKE_CODEX_MARKETPLACE_EXIT ?? 0));",
+      "if (args[0] === 'plugin' && args[1] === 'add') process.exit(Number(process.env.FAKE_CODEX_ADD_EXIT ?? 0));",
+      "if (args[0] === 'plugin' && args[1] === 'remove') process.exit(Number(process.env.FAKE_CODEX_REMOVE_EXIT ?? 0));",
+      'process.exit(0);',
+      '',
+    ].join('\n'),
+  );
+  const executable = join(binDir, process.platform === 'win32' ? 'codex.cmd' : 'codex');
+  if (process.platform === 'win32') {
+    writeFileSync(executable, `@echo off\r\n"${process.execPath}" "${helper}" %*\r\nexit /b %ERRORLEVEL%\r\n`);
+  } else {
+    writeFileSync(executable, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(helper)} "$@"\n`);
+    chmodSync(executable, 0o755);
+  }
+  return { binDir, marker };
+}
+
+function fakeCodexEnv(binDir, marker, overrides = {}) {
+  const env = { ...cleanEnv };
+  const pathKey = Object.keys(env).find((key) => key.toLowerCase() === 'path');
+  const currentPath = pathKey ? env[pathKey] : '';
+  for (const key of Object.keys(env)) {
+    if (key.toLowerCase() === 'path') delete env[key];
+  }
+  return {
+    ...env,
+    PATH: `${binDir}${process.platform === 'win32' ? ';' : ':'}${currentPath}`,
+    FAKE_CODEX_MARKER: marker,
+    ...overrides,
+  };
+}
+
+function readFakeCodexCalls(marker) {
+  if (!existsSync(marker)) return [];
+  return readFileSync(marker, 'utf-8').trim().split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line));
+}
+
+function createGitWorktreeFamily(root) {
+  const main = join(root, 'main');
+  const linked = join(root, 'linked');
+  mkdirSync(main);
+  assert.equal(spawnSync('git', ['init', '-q'], { cwd: main }).status, 0);
+  writeFileSync(join(main, 'README.md'), 'fixture\n');
+  assert.equal(spawnSync('git', ['add', 'README.md'], { cwd: main }).status, 0);
+  const commit = spawnSync(
+    'git',
+    ['-c', 'user.name=x-kb-test', '-c', 'user.email=x-kb-test@example.invalid', 'commit', '-qm', 'fixture'],
+    { cwd: main, encoding: 'utf-8' },
+  );
+  assert.equal(commit.status, 0, commit.stderr);
+  const add = spawnSync('git', ['worktree', 'add', '-q', '-b', 'fixture-linked', linked], { cwd: main, encoding: 'utf-8' });
+  assert.equal(add.status, 0, add.stderr);
+  return { main, linked };
+}
+
+function resolveGitOnlyPath() {
+  const lookup = spawnSync(process.platform === 'win32' ? 'where.exe' : 'which', ['git'], { encoding: 'utf-8' });
+  assert.equal(lookup.status, 0, lookup.stderr);
+  const gitExecutable = lookup.stdout.split(/\r?\n/).find(Boolean);
+  assert.ok(gitExecutable, '测试环境必须能定位 git');
+  return dirname(gitExecutable);
+}
 
 let pass = 0;
 let fail = 0;
@@ -87,7 +169,7 @@ test('无 X_KB_DIR → 目标仓根 .kb-topology.yaml', () => {
 });
 
 test('X_KB_DIR 相对 → 按目标仓解析；绝对 → 原样', () => {
-  assert.equal(resolveTopologyTarget('/repo', '.tmp/.x-kb'), join('/repo/.tmp/.x-kb', '.kb-topology.yaml'));
+  assert.equal(resolveTopologyTarget('/repo', '.tmp/.x-kb'), join(resolve('/repo/.tmp/.x-kb'), '.kb-topology.yaml'));
   assert.equal(resolveTopologyTarget('/repo', '/abs/x-kb'), join('/abs/x-kb', '.kb-topology.yaml'));
 });
 
@@ -142,6 +224,84 @@ test('pi scope=user：install 无 -l（全局）', () => {
   const steps = hostSteps('pi', '/opt/x-kb', '/work/target', 'user');
   assert.deepEqual(steps[0].cmd.args, ['install', join('/opt/x-kb', 'extension')]);
   assert.ok(!steps[0].cmd.args.includes('-l'), 'user 级不带 -l');
+});
+
+// ---- Codex 插件生命周期 ----
+test('parseArgs 接受 --host codex；非法宿主提示含 codex', () => {
+  assert.equal(parseArgs(['--host', 'codex']).host, 'codex');
+  assert.match(parseArgs(['--host', 'bogus']).error, /codex/);
+});
+
+test('codex 常规安装：marketplace add(allowFail) → plugin add，且不传 --scope', () => {
+  const steps = hostSteps('codex', '/opt/x-kb', '/work/target');
+  assert.deepEqual(steps[0], codexWriteWarningStep());
+  assert.deepEqual(steps[0].title.split('\n'), [
+    '⚠ Codex plugin 当前为用户级安装；--scope 对 codex 不生效。',
+    '⚠ Codex 不会自动信任新安装或已变更的 hooks。安装后请在 Codex 中运行 /hooks，审查并信任 kb hooks。',
+  ]);
+  const commands = steps.filter((step) => step.cmd);
+  assert.deepEqual(commands.map((step) => step.cmd.args), [
+    ['plugin', 'marketplace', 'add', join('/opt/x-kb', 'extension')],
+    ['plugin', 'add', 'kb@x-kb'],
+  ]);
+  assert.equal(commands[0].allowFail, true);
+  assert.notEqual(commands[1].allowFail, true);
+  assert.ok(commands.every((step) => !step.cmd.args.includes('--scope')));
+});
+
+test('codex refresh：warning → plugin remove(必须成功) → plugin add，且不传 --scope', () => {
+  const steps = hostSteps('codex', '/opt/x-kb', '/work/target', 'user', true);
+  assert.deepEqual(steps[0], codexWriteWarningStep());
+  const commands = steps.filter((step) => step.cmd);
+  assert.deepEqual(commands.map((step) => step.cmd.args), [
+    ['plugin', 'remove', 'kb@x-kb'],
+    ['plugin', 'add', 'kb@x-kb'],
+  ]);
+  assert.notEqual(commands[0].allowFail, true, 'Codex remove 对未知非零必须硬失败');
+  assert.notEqual(commands[1].allowFail, true);
+  assert.ok(commands.every((step) => !step.cmd.args.includes('--scope')));
+});
+
+test('codex dev：仅打印同一隔离 CODEX_HOME 的说明/命令，不借用真实 auth.json', () => {
+  const steps = codexDevSteps('/opt/x-kb');
+  assert.ok(steps.every((step) => step.kind === 'note' || step.kind === 'dev'));
+  const output = steps.map((step) => [step.title, step.display ?? (step.cmd && renderCmd(step.cmd))].filter(Boolean).join('\n')).join('\n');
+  assert.match(output, /CODEX_HOME 必须预先存在/);
+  assert.match(output, /先创建隔离 CODEX_HOME/);
+  assert.match(output, /codex login/);
+  assert.match(output, /\/hooks/);
+  assert.match(output, /不得复制真实 auth\.json/);
+  const commands = steps.filter((step) => step.cmd);
+  assert.equal(commands.length, 4, 'marketplace add / plugin add / login / 启动');
+  assert.deepEqual(commands.map((step) => step.cmd.args), [
+    ['plugin', 'marketplace', 'add', join('/opt/x-kb', 'extension')],
+    ['plugin', 'add', 'kb@x-kb'],
+    ['login'],
+    [],
+  ]);
+  assert.ok(commands.every((step) => step.kind === 'dev'), '所有命令都只能回显，不得执行');
+  assert.ok(commands.every((step) => step.cmd.env?.CODEX_HOME === '<隔离-CODEX_HOME>'));
+  if (process.platform === 'win32') {
+    assert.match(
+      output,
+      /\$env:CODEX_HOME = '<隔离-CODEX_HOME>'; & 'codex' 'plugin' 'marketplace' 'add'/,
+      'Windows 应打印可复制的 PowerShell 环境赋值与调用语法',
+    );
+    assert.ok(commands.every((step) => step.display.startsWith("$env:CODEX_HOME = '<隔离-CODEX_HOME>'; & 'codex'")));
+  }
+});
+
+test('buildPlan dev+codex：追加 codexDevSteps，不走普通安装命令', () => {
+  const steps = buildPlan({
+    xkbHome: '/opt/x-kb',
+    targetRepo: '/work/target',
+    hosts: [{ host: 'codex', present: true }],
+    topology: { dest: '/work/target/.kb-topology.yaml', exists: true },
+    dev: true,
+  });
+  assert.ok(steps.some((step) => step.cmd?.args.includes('marketplace') && step.kind === 'dev'));
+  assert.ok(steps.some((step) => step.cmd?.args.includes('login') && step.kind === 'dev'));
+  assert.ok(!steps.some((step) => step.cmd?.bin === 'codex' && !['dev'].includes(step.kind)));
 });
 
 // ---- devCommand：会话级加载 ----
@@ -308,6 +468,99 @@ test('hasCommand：绝对不存在的命令 → false', () => {
   assert.equal(hasCommand('definitely-not-a-real-cli-xyz-000'), false);
 });
 
+test('executePlan：真实 .cmd/.bat 保真 argv/流/cwd/退出码，且不执行注入 marker', () => {
+  const root = mkdtempSync(join(tmpdir(), 'kb exec-safe-'));
+  const cwd = join(root, 'cwd with space');
+  const binDir = join(root, 'bin');
+  const markerPath = join(cwd, 'INJECTED marker.txt');
+  const helperPath = join(root, 'record args.mjs');
+  const runnerPath = join(root, 'run execute plan.mjs');
+  mkdirSync(cwd);
+  mkdirSync(binDir);
+  try {
+    writeFileSync(
+      helperPath,
+      [
+        "import { writeFileSync } from 'node:fs';",
+        'const chunks = [];',
+        'for await (const chunk of process.stdin) chunks.push(chunk);',
+        'writeFileSync(process.env.FAKE_RECEIVED, JSON.stringify({',
+        "  args: process.argv.slice(2), cwd: process.cwd(), stdin: Buffer.concat(chunks).toString('utf-8'),",
+        '}));',
+        "process.stdout.write('HOST_STDOUT\\n');",
+        "process.stderr.write('HOST_STDERR\\n');",
+        'process.exit(Number(process.env.FAKE_EXIT ?? 0));',
+        '',
+      ].join('\n'),
+    );
+    const expectedArgs = ['plain', 'with space', 'SAFE&echo PWNED', 'semi;arg', 'comma,arg', 'equal=arg', ''];
+    const extensions = process.platform === 'win32' ? ['.cmd', '.bat'] : [''];
+    for (const extension of extensions) {
+      const fakeHost = join(binDir, `fake-host${extension}`);
+      if (process.platform === 'win32') {
+        writeFileSync(fakeHost, `@echo off\r\n"${process.execPath}" "${helperPath}" %*\r\nexit /b %ERRORLEVEL%\r\n`);
+      } else {
+        writeFileSync(fakeHost, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(helperPath)} "$@"\n`);
+        chmodSync(fakeHost, 0o755);
+      }
+      const receivedPath = join(root, `received${extension || '.posix'}.json`);
+      writeFileSync(
+        runnerPath,
+        [
+          `import { executePlan } from ${JSON.stringify(pathToFileURL(script).href)};`,
+          `const ok = executePlan([{ title: '安全执行 fake host', cmd: ${JSON.stringify({
+            bin: fakeHost,
+            args: expectedArgs,
+            cwd,
+            env: { FAKE_RECEIVED: receivedPath, FAKE_EXIT: '0' },
+          })} }], { dryRun: false });`,
+          "console.log('__EXEC_RESULT__=' + ok);",
+          '',
+        ].join('\n'),
+      );
+      const success = spawnSync(process.execPath, [runnerPath], { encoding: 'utf-8', input: 'STDIN_PAYLOAD' });
+      assert.equal(success.status, 0, success.stderr);
+      assert.match(success.stdout, /HOST_STDOUT/);
+      assert.match(success.stdout, /__EXEC_RESULT__=true/);
+      assert.match(success.stderr, /HOST_STDERR/);
+      assert.doesNotMatch(success.stdout, /(?:^|\r?\n)PWNED(?:\r?\n|$)/);
+      assert.deepEqual(JSON.parse(readFileSync(receivedPath, 'utf-8')), {
+        args: expectedArgs,
+        cwd,
+        stdin: 'STDIN_PAYLOAD',
+      });
+      assert.equal(existsSync(markerPath), false, `${extension || 'POSIX'} 不得生成注入 marker`);
+
+      writeFileSync(
+        runnerPath,
+        [
+          `import { executePlan } from ${JSON.stringify(pathToFileURL(script).href)};`,
+          `const ok = executePlan([{ title: '透传非零退出', cmd: ${JSON.stringify({
+            bin: fakeHost,
+            args: ['plain'],
+            cwd,
+            env: { FAKE_RECEIVED: receivedPath, FAKE_EXIT: '7' },
+          })} }], { dryRun: false });`,
+          "console.log('__EXEC_RESULT__=' + ok);",
+          '',
+        ].join('\n'),
+      );
+      const failure = spawnSync(process.execPath, [runnerPath], { encoding: 'utf-8', input: 'FAIL_STDIN' });
+      assert.equal(failure.status, 0, failure.stderr);
+      assert.match(failure.stdout, /HOST_STDOUT/);
+      assert.match(failure.stdout, /__EXEC_RESULT__=false/);
+      assert.match(failure.stderr, /HOST_STDERR/);
+      assert.deepEqual(JSON.parse(readFileSync(receivedPath, 'utf-8')), {
+        args: ['plain'],
+        cwd,
+        stdin: 'FAIL_STDIN',
+      });
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // ---- ensureEnablement ----
 test('ensureEnablement：空对象 → 补齐且 changed=true', () => {
   const { settings, changed } = ensureEnablement({}, '/opt/x-kb/extension');
@@ -407,7 +660,7 @@ test('hostUninstallSteps pi 含 extension 路径与 scope 标志', () => {
   const steps = hostUninstallSteps('pi', '/opt/x-kb', '/work/target', 'project');
   assert.equal(steps.length, 1);
   assert.ok(steps[0].cmd.args.includes('remove'));
-  assert.ok(steps[0].cmd.args.includes('/opt/x-kb/extension'));
+  assert.ok(steps[0].cmd.args.includes(join('/opt/x-kb', 'extension')));
   assert.ok(steps[0].cmd.args.includes('-l'));
   assert.equal(steps[0].allowFail, true);
 });
@@ -415,6 +668,15 @@ test('hostUninstallSteps pi 含 extension 路径与 scope 标志', () => {
 test('hostUninstallSteps pi scope=user 不带 -l', () => {
   const steps = hostUninstallSteps('pi', '/opt/x-kb', '/work/target', 'user');
   assert.ok(!steps[0].cmd.args.includes('-l'));
+});
+
+test('hostUninstallSteps codex：warning → 必须成功的 remove，且不传 --scope', () => {
+  const steps = hostUninstallSteps('codex', '/opt/x-kb', '/work/target');
+  assert.deepEqual(steps[0], codexWriteWarningStep());
+  const remove = steps.find((step) => step.cmd);
+  assert.deepEqual(remove.cmd.args, ['plugin', 'remove', 'kb@x-kb']);
+  assert.notEqual(remove.allowFail, true, 'Codex remove 对未知非零必须硬失败');
+  assert.ok(!remove.cmd.args.includes('--scope'));
 });
 
 // ---- 更新 help 包含 --uninstall ----
@@ -503,6 +765,311 @@ test('--help → exit 0，打印用法与 --refresh/--scope/--dev', () => {
   assert.match(r.stdout, /--dev/);
 });
 
+test('--help：host 含 codex，并说明用户级安装与隔离 CODEX_HOME', () => {
+  const r = spawnSync(process.execPath, [script, '--help'], { encoding: 'utf-8' });
+  assert.equal(r.status, 0);
+  assert.match(r.stdout, /all\|claude\|pi\|kimi\|codex\|none/);
+  assert.match(r.stdout, /Codex.*用户级/);
+  assert.match(r.stdout, /隔离 CODEX_HOME/);
+});
+
+test('fake PATH 仅 codex：detectHosts 与 --dry-run --host all 均原生发现 Codex', () => {
+  const fakeBin = mkdtempSync(join(tmpdir(), 'kb-codex-path-'));
+  const repo = mkdtempSync(join(tmpdir(), 'kb-codex-dry-'));
+  const oldPath = process.env.PATH;
+  try {
+    const fakeCodex = join(fakeBin, process.platform === 'win32' ? 'codex.cmd' : 'codex');
+    writeFileSync(fakeCodex, process.platform === 'win32' ? '@echo off\r\nexit /b 0\r\n' : '#!/bin/sh\nexit 0\n');
+    if (process.platform !== 'win32') chmodSync(fakeCodex, 0o755);
+
+    process.env.PATH = fakeBin;
+    const detected = detectHosts('all');
+    assert.deepEqual(detected.find((entry) => entry.host === 'codex'), { host: 'codex', present: true });
+    assert.deepEqual(detected.filter((entry) => entry.present), [{ host: 'codex', present: true }]);
+
+    const r = spawnSync(process.execPath, [script, repo, '--dry-run', '--host', 'all'], {
+      encoding: 'utf-8',
+      env: { ...cleanEnv, PATH: fakeBin },
+    });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /codex✓/);
+    assert.ok(r.stdout.includes('⚠ Codex plugin 当前为用户级安装；--scope 对 codex 不生效。'));
+    assert.ok(r.stdout.includes('⚠ Codex 不会自动信任新安装或已变更的 hooks。安装后请在 Codex 中运行 /hooks，审查并信任 kb hooks。'));
+    assert.match(r.stdout, /codex plugin marketplace add/);
+    assert.match(r.stdout, /codex plugin add kb@x-kb/);
+  } finally {
+    if (oldPath === undefined) delete process.env.PATH;
+    else process.env.PATH = oldPath;
+    rmSync(fakeBin, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('Codex dry-run：project/user 均先打印双 warning，且不调用宿主或冒充安装成功', () => {
+  const root = mkdtempSync(join(tmpdir(), 'kb-codex-warning-dry-'));
+  const repo = join(root, 'repo');
+  mkdirSync(repo);
+  const { binDir, marker } = createFakeCodex(root);
+  try {
+    for (const scope of ['project', 'user']) {
+      const r = spawnSync(process.execPath, [script, repo, '--dry-run', '--host', 'codex', '--scope', scope], {
+        encoding: 'utf-8',
+        env: fakeCodexEnv(binDir, marker),
+      });
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(r.stdout.split(CODEX_SCOPE_WARNING).length - 1, 1);
+      assert.equal(r.stdout.split(CODEX_TRUST_WARNING).length - 1, 1);
+      assert.ok(r.stdout.indexOf(CODEX_TRUST_WARNING) < r.stdout.indexOf('codex plugin marketplace add'));
+      assert.doesNotMatch(r.stdout, /codex plugin .*--scope/);
+      assert.ok(!r.stdout.includes(CODEX_INSTALL_SUCCESS));
+      assert.equal(existsSync(marker), false, 'dry-run 不得启动 fake Codex');
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Codex refresh/uninstall dry-run：双 warning 均早于首个写命令，命令不含 --scope', () => {
+  const root = mkdtempSync(join(tmpdir(), 'kb-codex-warning-variants-'));
+  const repo = join(root, 'repo');
+  mkdirSync(repo);
+  const { binDir, marker } = createFakeCodex(root);
+  try {
+    for (const args of [
+      ['--dry-run', '--host', 'codex', '--refresh'],
+      ['--dry-run', '--host', 'codex', '--uninstall'],
+    ]) {
+      const r = spawnSync(process.execPath, [script, repo, ...args], {
+        encoding: 'utf-8',
+        env: fakeCodexEnv(binDir, marker),
+      });
+      assert.equal(r.status, 0, r.stderr);
+      const firstWrite = r.stdout.indexOf('codex plugin remove');
+      assert.ok(firstWrite >= 0, r.stdout);
+      assert.ok(r.stdout.indexOf(CODEX_SCOPE_WARNING) < firstWrite);
+      assert.ok(r.stdout.indexOf(CODEX_TRUST_WARNING) < firstWrite);
+      assert.doesNotMatch(r.stdout, /codex plugin .*--scope/);
+      assert.ok(!r.stdout.includes(CODEX_INSTALL_SUCCESS));
+      assert.equal(existsSync(marker), false, 'dry-run 不得启动 fake Codex');
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Codex 非 dry-run 安装成功：打印精确 hooks 信任后续提示', () => {
+  const root = mkdtempSync(join(tmpdir(), 'kb-codex-success-'));
+  const repo = join(root, 'repo');
+  mkdirSync(repo);
+  spawnSync('git', ['init', '-q'], { cwd: repo });
+  const { binDir, marker } = createFakeCodex(root);
+  try {
+    const r = spawnSync(process.execPath, [script, repo, '--host', 'codex'], {
+      encoding: 'utf-8',
+      env: fakeCodexEnv(binDir, marker, { FAKE_CODEX_MARKETPLACE_EXIT: '7' }),
+    });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stdout.split(CODEX_INSTALL_SUCCESS).length - 1, 1);
+    assert.deepEqual(readFakeCodexCalls(marker), [
+      ['plugin', 'marketplace', 'add', join(XKB_HOME, 'extension')],
+      ['plugin', 'add', 'kb@x-kb'],
+    ], 'marketplace add 良性失败后仍继续 plugin add');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Codex plugin add 非零：安装器失败，且不得打印安装成功提示', () => {
+  const root = mkdtempSync(join(tmpdir(), 'kb-codex-failure-'));
+  const repo = join(root, 'repo');
+  mkdirSync(repo);
+  spawnSync('git', ['init', '-q'], { cwd: repo });
+  const { binDir, marker } = createFakeCodex(root);
+  try {
+    const r = spawnSync(process.execPath, [script, repo, '--host', 'codex'], {
+      encoding: 'utf-8',
+      env: fakeCodexEnv(binDir, marker, { FAKE_CODEX_MARKETPLACE_EXIT: '7', FAKE_CODEX_ADD_EXIT: '9' }),
+    });
+    assert.equal(r.status, 1, r.stdout);
+    assert.deepEqual(readFakeCodexCalls(marker).map((args) => args.slice(0, 2)), [
+      ['plugin', 'marketplace'],
+      ['plugin', 'add'],
+    ]);
+    assert.ok(!r.stdout.includes(CODEX_INSTALL_SUCCESS));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Codex refresh remove 非零：安装器失败，不执行 plugin add 且无安装成功提示', () => {
+  const root = mkdtempSync(join(tmpdir(), 'kb-codex-refresh-remove-failure-'));
+  const repo = join(root, 'repo');
+  mkdirSync(repo);
+  spawnSync('git', ['init', '-q'], { cwd: repo });
+  const { binDir, marker } = createFakeCodex(root);
+  try {
+    const r = spawnSync(process.execPath, [script, repo, '--host', 'codex', '--refresh'], {
+      encoding: 'utf-8',
+      env: fakeCodexEnv(binDir, marker, { FAKE_CODEX_REMOVE_EXIT: '9' }),
+    });
+    assert.equal(r.status, 1, r.stdout);
+    assert.deepEqual(readFakeCodexCalls(marker), [['plugin', 'remove', 'kb@x-kb']]);
+    assert.ok(!r.stdout.includes('codex plugin add kb@x-kb'), 'remove 失败后不得继续 plugin add');
+    assert.ok(!r.stdout.includes(CODEX_INSTALL_SUCCESS));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Codex 普通 uninstall：只 remove 一次，并在成功后打印精确卸载提示', () => {
+  const root = mkdtempSync(join(tmpdir(), 'kb-codex-uninstall-'));
+  const repo = join(root, 'repo');
+  mkdirSync(repo);
+  spawnSync('git', ['init', '-q'], { cwd: repo });
+  const { binDir, marker } = createFakeCodex(root);
+  const success = '✓ Codex plugin 已卸载。已加载的 hooks 将在新开线程或重新加载 Codex 后消失。';
+  try {
+    const r = spawnSync(process.execPath, [script, repo, '--host', 'codex', '--uninstall'], {
+      encoding: 'utf-8',
+      env: fakeCodexEnv(binDir, marker),
+    });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(readFakeCodexCalls(marker), [['plugin', 'remove', 'kb@x-kb']]);
+    assert.ok(r.stdout.indexOf(CODEX_TRUST_WARNING) < r.stdout.indexOf('codex plugin remove'));
+    assert.equal(r.stdout.split(success).length - 1, 1);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Codex 普通 uninstall remove 非零：退出失败且不打印卸载成功提示', () => {
+  const root = mkdtempSync(join(tmpdir(), 'kb-codex-uninstall-failure-'));
+  const repo = join(root, 'repo');
+  mkdirSync(repo);
+  spawnSync('git', ['init', '-q'], { cwd: repo });
+  const { binDir, marker } = createFakeCodex(root);
+  const success = '✓ Codex plugin 已卸载。已加载的 hooks 将在新开线程或重新加载 Codex 后消失。';
+  try {
+    const r = spawnSync(process.execPath, [script, repo, '--host', 'codex', '--uninstall'], {
+      encoding: 'utf-8',
+      env: fakeCodexEnv(binDir, marker, { FAKE_CODEX_REMOVE_EXIT: '9' }),
+    });
+    assert.equal(r.status, 1, r.stdout);
+    assert.deepEqual(readFakeCodexCalls(marker), [['plugin', 'remove', 'kb@x-kb']]);
+    assert.ok(!r.stdout.includes(success));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Codex broadcast：每 worktree 保留 topology/validate，但用户级 add/remove 只在主 checkout 各一次', () => {
+  const root = mkdtempSync(join(tmpdir(), 'kb-codex-broadcast-'));
+  const { main } = createGitWorktreeFamily(root);
+  const { binDir, marker } = createFakeCodex(root);
+  const uninstallSuccess = '✓ Codex plugin 已卸载。已加载的 hooks 将在新开线程或重新加载 Codex 后消失。';
+  try {
+    const install = spawnSync(process.execPath, [script, main, '--host', 'codex', '--broadcast'], {
+      encoding: 'utf-8',
+      env: fakeCodexEnv(binDir, marker),
+    });
+    assert.equal(install.status, 0, install.stderr);
+    assert.equal(install.stdout.split('校验合并后的 topology').length - 1, 2, '每个 worktree 都保留 validate');
+    assert.equal(install.stdout.split('创建运行时 topology').length - 1, 2, '每个 worktree 都保留 topology 步骤');
+    assert.equal(install.stdout.split(CODEX_SCOPE_WARNING).length - 1, 1, 'Codex warning 只随主 checkout 写操作出现一次');
+    assert.ok(install.stdout.indexOf(CODEX_TRUST_WARNING) < install.stdout.indexOf('codex plugin marketplace add'));
+    assert.equal(install.stdout.split(CODEX_INSTALL_SUCCESS).length - 1, 1);
+    assert.deepEqual(readFakeCodexCalls(marker), [
+      ['plugin', 'marketplace', 'add', join(XKB_HOME, 'extension')],
+      ['plugin', 'add', 'kb@x-kb'],
+    ]);
+
+    rmSync(marker, { force: true });
+    const uninstall = spawnSync(process.execPath, [script, main, '--host', 'codex', '--uninstall', '--broadcast'], {
+      encoding: 'utf-8',
+      env: fakeCodexEnv(binDir, marker),
+    });
+    assert.equal(uninstall.status, 0, uninstall.stderr);
+    assert.ok(uninstall.stdout.indexOf(CODEX_TRUST_WARNING) < uninstall.stdout.indexOf('codex plugin remove'));
+    assert.deepEqual(readFakeCodexCalls(marker), [['plugin', 'remove', 'kb@x-kb']]);
+    assert.equal(uninstall.stdout.split(uninstallSuccess).length - 1, 1);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Codex broadcast uninstall remove 非零：只调用主 checkout 一次，退出失败且无卸载成功提示', () => {
+  const root = mkdtempSync(join(tmpdir(), 'kb-codex-broadcast-uninstall-failure-'));
+  const { main } = createGitWorktreeFamily(root);
+  const { binDir, marker } = createFakeCodex(root);
+  const success = '✓ Codex plugin 已卸载。已加载的 hooks 将在新开线程或重新加载 Codex 后消失。';
+  try {
+    const r = spawnSync(process.execPath, [script, main, '--host', 'codex', '--uninstall', '--broadcast'], {
+      encoding: 'utf-8',
+      env: fakeCodexEnv(binDir, marker, { FAKE_CODEX_REMOVE_EXIT: '9' }),
+    });
+    assert.equal(r.status, 1, r.stdout);
+    assert.deepEqual(readFakeCodexCalls(marker), [['plugin', 'remove', 'kb@x-kb']]);
+    assert.ok(!r.stdout.includes(success));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Codex broadcast plugin add 非零：主 checkout 失败即中止，非主不重复调用且无成功提示', () => {
+  const root = mkdtempSync(join(tmpdir(), 'kb-codex-broadcast-failure-'));
+  const { main, linked } = createGitWorktreeFamily(root);
+  const { binDir, marker } = createFakeCodex(root);
+  const mainDisplay = main.replaceAll('\\', '/');
+  const linkedDisplay = linked.replaceAll('\\', '/');
+  try {
+    const r = spawnSync(process.execPath, [script, main, '--host', 'codex', '--broadcast'], {
+      encoding: 'utf-8',
+      env: fakeCodexEnv(binDir, marker, { FAKE_CODEX_MARKETPLACE_EXIT: '7', FAKE_CODEX_ADD_EXIT: '9' }),
+    });
+    assert.equal(r.status, 1, r.stdout);
+    assert.deepEqual(readFakeCodexCalls(marker), [
+      ['plugin', 'marketplace', 'add', join(XKB_HOME, 'extension')],
+      ['plugin', 'add', 'kb@x-kb'],
+    ], '主 checkout marketplace add 良性失败后 plugin add 失败；非主 worktree 零 Codex 调用');
+    assert.ok(r.stdout.includes(`codex plugin add kb@x-kb   (cwd: ${mainDisplay})`), 'plugin add 只在主 checkout');
+    assert.ok(!r.stdout.includes(`codex plugin add kb@x-kb   (cwd: ${linkedDisplay})`), '非主 worktree 不得重复 plugin add');
+    assert.ok(!r.stdout.includes(CODEX_INSTALL_SUCCESS), '失败路径不得打印精确安装成功提示');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('broadcast 未选中或未发现 Codex：安装/卸载总结不声称用户级一次性处理，且 topology 数不减', () => {
+  const root = mkdtempSync(join(tmpdir(), 'kb-codex-broadcast-summary-'));
+  const { main } = createGitWorktreeFamily(root);
+  const gitOnlyPath = resolveGitOnlyPath();
+  const pathKey = Object.keys(cleanEnv).find((key) => key.toLowerCase() === 'path');
+  const isolatedEnv = { ...cleanEnv };
+  if (pathKey) delete isolatedEnv[pathKey];
+  isolatedEnv.PATH = gitOnlyPath;
+  try {
+    for (const { host, env } of [
+      { host: 'none', env: cleanEnv },
+      { host: 'codex', env: isolatedEnv },
+    ]) {
+      for (const uninstall of [false, true]) {
+        const args = [script, main, '--host', host, '--broadcast', '--dry-run'];
+        if (uninstall) args.push('--uninstall');
+        const r = spawnSync(process.execPath, args, { encoding: 'utf-8', env });
+        assert.equal(r.status, 0, r.stderr);
+        assert.ok(!r.stdout.includes('codex 用户级只装一次'), `${host}/${uninstall ? 'uninstall' : 'install'} 不得误报 Codex 安装`);
+        assert.ok(!r.stdout.includes('codex 用户级 plugin'), `${host}/${uninstall ? 'uninstall' : 'install'} 不得误报 Codex 卸载`);
+        if (!uninstall) {
+          assert.equal(r.stdout.split('创建运行时 topology').length - 1, 2);
+          assert.equal(r.stdout.split('校验合并后的 topology').length - 1, 2);
+        }
+      }
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // ---- 真写 topology：隔离 temp 仓，走完整 topology + validate ----
 test('真跑 --host none：创建 topology（extends ${X_KB_HOME}）并通过 validate', () => {
   const dir = mkdtempSync(join(tmpdir(), 'kb-setup-real-'));
@@ -558,7 +1125,7 @@ test('二次运行：topology 已存在则保留不覆盖（幂等）', () => {
 // ---- kimi 宿主：纯逻辑 ----
 test('parseArgs 接受 --host kimi；非法宿主仍报错', () => {
   assert.equal(parseArgs(['--host', 'kimi']).host, 'kimi');
-  assert.match(parseArgs(['--host', 'bogus']).error, /all\|claude\|pi\|kimi\|none/);
+  assert.match(parseArgs(['--host', 'bogus']).error, /all\|claude\|pi\|kimi\|codex\|none/);
 });
 
 test('resolveKimiHome：KIMI_CODE_HOME 覆盖优先，缺省 ~/.kimi-code', () => {

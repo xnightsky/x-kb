@@ -1,22 +1,28 @@
 # x-kb extension —— 候选场景注入、flow 硬闸与路由债提醒
 
-一项给开发 Agent 使用的宿主扩展。Claude Code 侧在会话开始时注入 CLI 当前 core + 候选场景 bootstrap、在标准 flow 推进点执行 hook gate、回合末检查路由债与停滞实例。Pi 侧用首个 context 投递同一 bootstrap，并继续提供既有路由债提醒。Kimi Code 侧用首轮 `UserPromptSubmit` 投递同一 bootstrap（其 `SessionStart` 只观察·不注入）、在 `PreToolUse` 执行同一 flow 硬闸（路由债延后）。AI/调用方仍负责场景选择；CLI 只做确定性计算。
+一项给开发 Agent 使用的宿主扩展。Claude Code 与 Codex 在 `SessionStart` 注入 CLI 当前 core + 候选场景 bootstrap、在标准 flow 推进点执行 hook gate、回合末检查路由债与停滞实例；Codex 用薄 wrapper 复用 Claude adapter，只转换 `Stop` continuation 协议。Pi 侧用首个 context 投递同一 bootstrap，并继续提供既有路由债提醒。Kimi Code 侧用首轮 `UserPromptSubmit` 投递同一 bootstrap（其 `SessionStart` 只观察·不注入）、在 `PreToolUse` 执行同一 flow 硬闸（路由债延后）。AI/调用方仍负责场景选择；CLI 只做确定性计算。
 
 > 不是 chat-server 端用户的运行时特性，**不接 chat-server**。设计与真测见 `../docs/design/2026-06-16-kb-routing-hook-resync-injection.md`；Kimi adapter 见 `../docs/design/2026-07-17-kimi-code-extension-adapter.md`。
 
-## 结构（一份纯核心 + 三个 adapter）
+## 结构（一份纯核心 + 四个 adapter）
 
 ```
 extension/
 ├── core/kb-debt-core.mjs   # 纯函数 evaluateKbDebt({volume,kbSync})：harness 共用的「债的数学」（休眠→arm→漂移→提醒）
 ├── core/kb-menu.mjs        # 启动 bootstrap / menu 降级渲染（多 adapter 共用纯函数）
-├── core/kb-gate.mjs        # flow 硬闸判定 isFlowNextCommand / buildPreToolDecision（claude+kimi 共用；输出对两宿主契约兼容）
+├── core/kb-gate.mjs        # flow 硬闸判定 isFlowNextCommand / buildPreToolDecision（claude+codex+kimi 共用）
 ├── core/kb-tag.mjs         # <x-kb> 归属边界包裹
 ├── claude/                 # Claude Code adapter = 项目级插件（菜单事件 + PreToolUse + Stop）
 │   ├── .claude-plugin/plugin.json + ../.claude-plugin/marketplace.json
 │   ├── hooks/hooks.json    # SessionStart / PreToolUse(Bash) / Stop
 │   ├── kb-hook-events.mjs  # 菜单纯函数（gate 判定再导出自 core/kb-gate）
 │   └── kb-debt-hook.mjs    # 进程外 adapter：按 hook_event_name 分发
+├── .codex-plugin/plugin.json # Codex plugin manifest（与 Claude plugin 共根、版本对齐）
+├── codex/                  # Codex adapter = 用户级 plugin（薄 wrapper 复用 Claude adapter）
+│   ├── hooks/hooks.json    # SessionStart / PreToolUse(Bash) / Stop
+│   ├── kb-codex-events.mjs # 委托判定、flow 桶对齐与 Stop 输出转换
+│   ├── kb-codex-topology.mjs # 激活硬闸：仓内 runtime topology 定位 + 无副作用探针
+│   └── kb-codex-hook.mjs   # 硬闸接线 + 债务 session 隔离 + 单一 deadline 有界委托
 ├── pi/index.mjs            # pi CLI adapter = Pi extension（进程内：agent_end 检查点 + context 注入 + appendEntry 持久化）
 ├── kimi/                   # Kimi Code adapter = Kimi 插件（进程外 command hook：UserPromptSubmit 首轮 bootstrap + PreToolUse(Bash) 硬闸）
 │   ├── kb-kimi-events.mjs  # bootstrap 消息渲染纯函数（复用 core）+ gate 判定再导出
@@ -31,9 +37,9 @@ extension/
 
 ## 安装 / 卸载
 
-`.claude/settings.json` 与 `.pi/settings.json` 都是 **gitignored**（per-machine），所以两侧都是**每台机装一次**（项目级、不入 git）。
+`.claude/settings.json` 与 `.pi/settings.json` 都是 **gitignored**（per-machine），所以两侧都是**每台机装一次**（项目级、不入 git）。Codex plugin 当前只有**用户级**语义，安装会影响当前 `CODEX_HOME` 下的所有仓库和 worktree；Kimi 同样是 per-user 全局。
 
-**推荐一键装**：`node /path/to/x-kb/bin/setup-extension.mjs`（自知 x-kb 根、自动拼绝对 `extension` 路径、探测 `claude`/`pi`、缺失即跳过，并创建/校验 per-repo topology；选项见 `--help`）。下面是它内部对应的手工命令，排障或只想单跑某一步时参考。
+**推荐一键装**：`node /path/to/x-kb/bin/setup-extension.mjs`（自知 x-kb 根、自动拼绝对 `extension` 路径、探测 `claude`/`pi`/`kimi`/`codex`、缺失即跳过，并创建/校验 per-repo topology；选项见 `--help`）。下面是它内部对应的手工命令，排障或只想单跑某一步时参考。
 
 ### Claude Code（CC 插件，需 `claude` CLI）
 
@@ -54,6 +60,25 @@ claude plugin disable kb@x-kb && claude plugin install kb@x-kb --scope project
 ```
 
 插件改动需重启 CC 会话或 `/reload-plugins` 生效。
+
+### Codex（用户级 plugin，需 `codex` CLI）
+
+> 安装器会在任何 Codex 写操作前提示：plugin 是用户级安装，且 Codex 不会自动信任新安装或已变更的 hooks。`--scope` 对 Codex 不生效。
+
+```bash
+# 装：用户级 plugin；安装后必须 /hooks 审查并信任，再新开线程
+node bin/setup-extension.mjs <目标仓> --host codex
+
+# 改了 extension 源后强刷：remove → add；变更后重新 /hooks 审查
+node bin/setup-extension.mjs <目标仓> --host codex --refresh
+
+# 卸：不删目标仓 topology
+node bin/setup-extension.mjs <目标仓> --host codex --uninstall
+```
+
+Codex plugin 同时注册 `SessionStart`、`PreToolUse(Bash)`、`Stop`。安装、刷新或卸载后，已启动线程不会自动改变；在 `/hooks` 完成审查／信任后新开线程。完整步骤与默认 flow 桶共享风险见 [`docs/guide/cli/setup/codex.md`](../docs/guide/cli/setup/codex.md)。
+
+> **用户级安装 ≠ 处处生效。** 每个 Codex hook 事件独立判定：只有当前 Git 仓维护着有效且已启用的**仓内**运行时 topology 时才走既有链路；缺失、只有 `.kb-topology.example.yaml`、畸形、`cli.enable:false`、非 Git 目录、仓外 `X_KB_DIR` 以及逃逸出仓的 symlink/junction 一律在读取 flow／债务状态、写日志与启动 delegate **之前**静默退出。Codex 若使用 `X_KB_DIR`，路径必须位于当前仓内；授权后 delegate 被钉死到该目录并强制严格运行时解析。普通 `x-kb` CLI 与其他宿主的 example fallback 不受影响。
 
 ### pi CLI（Pi extension）
 
@@ -94,10 +119,10 @@ node bin/setup-extension.mjs --host kimi --uninstall
 
 你照常在 harness 里干活，本件在后台累加「路由债」，到点把再同步提醒注入模型。要点：
 
-1. **启动 bootstrap**：会话开始注一份 CLI 当前 core + 候选场景（会话级、只一次）——CC 侧走 `SessionStart`，Pi 侧走首个 `context`；adapter 分别读取 `skills get core --json` 与 `scenarios --json`，共享正文渲染。完整路径下模型直接运行 `x-kb scenario <id> --json` 并执行 `next_action`；core 失败时才退为 `kind=menu`。场景仍由 AI/调用方选择，不由 CLI 自动路由。契约见 [`docs/architecture/injection-contract.md`](../docs/architecture/injection-contract.md)。
-2. **flow 硬闸**：当前节点为 `gate:true + enforce:hook` 时，先运行 `x-kb run-node <node> --on <instance>`。成功后凭据写入当前 flow 节点；未通过时 `PreToolUse(Bash)` deny 标准 `x-kb flow next`。
+1. **启动 bootstrap**：会话开始注一份 CLI 当前 core + 候选场景（会话级、只一次）——CC/Codex 走 `SessionStart`，Pi 走首个 `context`，Kimi 走首个 `UserPromptSubmit`；adapter 分别读取 `skills get core --json` 与 `scenarios --json`，共享正文渲染。完整路径下模型直接运行 `x-kb scenario <id> --json` 并执行 `next_action`；core 失败时才退为 `kind=menu`。场景仍由 AI/调用方选择，不由 CLI 自动路由。契约见 [`docs/architecture/injection-contract.md`](../docs/architecture/injection-contract.md)。
+2. **flow 硬闸**：当前节点为 `gate:true + enforce:hook` 时，先运行 `x-kb run-node <node> --on <instance>`。成功后凭据写入当前 flow 节点；未通过时 Claude/Codex/Kimi 的 `PreToolUse(Bash)` deny 标准 `x-kb flow next`。
 3. **有限阻断**：硬闸不拦诊断、修复、重跑 gate、`flow status`、`flow abort` 或其他业务工具，避免全局锁死。它保护标准 flow 推进，不承诺抵御恶意篡改状态文件。
-4. **路由债提醒**：Stop 侧先 arm，再按上下文体量累加；达到阈值或实例停滞时注入陈述句提醒。
+4. **路由债提醒**：Stop 侧先 arm，再按上下文体量累加；达到阈值或实例停滞时注入陈述句提醒。Codex 把提醒转换成一次 `decision:block` continuation，并通过 `stop_hook_active` 留白防循环。
 5. **降级**：core 失败但场景可用时投递 menu-only；场景失败时启动注入静默。任何失败不破坏宿主，skill 仍按自身协议独立工作。
 
 ### 观测与调参（环境变量）
@@ -106,10 +131,11 @@ node bin/setup-extension.mjs --host kimi --uninstall
 |---|---|
 | `KB_DEBT_THRESHOLDS="L1,L2"` | 覆盖触发阈值（字节，默认 `8192,24576`）。演示时调低即易触发，如 `KB_DEBT_THRESHOLDS=2048` |
 | `KB_DEBT_DEBUG=1` | 把每个检查点的决策（volume/kbSync/armed/debt/level/inject）打到日志，便于排查 |
-| `KB_DEBT_LOG=<path>` | 注入/调试日志文件路径 |
+| `KB_DEBT_LOG=<path>` | Pi 的注入／调试日志路径；Claude/Codex 固定写在各自债务状态目录的 `inject.log` |
 
 **看它何时触发**：tail 注入日志——
 - CC：`<tmpdir>/kb-debt/inject.log`（Windows：`%TEMP%\kb-debt\inject.log`）
+- Codex：`<tmpdir>/kb-debt/codex/inject.log`；债务状态同目录按原始 session 落 `<session>.json`
 - pi：`<tmpdir>/kb-debt/pi-inject.log`
 
 每次注入记一行 `L1/L2 tick=… debt=… sinceSync=…`。
@@ -125,28 +151,31 @@ node bin/setup-extension.mjs --host kimi --uninstall
 | 变量 | 作用 |
 |---|---|
 | `X_KB_SOURCE=hook` | 标记这次召回由 hook 子进程触发（被动）；直接调 CLI 无此 env → 记为 `manual`（主动） |
-| `X_KB_EVENT=<CC事件名>` | 触发的 CC 事件（`SessionStart`/`PreToolUse`/`Stop`），落 trace 的 `event` 字段 |
+| `X_KB_EVENT=<宿主事件名>` | 触发的 hook 事件（如 `SessionStart`/`PreToolUse`/`Stop`），落 trace 的 `event` 字段 |
 
 trace 文件缺省落运行时拓扑文件同目录的 `recall-trace.jsonl`（消费方 `X_KB_DIR=.tmp/.x-kb` → `.tmp/.x-kb/recall-trace.jsonl`），或由 `cli.trace.path` 指定。
 
-### 三 harness 差异（同一份 core、不同 I/O）
+### 四 harness 差异（同一份 core、不同 I/O）
 
-| | Claude Code | pi CLI | Kimi Code |
-|---|---|---|---|
-| 形态 | 进程外子进程 hook | 进程内 extension | 进程外 command hook |
-| bootstrap 检查点 | `SessionStart` | 首个 `context` | 首个 `UserPromptSubmit`（`SessionStart` 只观察·不注入） |
-| flow 硬闸 | `PreToolUse(Bash)` | —（暂无） | `PreToolUse(Bash)` |
-| 路由债检查点 | `Stop`（解析 `transcript_path`） | `agent_end`（in-memory messages） | 延后（`Stop` 无 transcript，需另写会话档 volume 读取器） |
-| 状态 | `<tmpdir>/kb-debt/<session>.json` | `pi.appendEntry` + `session_start` 重建 | `<tmpdir>/kb-kimi/<session>.json`（bootstrap 幂等键） |
-| 注入 | stdout `additionalContext`（CC 包成 system-reminder） | `context` 事件改 messages 塞 `<system-reminder>` | UserPromptSubmit hook 的 stdout 文本（Kimi 包成 `<hook_result>`） |
-| 装法 | `claude plugin`（项目级/全局） | `pi install`（项目级/全局） | `installed.json` 注册（**仅 per-user 全局**）+ `/reload` |
+| | Claude Code | Codex | pi CLI | Kimi Code |
+|---|---|---|---|---|
+| 形态 | 进程外子进程 hook | 用户级 plugin 薄 wrapper → Claude delegate | 进程内 extension | 进程外 command hook |
+| bootstrap 检查点 | `SessionStart` | `SessionStart` | 首个 `context` | 首个 `UserPromptSubmit`（`SessionStart` 只观察·不注入） |
+| flow 硬闸 | `PreToolUse(Bash)` | `PreToolUse(Bash)` | —（暂无） | `PreToolUse(Bash)` |
+| 路由债检查点 | `Stop`（解析 `transcript_path`） | `Stop` → 最多一次 continuation | `agent_end`（in-memory messages） | 延后（`Stop` 无 transcript，需另写会话档 volume 读取器） |
+| 状态 | `<tmpdir>/kb-debt/<session>.json` | `<tmpdir>/kb-debt/codex/<session>.json` | `pi.appendEntry` + `session_start` 重建 | `<tmpdir>/kb-kimi/<session>.json`（bootstrap 幂等键） |
+| 注入 | stdout `additionalContext` | bootstrap/gate 沿用 stdout；Stop 为 `decision:block` | `context` 事件改 messages 塞 `<system-reminder>` | UserPromptSubmit hook 的 stdout 文本（Kimi 包成 `<hook_result>`） |
+| flow 桶 | 宿主 session | 默认 `default`，可用 `KB_FLOW_SESSION` 隔离 | `pi-<sessionId>` | 默认 `default`，可用 `KB_FLOW_SESSION` 隔离 |
+| 装法 | `claude plugin`（项目级/全局） | `codex plugin`（**仅用户级**）+ `/hooks` 信任 | `pi install`（项目级/全局） | `installed.json` 注册（**仅 per-user 全局**）+ `/reload` |
 
 ---
 
 ## 测试
 
 ```bash
-pnpm run check     # 含 hook-events 纯逻辑、debt-hook 进程级、flow/CLI 凭据与 gate 状态测试
+pnpm run check                  # 含 Claude/Codex/Kimi hook 纯逻辑与进程级、flow/CLI、安装器测试
+pnpm run ittest:codex-plugin    # 隔离 CODEX_HOME 的真实 Codex CLI add/list/cache/remove，无 token
+pnpm run ittest:token:codex-hooks # 可选真模型回放；需认证与人工 /hooks 信任证据
 ```
 
 三重真测见设计文档 §六：确定性测试 + 交互走查（arm/L1/L2/留白）+ `claude -p` / `pi -p` headless 自验（注入真到达模型）。

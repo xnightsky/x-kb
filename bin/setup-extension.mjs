@@ -19,17 +19,42 @@
  * CLI 参数/选项见下方 HELP 常量（单一真相源，`--help` 原样输出）。
  */
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  accessSync,
+  constants as fsConstants,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { delimiter, dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { writeTopologySafely } from '../cli/lib/kb-topology-write.mjs';
 
 /** x-kb 安装根：本文件在 bin/ 下，上溯一级即仓库根（跟随正在跑的源码，零配置）。 */
 export const XKB_HOME = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
-const IS_WIN = process.platform === 'win32';
-const KNOWN_HOSTS = ['claude', 'pi', 'kimi'];
+const KNOWN_HOSTS = ['claude', 'pi', 'kimi', 'codex'];
+const CODEX_INSTALL_SUCCESS = '✓ Codex plugin 已安装。下一步：在 Codex 中运行 /hooks，审查并信任 kb hooks；随后新开线程验证 SessionStart bootstrap。';
+const CODEX_UNINSTALL_SUCCESS = '✓ Codex plugin 已卸载。已加载的 hooks 将在新开线程或重新加载 Codex 后消失。';
+const WINDOWS_ARGV_ENV = '_X_KB_SETUP_EXTENSION_ARGV';
+const WINDOWS_BRIDGE_SCRIPT = [
+  "$ProgressPreference = 'SilentlyContinue'",
+  `$payload = ConvertFrom-Json -InputObject $env:${WINDOWS_ARGV_ENV}`,
+  '$target = [string]$payload[0]',
+  '$pass = if ($payload.Count -gt 1) { [string[]]$payload[1..($payload.Count - 1)] } else { [string[]]@() }',
+  '& $target @pass',
+  'if ($null -eq $LASTEXITCODE) { exit 0 }',
+  'exit $LASTEXITCODE',
+].join('; ');
+const WINDOWS_BRIDGE_ENCODED = Buffer.from(WINDOWS_BRIDGE_SCRIPT, 'utf16le').toString('base64');
+const CMD_META_CHARS_REGEXP = /([()\][%!^"`<>&|;, *?])/g;
 /** Kimi 插件 id（= manifest name，= installed.json 记录键 = 命令/技能命名空间）。 */
 const KIMI_PLUGIN_ID = 'x-kb';
 
@@ -42,12 +67,14 @@ const HELP = `bin/setup-extension.mjs — 一键把 x-kb 宿主 extension 装进
   [目标仓路径]          可选 · 单个 · 默认 = 当前目录
 
 选项:
-  -H, --host <值>       单值 · 默认 all · 取值 all|claude|pi|kimi|none（none = 只 topology+validate）
+  -H, --host <值>       单值 · 默认 all · 取值 all|claude|pi|kimi|codex|none（none = 只 topology+validate）
   -s, --scope <值>      持久装范围 · 默认 project · 取值 project（本仓）| user（全局，一次覆盖所有仓/worktree）
                         注：kimi 插件仅 per-user 全局（Kimi 无项目级 scope），--scope 对 kimi 无效、恒全局
+                        注：Codex plugin 仅用户级安装，--scope 对 codex 不生效
       --dev             开关 · 默认关 · 不持久装，改吐会话级加载命令（claude --plugin-dir / pi -e）；
                         kimi 无会话加载入口 → --dev 改为注册 root=源目录（免拷贝·改源即时生效）；
-                        测 worktree/dev 版 extension 用，零全局污染（不碰 marketplace）
+                        Codex → 打印隔离 CODEX_HOME 的 marketplace/add/login/启动命令，不碰真实 CODEX_HOME；
+                        测 worktree/dev 版 extension 用；真实 home 零全局污染（Codex marketplace 仅写隔离 home）
   -r, --refresh         开关 · 默认关 · 强刷宿主缓存、不升版本（改了 extension 源后让宿主重读；kimi 重拷 managed）
       --broadcast       开关 · 默认关 · 逐 worktree 铺开（仅 --scope project）：claude 只装主 checkout
                         （v2.1.200+ install 记录传播全 worktree）；为每 worktree 补 enablement 开关
@@ -81,6 +108,21 @@ export function bootstrapTopologyContent(exampleText) {
 }
 
 /**
+ * Codex 写操作前的用户级安装与 hooks 信任提示。
+ *
+ * @returns {{kind:'note', title:string}}
+ */
+export function codexWriteWarningStep() {
+  return {
+    kind: 'note',
+    title: [
+      '⚠ Codex plugin 当前为用户级安装；--scope 对 codex 不生效。',
+      '⚠ Codex 不会自动信任新安装或已变更的 hooks。安装后请在 Codex 中运行 /hooks，审查并信任 kb hooks。',
+    ].join('\n'),
+  };
+}
+
+/**
  * 构造某宿主 adapter 的**持久安装**步骤（cwd 均为目标仓）。
  *
  * 常规装：marketplace add / install（marketplace add 对「已添加」是良性失败，紧随的 install 仍成功）。
@@ -89,13 +131,14 @@ export function bootstrapTopologyContent(exampleText) {
  *
  * scope：`project` = claude `--scope project` / pi `-l`（本仓）；`user` = claude `--scope user` / pi 全局(无 -l)。
  * user 级一次覆盖所有仓/worktree（无 projectPath）；claude/pi 全局装与卸载均实测对称。
+ * Codex plugin 恒为用户级，忽略 scope；每条写命令前先提示安装范围与 `/hooks` 信任动作。
  *
- * @param {string} host
+ * @param {'claude'|'pi'|'codex'} host
  * @param {string} xkbHome
  * @param {string} targetRepo
  * @param {'project'|'user'} [scope='project']
  * @param {boolean} [refresh=false]
- * @returns {Array<{title:string, cmd:{bin:string,args:string[],cwd:string}, allowFail?:boolean}>}
+ * @returns {Array<{title:string, kind?:'note', cmd?:{bin:string,args:string[],cwd:string}, allowFail?:boolean}>}
  */
 export function hostSteps(host, xkbHome, targetRepo, scope = 'project', refresh = false) {
   const ext = join(xkbHome, 'extension');
@@ -141,6 +184,31 @@ export function hostSteps(host, xkbHome, targetRepo, scope = 'project', refresh 
       ];
     }
     return [install];
+  }
+  if (host === 'codex') {
+    const install = {
+      title: 'Codex：安装用户级 plugin kb@x-kb',
+      cmd: { bin: 'codex', args: ['plugin', 'add', 'kb@x-kb'], cwd: targetRepo },
+    };
+    if (refresh) {
+      return [
+        codexWriteWarningStep(),
+        {
+          title: 'Codex：移除旧 plugin 强刷缓存',
+          cmd: { bin: 'codex', args: ['plugin', 'remove', 'kb@x-kb'], cwd: targetRepo },
+        },
+        install,
+      ];
+    }
+    return [
+      codexWriteWarningStep(),
+      {
+        title: 'Codex：注册 extension marketplace（已存在则良性失败）',
+        cmd: { bin: 'codex', args: ['plugin', 'marketplace', 'add', ext], cwd: targetRepo },
+        allowFail: true,
+      },
+      install,
+    ];
   }
   throw new Error(`未知宿主：${host}`);
 }
@@ -312,6 +380,56 @@ export function devCommand(host, xkbHome) {
 }
 
 /**
+ * 把 Codex dev 命令渲染成当前平台可复制的环境赋值与调用语法。
+ *
+ * @param {{bin:string, args:string[], env:{CODEX_HOME:string}}} cmd
+ * @param {NodeJS.Platform} [platform=process.platform]
+ * @returns {string}
+ */
+function renderCodexDevCommand(cmd, platform = process.platform) {
+  if (platform === 'win32') {
+    const quote = (value) => `'${String(value).replaceAll("'", "''")}'`;
+    const invocation = [cmd.bin, ...cmd.args].map(quote).join(' ');
+    return `$env:CODEX_HOME = ${quote(cmd.env.CODEX_HOME)}; & ${invocation}`;
+  }
+  const quote = (value) => `'${String(value).replaceAll("'", "'\"'\"'")}'`;
+  return `CODEX_HOME=${quote(cmd.env.CODEX_HOME)} ${[cmd.bin, ...cmd.args].map(quote).join(' ')}`;
+}
+
+/**
+ * 构造 Codex 隔离 home 的开发会话说明与待运行命令。
+ *
+ * @param {string} xkbHome
+ * @returns {Array<{kind:'note'|'dev', title:string, cmd?:{bin:string,args:string[],env:Record<string,string>}, display?:string}>}
+ */
+export function codexDevSteps(xkbHome) {
+  const isolatedHome = '<隔离-CODEX_HOME>';
+  const env = { CODEX_HOME: isolatedHome };
+  const devStep = (title, args) => {
+    const cmd = { bin: 'codex', args, env };
+    return { kind: 'dev', title, cmd, display: renderCodexDevCommand(cmd) };
+  };
+  return [
+    {
+      kind: 'note',
+      title: [
+        'Codex dev：先创建隔离 CODEX_HOME；CODEX_HOME 必须预先存在。',
+        `      以下 marketplace add、plugin add、login 与启动命令都使用同一个 ${isolatedHome}。`,
+        '      缺认证时在该 home 中运行 codex login；不得复制真实 auth.json。',
+      ].join('\n'),
+    },
+    devStep('Codex dev：在隔离 home 注册 extension marketplace', ['plugin', 'marketplace', 'add', join(xkbHome, 'extension')]),
+    devStep('Codex dev：在隔离 home 安装 kb plugin', ['plugin', 'add', 'kb@x-kb']),
+    devStep('Codex dev：隔离 home 缺认证时运行 login', ['login']),
+    devStep('Codex dev：从同一隔离 home 启动 Codex', []),
+    {
+      kind: 'note',
+      title: 'Codex dev：启动后运行 /hooks，审查并信任 kb hooks。',
+    },
+  ];
+}
+
+/**
  * 解析运行时拓扑落盘目标：env X_KB_DIR（相对按目标仓解析）覆盖优先，否则目标仓根。
  * 与 CLI 的 envTopologyOverride 语义一致。
  *
@@ -423,7 +541,9 @@ export function buildPlan(o) {
       steps.push(kimiInstallStep({ xkbHome: o.xkbHome, kimiHome, dev, refresh }));
       continue;
     }
-    if (dev) {
+    if (dev && h.host === 'codex') {
+      steps.push(...codexDevSteps(o.xkbHome));
+    } else if (dev) {
       steps.push({ kind: 'dev', title: `${h.host}：会话级加载（不持久、不碰 marketplace）—— 运行它启动 dev 会话`, cmd: devCommand(h.host, o.xkbHome) });
     } else {
       steps.push(...hostSteps(h.host, o.xkbHome, o.targetRepo, scope, refresh));
@@ -454,20 +574,126 @@ export function renderCmd(cmd) {
 // ---------------------------------------------------------------------------
 
 /**
- * 判定某命令是否在 PATH（ENOENT → 缺失；能起进程即视为存在，退出码不论）。
+ * 在 PATH 中解析可执行入口，不启动候选程序。
+ *
+ * @param {string} bin
+ * @param {NodeJS.ProcessEnv} [env=process.env]
+ * @param {NodeJS.Platform} [platform=process.platform]
+ * @returns {string|null}
+ */
+function resolveExecutablePath(bin, env = process.env, platform = process.platform) {
+  const isWin = platform === 'win32';
+  const pathEntries = /[\\/]/.test(bin)
+    ? ['']
+    : String(env.PATH ?? env.Path ?? '').split(isWin ? ';' : delimiter).filter(Boolean);
+  const extensions = isWin && extname(bin) === ''
+    ? ['', ...String(env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';').map((item) => item.trim()).filter(Boolean)]
+    : [''];
+
+  for (const directory of pathEntries) {
+    for (const extension of extensions) {
+      const candidate = directory ? join(directory, `${bin}${extension}`) : `${bin}${extension}`;
+      try {
+        if (!statSync(candidate).isFile()) continue;
+        if (!isWin) accessSync(candidate, fsConstants.X_OK);
+        return candidate;
+      } catch {}
+    }
+  }
+  return null;
+}
+
+/**
+ * 按 cmd.exe 规则转义命令路径中的元字符。
+ *
+ * @param {string} value
+ * @returns {string}
+ */
+function escapeCmdCommand(value) {
+  return String(value).replace(CMD_META_CHARS_REGEXP, '^$1');
+}
+
+/**
+ * 按 Windows argv 与 cmd.exe 双层解析规则转义单个参数。
+ *
+ * @param {string} value
+ * @param {boolean} [doubleEscapeMetaChars=false]
+ * @returns {string}
+ */
+function escapeCmdArgument(value, doubleEscapeMetaChars = false) {
+  let escaped = String(value);
+  escaped = escaped.replace(/(?=(\\+?)?)\1"/g, '$1$1\\"');
+  escaped = escaped.replace(/(?=(\\+?)?)\1$/, '$1$1');
+  escaped = `"${escaped}"`;
+  escaped = escaped.replace(CMD_META_CHARS_REGEXP, '^$1');
+  if (doubleEscapeMetaChars) {
+    escaped = escaped.replace(CMD_META_CHARS_REGEXP, '^$1');
+  }
+  return escaped;
+}
+
+/**
+ * 判定某命令能否从 PATH 或显式路径解析；只检查文件，不启动命令。
  *
  * @param {string} bin
  * @returns {boolean}
  */
 export function hasCommand(bin) {
-  const probe = spawnSync(bin, ['--version'], { stdio: 'ignore', shell: IS_WIN });
-  return !probe.error;
+  return resolveExecutablePath(bin) !== null;
+}
+
+/**
+ * 把结构化命令解析为无需 shell 的安全启动参数。
+ *
+ * @param {{bin:string,args:string[],env?:Record<string,string>}} cmd
+ * @param {NodeJS.ProcessEnv} [env=process.env]
+ * @param {NodeJS.Platform} [platform=process.platform]
+ * @returns {{bin:string,args:string[],env:NodeJS.ProcessEnv,windowsVerbatimArguments?:boolean}}
+ */
+function resolveCommandLaunch(cmd, env = process.env, platform = process.platform) {
+  const childEnv = { ...env, ...cmd.env };
+  if (platform !== 'win32') {
+    return { bin: resolveExecutablePath(cmd.bin, childEnv, platform) ?? cmd.bin, args: cmd.args, env: childEnv };
+  }
+
+  const resolved = resolveExecutablePath(cmd.bin, childEnv, platform) ?? cmd.bin;
+  const extension = extname(resolved).toLowerCase();
+  if (!['.cmd', '.bat', '.ps1'].includes(extension)) {
+    return { bin: resolved, args: cmd.args, env: childEnv };
+  }
+
+  const systemRoot = childEnv.SystemRoot ?? childEnv.SYSTEMROOT;
+  if (extension === '.cmd' || extension === '.bat') {
+    const comSpec = childEnv.ComSpec
+      ?? (systemRoot ? join(systemRoot, 'System32', 'cmd.exe') : 'cmd.exe');
+    const doubleEscape = /node_modules[\\/]\.bin[\\/][^\\/]+\.(?:cmd|bat)$/i.test(resolved);
+    const commandLine = [
+      escapeCmdCommand(resolved),
+      ...cmd.args.map((arg) => escapeCmdArgument(arg, doubleEscape)),
+    ].join(' ');
+    return {
+      bin: comSpec,
+      args: ['/d', '/s', '/c', `"${commandLine}"`],
+      env: childEnv,
+      windowsVerbatimArguments: true,
+    };
+  }
+
+  const bundledPowerShell = systemRoot
+    ? join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+    : null;
+  const powerShell = bundledPowerShell && existsSync(bundledPowerShell) ? bundledPowerShell : 'powershell.exe';
+  return {
+    bin: powerShell,
+    args: ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', WINDOWS_BRIDGE_ENCODED],
+    env: { ...childEnv, [WINDOWS_ARGV_ENV]: JSON.stringify([resolved, ...cmd.args]) },
+  };
 }
 
 /**
  * 探测想要的宿主是否在 PATH。
  *
- * @param {'all'|'claude'|'pi'|'none'} want
+ * @param {'all'|'claude'|'pi'|'kimi'|'codex'|'none'} want
  * @returns {Array<{host:string, present:boolean}>}
  */
 export function detectHosts(want) {
@@ -482,7 +708,7 @@ export function detectHosts(want) {
  * @returns {Array<{path:string, isMain:boolean}>}
  */
 export function resolveWorktrees(cwd) {
-  const wl = spawnSync('git', ['worktree', 'list', '--porcelain'], { cwd, encoding: 'utf-8', shell: IS_WIN });
+  const wl = spawnSync('git', ['worktree', 'list', '--porcelain'], { cwd, encoding: 'utf-8', shell: false });
   if (wl.status !== 0 || typeof wl.stdout !== 'string') return [];
   return parseWorktreeList(wl.stdout);
 }
@@ -635,13 +861,13 @@ function execKimiUninstall(step, { dryRun }) {
 }
 
 /**
- * 构造某宿主的**卸载**步骤（install 的逆操作，allowFail=true）。
+ * 构造某宿主的**卸载**步骤。Claude/Pi 的未安装态可良性跳过；Codex remove 的未知非零必须失败。
  *
- * @param {string} host
+ * @param {'claude'|'pi'|'codex'} host
  * @param {string} xkbHome
  * @param {string} targetRepo
  * @param {'project'|'user'} [scope='project']
- * @returns {Array<{title:string, cmd:{bin:string,args:string[],cwd:string}, allowFail:boolean}>}
+ * @returns {Array<{title:string, kind?:'note', cmd?:{bin:string,args:string[],cwd:string}, allowFail?:boolean}>}
  */
 export function hostUninstallSteps(host, xkbHome, targetRepo, scope = 'project') {
   const lvl = scope === 'user' ? '全局(user)' : '项目级';
@@ -660,6 +886,15 @@ export function hostUninstallSteps(host, xkbHome, targetRepo, scope = 'project')
       cmd: { bin: 'pi', args: ['remove', ext, ...localFlag], cwd: targetRepo },
       allowFail: true,
     }];
+  }
+  if (host === 'codex') {
+    return [
+      codexWriteWarningStep(),
+      {
+        title: 'Codex：移除用户级 plugin kb@x-kb',
+        cmd: { bin: 'codex', args: ['plugin', 'remove', 'kb@x-kb'], cwd: targetRepo },
+      },
+    ];
   }
   throw new Error(`未知宿主：${host}`);
 }
@@ -688,10 +923,14 @@ function execCmd(step, { dryRun }) {
   console.log(`  ▸ ${step.title}`);
   console.log(`      $ ${renderCmd(step.cmd)}${step.cmd.cwd ? `   (cwd: ${step.cmd.cwd})` : ''}`);
   if (dryRun) return true;
-  const r = spawnSync(step.cmd.bin, step.cmd.args, {
+  const launch = resolveCommandLaunch(step.cmd);
+  const r = spawnSync(launch.bin, launch.args, {
     cwd: step.cmd.cwd,
     stdio: 'inherit',
-    shell: IS_WIN,
+    env: launch.env,
+    shell: false,
+    windowsHide: true,
+    windowsVerbatimArguments: launch.windowsVerbatimArguments ?? false,
   });
   if (r.error || r.status !== 0) {
     if (step.allowFail) {
@@ -707,7 +946,7 @@ function execCmd(step, { dryRun }) {
 /** 打印 dev 步骤：只回显会话级加载命令，从不代跑（交给用户去起会话）。 */
 function execDev(step) {
   console.log(`  ▸ ${step.title}`);
-  console.log(`      $ ${renderCmd(step.cmd)}`);
+  console.log(`      $ ${step.display ?? renderCmd(step.cmd)}`);
 }
 
 /**
@@ -739,7 +978,7 @@ export function executePlan(steps, opts) {
  * 解析 argv（去掉 node 与脚本本身后的部分）。
  *
  * @param {string[]} argv
- * @returns {{target?:string, dryRun:boolean, host:string, scope:'project'|'user', refresh:boolean, dev:boolean, broadcast:boolean, help:boolean, error?:string}}
+ * @returns {{target?:string, dryRun:boolean, host:'all'|'claude'|'pi'|'kimi'|'codex'|'none', scope:'project'|'user', refresh:boolean, dev:boolean, broadcast:boolean, uninstall:boolean, help:boolean, error?:string}}
  */
 export function parseArgs(argv) {
   const out = { dryRun: false, host: 'all', scope: 'project', refresh: false, dev: false, broadcast: false, uninstall: false, help: false };
@@ -757,7 +996,7 @@ export function parseArgs(argv) {
       out.scope = v;
     } else if (a === '-H' || a === '--host') {
       const v = argv[++i];
-      if (!['all', 'claude', 'pi', 'kimi', 'none'].includes(v)) return { ...out, error: `--host 取值须为 all|claude|pi|kimi|none，收到：${v}` };
+      if (!['all', 'claude', 'pi', 'kimi', 'codex', 'none'].includes(v)) return { ...out, error: `--host 取值须为 all|claude|pi|kimi|codex|none，收到：${v}` };
       out.host = v;
     } else if (a.startsWith('-')) return { ...out, error: `未知选项：${a}` };
     else if (out.target === undefined) out.target = a;
@@ -779,6 +1018,7 @@ export function parseArgs(argv) {
  *     enablement 仍由各自 worktree 的 `.claude/settings.json` 控制；若消费仓 gitignore 了 `.claude/*.json`，
  *     各 worktree 需各自补 `enabledPlugins`，或取消 gitignore 并提交一份 `.claude/settings.json`。
  *   - pi 无 worktree 传播 → 逐 worktree `-l` 装。
+ *   - codex 是用户级 plugin → 只在主 checkout 语义区装一次。
  *   - 每个 worktree 各建/校验自己的 topology。
  *
  * 注意：不要与 `--refresh` 同用。`claude plugin disable kb@x-kb` 会按插件 ID 禁用，不区分 scope，
@@ -795,18 +1035,22 @@ function runBroadcast(opts, targetRepo, hosts) {
     process.exit(1);
   }
   const mainWt = worktrees.find((w) => w.isMain);
+  const wantCodex = hosts.some((h) => h.host === 'codex' && h.present);
+  const codexScopeSummary = wantCodex ? '；codex 用户级只装一次' : '';
 
   console.log(`x-kb setup:extension（broadcast·逐 worktree 铺开）${opts.dryRun ? '（dry-run，不落地）' : ''}`);
   console.log(`  x-kb 安装根 : ${XKB_HOME}`);
   console.log(`  主 checkout : ${mainWt?.path ?? '（未定位）'}`);
-  console.log(`  worktree    : ${worktrees.length} 个（claude install 记录传播全 worktree；每 worktree 补 enablement 开关）`);
+  console.log(`  worktree    : ${worktrees.length} 个（claude install 记录传播全 worktree${codexScopeSummary}；每 worktree 补 enablement 开关）`);
   console.log(`  宿主        : ${hosts.map((h) => `${h.host}${h.present ? '✓' : '✗'}`).join('  ') || '（none）'}`);
   console.log('');
 
   for (const wt of worktrees) {
     console.log(`── ${wt.isMain ? '主 checkout' : 'worktree'}：${wt.path} ──`);
-    // 非主 worktree 去掉 claude（从主 checkout 自动传播）与 kimi（per-user 全局·装一次即覆盖所有 worktree）。
-    const wtHosts = wt.isMain ? hosts : hosts.filter((h) => h.host !== 'claude' && h.host !== 'kimi');
+    // 非主 worktree 去掉 claude（从主 checkout 自动传播）、kimi/codex（per-user 全局·装一次即覆盖所有 worktree）。
+    const wtHosts = wt.isMain
+      ? hosts
+      : hosts.filter((h) => h.host !== 'claude' && h.host !== 'kimi' && h.host !== 'codex');
     const topoDest = resolveTopologyTarget(wt.path, process.env.X_KB_DIR);
     const steps = buildPlan({
       xkbHome: XKB_HOME,
@@ -827,7 +1071,9 @@ function runBroadcast(opts, targetRepo, hosts) {
 
   if (opts.dryRun) console.log('✓ broadcast dry-run 完成：以上为将执行的计划，未改动任何文件或宿主。');
   else {
-    console.log('✓ broadcast 完成：claude install 在主 checkout（记录传播全 worktree）+ 每 worktree 已补 enablement 开关；pi 逐 worktree；每 worktree topology 就绪。');
+    if (wantCodex) console.log(CODEX_INSTALL_SUCCESS);
+    const codexCompletion = wantCodex ? ' + codex 用户级只装一次' : '';
+    console.log(`✓ broadcast 完成：claude install 在主 checkout（记录传播全 worktree）${codexCompletion} + 每 worktree 已补 enablement 开关；pi 逐 worktree；每 worktree topology 就绪。`);
     if (opts.refresh) {
       console.log('⚠ 注意：本次带 --refresh，执行过 claude plugin disable，会顺手关掉同一机器的 user-scope 兜底。');
       console.log('   若依赖 user-scope 兜底，请检查并重开。');
@@ -837,7 +1083,7 @@ function runBroadcast(opts, targetRepo, hosts) {
 
 /**
  * `--uninstall --broadcast`：逐 worktree 卸载。
- * 每 worktree 移除 enablement（state-aware）；claude install 只主 checkout 卸一次；pi 逐 worktree。
+ * 每 worktree 移除 enablement（state-aware）；claude install 与 codex 用户级 plugin 只主 checkout 卸一次；pi 逐 worktree。
  * 不删 topology（保留 KB 数据）。
  *
  * @param {{dryRun:boolean}} opts
@@ -854,11 +1100,13 @@ function runUninstallBroadcast(opts, targetRepo, hosts) {
   const wantClaude = hosts.some((h) => h.host === 'claude' && h.present);
   const wantPi = hosts.some((h) => h.host === 'pi' && h.present);
   const wantKimi = hosts.some((h) => h.host === 'kimi' && h.present);
+  const wantCodex = hosts.some((h) => h.host === 'codex' && h.present);
+  const codexScopeSummary = wantCodex ? '；codex 主 checkout 卸一次' : '';
 
   console.log(`x-kb unsetup:extension（broadcast·逐 worktree 卸载）${opts.dryRun ? '（dry-run，不落地）' : ''}`);
   console.log(`  x-kb 安装根 : ${XKB_HOME}`);
   console.log(`  主 checkout : ${mainWt?.path ?? '（未定位）'}`);
-  console.log(`  worktree    : ${worktrees.length} 个（逐 worktree 移除 enablement；claude 卸 install 记录·pi 逐 worktree 卸）`);
+  console.log(`  worktree    : ${worktrees.length} 个（逐 worktree 移除 enablement；claude 主 checkout 卸一次${codexScopeSummary}·pi 逐 worktree 卸）`);
   console.log(`  宿主        : ${hosts.map((h) => `${h.host}${h.present ? '✓' : '✗'}`).join('  ') || '（none）'}`);
   console.log('');
 
@@ -877,7 +1125,15 @@ function runUninstallBroadcast(opts, targetRepo, hosts) {
     console.log('');
   }
 
-  // 3. pi 逐 worktree 卸
+  // 3. codex 用户级 plugin 只在主 checkout 语义区卸一次
+  if (wantCodex && mainWt) {
+    console.log('── 主 checkout 卸 codex 用户级 plugin ──');
+    const steps = hostUninstallSteps('codex', XKB_HOME, mainWt.path, 'project');
+    if (!executePlan(steps, { dryRun: opts.dryRun })) { console.error('✗ codex uninstall 失败'); process.exit(1); }
+    console.log('');
+  }
+
+  // 4. pi 逐 worktree 卸
   if (wantPi) {
     for (const wt of worktrees) {
       console.log(`── ${wt.isMain ? '主 checkout' : 'worktree'} 卸 pi：${wt.path} ──`);
@@ -887,7 +1143,7 @@ function runUninstallBroadcast(opts, targetRepo, hosts) {
     }
   }
 
-  // 4. kimi 全局注册只卸一次（per-user，无 worktree 概念）
+  // 5. kimi 全局注册只卸一次（per-user，无 worktree 概念）
   if (wantKimi) {
     console.log('── 卸 kimi（全局注册）──');
     const steps = [kimiUninstallStep({ kimiHome: resolveKimiHome() })];
@@ -896,7 +1152,11 @@ function runUninstallBroadcast(opts, targetRepo, hosts) {
   }
 
   if (opts.dryRun) console.log('✓ uninstall broadcast dry-run 完成：以上为将卸载的计划，未改动任何文件或宿主。');
-  else console.log('✓ uninstall broadcast 完成：已逐 worktree 移除 enablement + 主 checkout 卸 claude install + pi 逐 worktree 卸（不删 topology）。');
+  else {
+    if (wantCodex) console.log(CODEX_UNINSTALL_SUCCESS);
+    const codexCompletion = wantCodex ? '/codex 用户级 plugin' : '';
+    console.log(`✓ uninstall broadcast 完成：已逐 worktree 移除 enablement + 主 checkout 卸 claude install${codexCompletion} + pi 逐 worktree 卸（不删 topology）。`);
+  }
 }
 
 function main() {
@@ -933,6 +1193,7 @@ function main() {
     console.log('');
 
     // 2. 宿主卸载（按 opts.host 过滤 present 宿主）
+    const uninstallingCodex = hosts.some((h) => h.host === 'codex' && h.present);
     for (const h of hosts) {
       if (!h.present) {
         console.log(`  ↷ 跳过 ${h.host}：本机未找到`);
@@ -945,7 +1206,10 @@ function main() {
     }
 
     if (opts.dryRun) console.log('\n✓ dry-run 完成：以上为将卸载的计划，未改动任何文件或宿主。');
-    else console.log('\n✓ 已卸载 enablement + 宿主 install（不删 topology，KB 数据保留）。');
+    else {
+      if (uninstallingCodex) console.log(`\n${CODEX_UNINSTALL_SUCCESS}`);
+      console.log('\n✓ 已卸载 enablement + 宿主 install（不删 topology，KB 数据保留）。');
+    }
     return;
   }
 
@@ -1002,8 +1266,11 @@ function main() {
 
   if (opts.dryRun) console.log('✓ dry-run 完成：以上为将执行的计划，未改动任何文件或宿主。');
   else if (opts.dev) console.log('✓ dev 计划就绪：topology 已建；运行上面的会话级命令即用 dev 版 extension（会话内·不持久·不碰 marketplace，零全局污染）。');
-  else if (guardClaude && !effectiveHosts.some((h) => h.present)) console.log('✓ topology 已就绪；claude 项目级装被拦截（见上）。改指主 checkout 后用 broadcast 统一处理各 worktree 的 enablement，install 记录本身会传播全 worktree。');
-  else console.log('✓ 接入完成。新开一个宿主会话即可看到 SessionStart / context 注入的候选场景菜单。');
+  else {
+    if (effectiveHosts.some((h) => h.host === 'codex' && h.present)) console.log(CODEX_INSTALL_SUCCESS);
+    if (guardClaude && !effectiveHosts.some((h) => h.present)) console.log('✓ topology 已就绪；claude 项目级装被拦截（见上）。改指主 checkout 后用 broadcast 统一处理各 worktree 的 enablement，install 记录本身会传播全 worktree。');
+    else console.log('✓ 接入完成。新开一个宿主会话即可看到 SessionStart / context 注入的候选场景菜单。');
+  }
 }
 
 // 仅作为脚本直接运行时执行 main；被 import（测试）时只暴露纯函数。

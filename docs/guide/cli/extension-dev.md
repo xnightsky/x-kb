@@ -1,7 +1,7 @@
 # x-kb extension 开发与迭代（给维护者）
 
-面向**改 x-kb 宿主 extension** 的人（Claude Code 插件 + Pi extension）：改 `extension/` 源、强刷安装、反复迭代测试。
-**消费方怎么接入**（装已发布的 x-kb）见 [`setup/claude-code.md`](setup/claude-code.md) / [`setup/pi.md`](setup/pi.md)；extension 组件总览见 [`../../../extension/README.md`](../../../extension/README.md)。
+面向**改 x-kb 宿主 extension** 的人（Claude Code／Codex 插件 + Pi extension + Kimi 插件）：改 `extension/` 源、强刷安装、反复迭代测试。
+**消费方怎么接入**（装已发布的 x-kb）见 [`setup/claude-code.md`](setup/claude-code.md) / [`setup/codex.md`](setup/codex.md) / [`setup/pi.md`](setup/pi.md)；extension 组件总览见 [`../../../extension/README.md`](../../../extension/README.md)。
 
 ## 核心坑：Claude marketplace 是全局注册表（隔离双项目实测确认）
 
@@ -111,14 +111,55 @@ KB_CLI_PATH="$XKB/cli/kb-cli.mjs" pi -e "$XKB/extension/pi/index.mjs"       # pi
 
 > **为什么带 `KB_CLI_PATH=`**：`--plugin-dir` / `-e` 只加载 worktree 的 **extension/hook**，管不到「模型在 bash 里敲的 `x-kb`」——那条命令经宿主快照 PATH 恒解析到全局（= 规范仓）CLI。`KB_CLI_PATH` 指向 worktree 的 `cli/kb-cli.mjs` 后，全局 CLI 在入口**蹦床重执**到它（该变量随启动 env 存活进 CC bash 工具，不被快照的 `export PATH` 洗掉），于是模型敲的 `x-kb` 也命中被测 dev 码。hook / pi 的 spawn 同认此变量。变量指错时全局 CLI 会 stderr 告警并回退跑自身，不会静默假红。验证 tell：对已知场景跑 `x-kb scenario <id> --json`，`resolved_path` 带 worktree 前缀即重定向生效。
 
+## Codex loop：隔离 `CODEX_HOME`，不碰真实用户 plugin
+
+Codex 没有 Claude Code 的 `--plugin-dir` 等价入口。维护 worktree/dev 版时，`--dev --host codex` 只创建／校验目标 topology，并打印一组使用**同一个隔离 `CODEX_HOME`** 的命令；它不会修改真实 Codex home，也不会复制认证：
+
+```bash
+node "$XKB/bin/setup-extension.mjs" <目标仓> --host codex --dev
+```
+
+按输出执行前先创建隔离 home。下面以 POSIX shell 展示同一组 add/login/start 命令；PowerShell 请直接复制安装器为当前平台渲染的命令：
+
+```bash
+CODEX_DEV_HOME=/path/to/isolated-codex-home
+mkdir -p "$CODEX_DEV_HOME"
+
+CODEX_HOME="$CODEX_DEV_HOME" codex plugin marketplace add "$XKB/extension"
+CODEX_HOME="$CODEX_DEV_HOME" codex plugin add kb@x-kb
+
+# 隔离 home 没有认证时，在这个 home 单独登录；禁止复制真实 auth.json
+CODEX_HOME="$CODEX_DEV_HOME" codex login
+CODEX_HOME="$CODEX_DEV_HOME" codex
+```
+
+进入隔离 Codex 后运行 `/hooks`，逐项审查并信任 `SessionStart`、`PreToolUse(Bash)`、`Stop`，再新开线程做 bootstrap／gate／Stop 回放。
+
+改源后在同一隔离 home 强刷 cache：
+
+```bash
+CODEX_HOME="$CODEX_DEV_HOME" codex plugin remove kb@x-kb
+CODEX_HOME="$CODEX_DEV_HOME" codex plugin add kb@x-kb
+```
+
+刷新后 hooks bytes 已变，必须重新 `/hooks` 审查并信任，再新开线程。清理隔离环境时可先运行：
+
+```bash
+CODEX_HOME="$CODEX_DEV_HOME" codex plugin remove kb@x-kb
+```
+
+随后仅删除你明确创建的隔离 home；不要让脚本猜测或清理真实 `CODEX_HOME`。无 token 的 CLI 安装闭环用 `pnpm run ittest:codex-plugin`，真模型回放用 `pnpm run ittest:token:codex-hooks`，后者还需要人工信任证据，缺失时应报告 SKIP。
+
 ## 两条 loop 怎么选
 
 | 你在干嘛 | 用 |
 | --- | --- |
 | 改 worktree/dev 版、快速试 | **`--dev`**（会话加载，零污染，改完重启会话即生效） |
+| 改 Codex worktree/dev 版 | **`--dev --host codex`**（隔离 `CODEX_HOME` 的 add/login/start 指引） |
 | 必须验证「持久装」这条真实路径 | **`--refresh`**（disable→install 强刷；**仅规范源**，别 worktree） |
+| 必须验证 Codex 真实用户级持久装 | **`--refresh --host codex`**（remove→add；先接受用户级影响） |
 | 发版给消费方 | bump `extension/.claude-plugin/plugin.json` 的 `version`，正常 install |
 
 ## 版本号 vs 刷新
 
-`plugin.json` 的 `version` 只在**发版**时 bump（消费方靠它判更新）。**迭代中不必 bump**：`--refresh` 强刷或 `--dev` 会话加载都能带出最新源、缓存按需重拷。
+Claude 与 Codex 两份 `plugin.json` 的 `name` / `version` 必须保持一致；版本只在**发版**时 bump（消费方靠它判更新）。**迭代中不必 bump**：`--refresh` 强刷或 `--dev` 隔离加载都能带出最新源、缓存按需重拷。

@@ -354,19 +354,24 @@ export function validateTopologySchema(data) {
 }
 
 /**
- * 按 cwd 定位宿主根并返回拓扑实体路径（优先 `.kb-topology.yaml`，缺失回退 `.kb-topology.example.yaml`）。
+ * 按 cwd 定位宿主根并返回拓扑路径。
+ * 默认优先运行时实体，缺失时回退 example；`X_KB_RUNTIME_TOPOLOGY_ONLY=1`
+ * 时仅返回 override 或宿主根运行时实体路径，不回退 example。
  *
  * @param {string} [start=process.cwd()]
+ * @param {{runtimeOnly?: boolean}} [opts] - 显式严格模式；环境变量为授权后 delegate 的等价入口。
+ *   只认布尔 `true`，`'true'` 等非布尔真值不生效（误用会退化为可回退 example）。
  * @returns {string}
  */
-export function resolveTopologyPath(start = process.cwd()) {
+export function resolveTopologyPath(start = process.cwd(), opts = {}) {
   const root = findRepoRoot(start);
-  // env 覆盖优先，但仅当目标存在才采用：全局 $PROFILE 里的 X_KB_DIR 会对所有仓库生效，
-  // 存在性守卫让该目录下无实体的仓库自然回退到自身根 `.kb-topology.yaml` / example（防外部 env 污染）。
+  const runtimeOnly = opts.runtimeOnly === true || process.env.X_KB_RUNTIME_TOPOLOGY_ONLY === '1';
+  // 普通模式下 env 覆盖仅当目标存在才采用：全局 $PROFILE 里的 X_KB_DIR 会对所有仓库生效，
+  // 存在性守卫让无实体的覆盖目录自然回退。runtime-only 模式则保留显式缺失目标供 probe 报错。
   const override = envTopologyOverride(root);
-  if (override && existsSync(override)) return override;
+  if (override && (runtimeOnly || existsSync(override))) return override;
   const livePath = join(root, TOPOLOGY_FILENAME);
-  if (existsSync(livePath)) return livePath;
+  if (runtimeOnly || existsSync(livePath)) return livePath;
   return join(root, '.kb-topology.example.yaml');
 }
 

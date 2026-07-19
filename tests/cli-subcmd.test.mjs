@@ -73,6 +73,26 @@ test('解析：非法名 → invalid，且不探 PATH', () => {
   assert.equal(probedAny, false);
 });
 
+test('编排：下划线私有动词不进入外部分发，外部命令哨兵不执行', () => {
+  let externalProbeCount = 0;
+  let externalSpawnCount = 0;
+  const r = maybeDispatchSubcommand({
+    cmd: '__runtime-probe',
+    args: ['--json'],
+    env: { PATH: '/sentinel/bin' },
+    resolve: (name, { env }) => resolvePluginExecutable(name, {
+      env,
+      platform: 'linux',
+      probe: () => { externalProbeCount++; return true; },
+    }),
+    spawn: () => { externalSpawnCount++; return { status: 0 }; },
+    warn: () => {},
+  });
+  assert.deepEqual(r, { handled: false });
+  assert.equal(externalProbeCount, 0, '非法私有名不得探测 PATH 上的外部命令哨兵');
+  assert.equal(externalSpawnCount, 0, '外部命令哨兵不得执行');
+});
+
 test('解析 win32：命中 .CMD → 走 cmd.exe /c <file>（按 PATHEXT 顺序）', () => {
   const dir = 'C:\\bin';
   const cand = win32.join(dir, 'x-kb-graph.CMD');
