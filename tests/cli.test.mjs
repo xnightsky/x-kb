@@ -290,6 +290,12 @@ try {
       resolve(linkedRoot, '.kb-topology.yaml'),
       '普通调用不应 realpath 链接，否则相对 extends 的基准会漂移',
     );
+    process.env.X_KB_RUNTIME_TOPOLOGY_ONLY = '1';
+    assert.equal(
+      resolveTopologyPath(linkedRoot),
+      resolve(linkedRoot, '.kb-topology.yaml'),
+      'strict env 只禁止 example fallback，不应改变普通 resolver 的链接路径语义',
+    );
     ok(testName);
   } catch (e) { bad(testName, e); }
   finally {
@@ -298,6 +304,106 @@ try {
     else process.env.X_KB_RUNTIME_TOPOLOGY_ONLY = oldRuntimeOnly;
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+// 1k. probe 必须沿链接侧路径解析相对 extends，仅协议 path canonicalize
+{
+  const testName = '__runtime-probe 链接侧相对 extends 有效且输出 canonical path';
+  const dir = mkdtempSync(join(tmpdir(), 'kb-runtime-probe-link-'));
+  try {
+    const hostRoot = join(dir, 'host-repo');
+    const targetConfigDir = join(dir, 'runtime-target');
+    const linkedConfigDir = join(hostRoot, 'config');
+    mkdirSync(join(hostRoot, '.git'), { recursive: true });
+    mkdirSync(targetConfigDir);
+    writeFileSync(join(hostRoot, 'link-base.yaml'), readFileSync(baseTopologyPath, 'utf-8'), 'utf-8');
+    writeFileSync(
+      join(targetConfigDir, '.kb-topology.yaml'),
+      'extends: ../link-base.yaml\nversion: 2\nskills: {}\ncli:\n  flow:\n    machines: []\n  scenarios: []\n',
+      'utf-8',
+    );
+    symlinkSync(targetConfigDir, linkedConfigDir, process.platform === 'win32' ? 'junction' : 'dir');
+
+    const env = {
+      KB_CLI_PATH: '',
+      X_KB_DIR: linkedConfigDir,
+      KB_FLOW_DIR: join(dir, 'flow'),
+      KB_FLOW_SESSION: 'link-probe',
+    };
+    const validate = runCliEnv(['validate', '--json'], {
+      ...env,
+      X_KB_RUNTIME_TOPOLOGY_ONLY: '',
+    });
+    assert.equal(validate.status, 0, validate.stdout + validate.stderr);
+
+    const probe = runCliEnv(['__runtime-probe', '--json'], {
+      ...env,
+      X_KB_RUNTIME_TOPOLOGY_ONLY: '1',
+    });
+    assert.equal(probe.status, 0, probe.stdout + probe.stderr);
+    const data = JSON.parse(probe.stdout);
+    assert.equal(data.ok, true);
+    assert.equal(data.enabled, true);
+    assert.equal(data.path, realpathSync(join(linkedConfigDir, '.kb-topology.yaml')));
+    assert.deepEqual(data.errors, []);
+    ok(testName);
+  } catch (e) { bad(testName, e); }
+  finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+// 1l. 私有探针只接受精确 --json；其他参数静默失败且不产生 I/O
+{
+  const testName = '__runtime-probe 非精确参数静默非零且无副作用';
+  const dir = mkdtempSync(join(tmpdir(), 'kb-runtime-probe-args-'));
+  try {
+    const flowDir = join(dir, 'flow');
+    const tracePath = join(dir, 'recall-trace.jsonl');
+    const markerPath = join(flowDir, 'args-probe.sync');
+    mkdirSync(flowDir);
+    writeFileSync(
+      join(dir, '.kb-topology.yaml'),
+      `extends: ${JSON.stringify(baseTopologyPath)}\nversion: 2\nskills: {}\ncli:\n  flow:\n    machines: []\n  scenarios: []\n  trace:\n    enable: true\n    path: ${JSON.stringify(tracePath)}\n`,
+      'utf-8',
+    );
+    writeFileSync(markerPath, 'existing-sync\n', 'utf-8');
+    writeFileSync(tracePath, '{"existing":"trace"}\n', 'utf-8');
+    const oldTime = new Date('2020-02-03T04:05:06.000Z');
+    utimesSync(markerPath, oldTime, oldTime);
+    utimesSync(tracePath, oldTime, oldTime);
+    const before = {
+      marker: { content: readFileSync(markerPath, 'utf-8'), mtimeMs: statSync(markerPath).mtimeMs },
+      trace: { content: readFileSync(tracePath, 'utf-8'), mtimeMs: statSync(tracePath).mtimeMs },
+    };
+    const env = {
+      KB_CLI_PATH: '',
+      X_KB_DIR: dir,
+      X_KB_RUNTIME_TOPOLOGY_ONLY: '1',
+      KB_FLOW_DIR: flowDir,
+      KB_FLOW_SESSION: 'args-probe',
+    };
+    const results = [
+      runCliEnv(['__runtime-probe'], env),
+      runCliEnv(['__runtime-probe', '--bogus'], env),
+      runCliEnv(['__runtime-probe', '--format', 'raw'], env),
+      runCliEnv(['__runtime-probe', '--json', '--bogus'], env),
+    ];
+
+    assert.deepEqual(
+      { content: readFileSync(markerPath, 'utf-8'), mtimeMs: statSync(markerPath).mtimeMs },
+      before.marker,
+    );
+    assert.deepEqual(
+      { content: readFileSync(tracePath, 'utf-8'), mtimeMs: statSync(tracePath).mtimeMs },
+      before.trace,
+    );
+    assert.deepEqual(results.map((r) => r.status), [2, 2, 2, 2]);
+    for (const r of results) {
+      assert.equal(r.stdout, '');
+      assert.equal(r.stderr, '');
+    }
+    ok(testName);
+  } catch (e) { bad(testName, e); }
+  finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
 // 2. validate --json

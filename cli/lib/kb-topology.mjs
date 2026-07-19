@@ -10,8 +10,8 @@
  * → 回退 `.kb-topology.example.yaml`（提交模板）。
  */
 
-import { readFileSync, existsSync, realpathSync } from 'node:fs';
-import { resolve, join, dirname, basename, isAbsolute } from 'node:path';
+import { readFileSync, existsSync } from 'node:fs';
+import { resolve, join, dirname, isAbsolute } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { findRepoRoot, repoRoot } from './kb-paths.mjs';
 import { expandExtends } from './kb-topology-extends.mjs';
@@ -354,48 +354,23 @@ export function validateTopologySchema(data) {
 }
 
 /**
- * 将拓扑目标转换为 canonical 绝对路径。
- * 已存在的文件或父目录通过 realpath 统一链接与 Windows 路径大小写；
- * 目标及父目录均不存在时保留规范化绝对路径。
- *
- * @param {string} filePath
- * @returns {string}
- */
-function canonicalizeTopologyPath(filePath) {
-  const absolute = resolve(filePath);
-  try {
-    return realpathSync(absolute);
-  } catch {
-    try {
-      return join(realpathSync(dirname(absolute)), basename(absolute));
-    } catch {
-      return absolute;
-    }
-  }
-}
-
-/**
  * 按 cwd 定位宿主根并返回拓扑路径。
  * 默认优先运行时实体，缺失时回退 example；`X_KB_RUNTIME_TOPOLOGY_ONLY=1`
- * 时仅返回 canonical override 或宿主根运行时实体路径，不回退 example。
+ * 时仅返回 override 或宿主根运行时实体路径，不回退 example。
  *
  * @param {string} [start=process.cwd()]
- * @param {{canonical?: boolean}} [opts]
  * @returns {string}
  */
-export function resolveTopologyPath(start = process.cwd(), opts = {}) {
+export function resolveTopologyPath(start = process.cwd()) {
   const root = findRepoRoot(start);
   const runtimeOnly = process.env.X_KB_RUNTIME_TOPOLOGY_ONLY === '1';
-  const presentPath = (path) => (runtimeOnly || opts.canonical)
-    ? canonicalizeTopologyPath(path)
-    : path;
   // 普通模式下 env 覆盖仅当目标存在才采用：全局 $PROFILE 里的 X_KB_DIR 会对所有仓库生效，
   // 存在性守卫让无实体的覆盖目录自然回退。runtime-only 模式则保留显式缺失目标供 probe 报错。
   const override = envTopologyOverride(root);
-  if (override && (runtimeOnly || existsSync(override))) return presentPath(override);
+  if (override && (runtimeOnly || existsSync(override))) return override;
   const livePath = join(root, TOPOLOGY_FILENAME);
-  if (runtimeOnly || existsSync(livePath)) return presentPath(livePath);
-  return presentPath(join(root, '.kb-topology.example.yaml'));
+  if (runtimeOnly || existsSync(livePath)) return livePath;
+  return join(root, '.kb-topology.example.yaml');
 }
 
 /**

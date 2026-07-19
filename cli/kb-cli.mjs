@@ -155,7 +155,7 @@ if (cmd === 'trace-on' || cmd === 'trace-off') {
 
 if (cmd === '__runtime-probe') {
   const { runRuntimeProbeCli } = await import('./commands/kb-runtime-probe.mjs');
-  process.exit(runRuntimeProbeCli());
+  process.exit(runRuntimeProbeCli(filteredRest, { wantJson, rawArgs: rest }));
 }
 
 // 外部子命令插件回退（Git 式）：内置全未命中时，才尝试 PATH 上的 x-kb-<cmd>。
