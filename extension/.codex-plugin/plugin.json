@@ -1,0 +1,7 @@
+{
+  "name": "kb",
+  "version": "0.4.2",
+  "description": "x-kb 的 Codex 插件：候选场景注入、标准 flow-next hook gate 与 Stop 路由债/停滞提醒。",
+  "author": { "name": "x-kb" },
+  "hooks": "./codex/hooks/hooks.json"
+}

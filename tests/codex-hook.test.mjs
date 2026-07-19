@@ -18,6 +18,12 @@ import test, { after } from 'node:test';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const hookPath = resolve(here, '..', 'extension', 'codex', 'kb-codex-hook.mjs');
+const extensionPath = resolve(here, '..', 'extension');
+const codexPluginPath = join(extensionPath, '.codex-plugin', 'plugin.json');
+const codexHooksPath = join(extensionPath, 'codex', 'hooks', 'hooks.json');
+const claudePluginPath = join(extensionPath, '.claude-plugin', 'plugin.json');
+const marketplacePath = join(extensionPath, '.claude-plugin', 'marketplace.json');
+const packagePath = join(extensionPath, 'package.json');
 const workDir = mkdtempSync(join(tmpdir(), 'kb-codex-hook-'));
 const delegatePath = join(workDir, 'fake-delegate.mjs');
 const realDelegateCliPath = join(workDir, 'fake-kb-cli.mjs');
@@ -205,6 +211,31 @@ function runRecorded(payload, env = {}) {
   assert.equal(existsSync(recordPath), true, 'delegate 应写入调用记录');
   return { result, record: JSON.parse(readFileSync(recordPath, 'utf8')) };
 }
+
+test('Codex plugin manifest 注册三类 command hooks 并纳入扩展包', () => {
+  const codexPlugin = JSON.parse(readFileSync(codexPluginPath, 'utf8'));
+  const claudePlugin = JSON.parse(readFileSync(claudePluginPath, 'utf8'));
+  assert.equal(codexPlugin.name, claudePlugin.name);
+  assert.equal(codexPlugin.version, claudePlugin.version);
+  assert.equal(codexPlugin.hooks, './codex/hooks/hooks.json');
+
+  const hooks = JSON.parse(readFileSync(codexHooksPath, 'utf8')).hooks;
+  assert.deepEqual(Object.keys(hooks).sort(), ['PreToolUse', 'SessionStart', 'Stop']);
+  assert.equal(hooks.PreToolUse[0].matcher, 'Bash');
+  for (const group of Object.values(hooks)) {
+    assert.equal(group[0].hooks[0].type, 'command');
+    assert.equal(group[0].hooks[0].timeout, 20);
+    assert.match(group[0].hooks[0].command, /\$\{PLUGIN_ROOT\}\/codex\/kb-codex-hook\.mjs/);
+  }
+
+  const packageManifest = JSON.parse(readFileSync(packagePath, 'utf8'));
+  assert.equal(packageManifest.files.includes('codex'), true);
+  assert.equal(packageManifest.files.includes('.codex-plugin'), true);
+
+  const marketplace = JSON.parse(readFileSync(marketplacePath, 'utf8'));
+  assert.equal(marketplace.plugins[0].source, './');
+  assert.doesNotMatch(marketplace.plugins[0].description, /Claude Code/);
+});
 
 test('空、坏 JSON 与未知事件均静默且 exit 0', () => {
   for (const input of ['', '{bad', JSON.stringify({ hook_event_name: 'Unknown' })]) {

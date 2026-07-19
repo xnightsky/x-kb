@@ -8,7 +8,7 @@
     {
       "name": "kb",
       "source": "./",
-      "description": "x-kb Claude Code 插件：候选场景注入、flow hook gate、/kb:* 命令与 Stop 路由债提醒。"
+      "description": "x-kb 插件：候选场景注入、flow hook gate、/kb:* 命令与 Stop 路由债提醒。"
     }
   ]
 }

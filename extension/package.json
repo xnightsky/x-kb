@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "description": "KB 路由债再同步注入 · 自包含可抽离单元：core 纯核心 + Claude CC 插件(.claude-plugin/) + Pi extension(pi/)。Pi 入口 ./pi/index.mjs（agent_end 检查点 + context 注入 + appendEntry 持久化），复用 ./core/kb-debt-core.mjs。包根置于 extension/ 使 core/ 随包入缓存（pi install / CC 插件缓存都只拷包根）。",
-  "files": ["core", "pi", "claude", ".claude-plugin"],
+  "files": ["core", "pi", "claude", "codex", ".claude-plugin", ".codex-plugin"],
   "pi": {
     "extensions": ["./pi/index.mjs"]
   }
