@@ -1,5 +1,5 @@
 ---
-status: active
+status: completed
 date: 2026-07-19
 type: plan
 title: Codex Hooks 原生适配实施计划
@@ -887,7 +887,7 @@ git commit -m "docs(codex-hooks): 记录原生适配验收证据"
 - Test: `tests/cli.test.mjs`
 - Test: `tests/cli-subcmd.test.mjs`
 
-- [ ] **Step 1: 写 CLI RED**
+- [x] **Step 1: 写 CLI RED**
 
 在 `tests/cli.test.mjs` 增加：
 
@@ -901,7 +901,7 @@ git commit -m "docs(codex-hooks): 记录原生适配验收证据"
 Run: `pnpm run test:cli`
 Expected: FAIL，`__runtime-probe` 仍落入未知子命令。
 
-- [ ] **Step 2: 实现最小私有 probe**
+- [x] **Step 2: 实现最小私有 probe**
 
 `cli/commands/kb-runtime-probe.mjs` 只调用既有 topology loader/extended validator：
 
@@ -928,7 +928,7 @@ export function runRuntimeProbeCli() {
 
 在 `cli/kb-cli.mjs` 的外部插件回退之前处理私有 `__runtime-probe`，不写 sync、不 trace、不加入公开 help；旧 CLI 因下划线不满足外部子命令命名规则而无副作用失败。`resolveTopologyPath()` 在 `X_KB_RUNTIME_TOPOLOGY_ONLY=1` 时只返回 override/runtime 路径，不回退 example。
 
-- [ ] **Step 3: 跑 GREEN 与回归**
+- [x] **Step 3: 跑 GREEN 与回归**
 
 Run:
 
@@ -940,7 +940,7 @@ pnpm run test:cli-subcmd
 
 Expected: 全部 PASS；probe 不改变 marker。
 
-- [ ] **Step 4: 提交**
+- [x] **Step 4: 提交**
 
 ```text
 git add cli/commands/kb-runtime-probe.mjs cli/kb-cli.mjs cli/lib/kb-topology.mjs tests/cli.test.mjs tests/cli-subcmd.test.mjs
@@ -955,7 +955,7 @@ git commit -m "feat(codex-hooks): 添加无副作用拓扑探针"
 - Test: `tests/codex-hook.test.mjs`
 - Test: `integration-tests/codex-hooks.token.ittest.mjs`
 
-- [ ] **Step 1: 写三事件与路径 RED**
+- [x] **Step 1: 写三事件与路径 RED**
 
 在 `tests/codex-hook.test.mjs` 先构造一个带 `.git` 与有效 runtime topology 的默认 fixture，保证既有正例仍进入 delegate。新增参数矩阵：
 
@@ -985,7 +985,7 @@ SessionStart / PreToolUse / Stop
 Run: `pnpm run test:codex-hook`
 Expected: FAIL；现 wrapper 在 Stop 负例中仍派生 debt/delegate。
 
-- [ ] **Step 2: 实现路径与 preflight 模块**
+- [x] **Step 2: 实现路径与 preflight 模块**
 
 `extension/codex/kb-codex-topology.mjs` 只负责：
 
@@ -998,7 +998,7 @@ Expected: FAIL；现 wrapper 在 Stop 负例中仍派生 debt/delegate。
 
 不得复制 YAML/schema 语义，也不得接受 example。
 
-- [ ] **Step 3: 在 wrapper 最外层接线单一 deadline**
+- [x] **Step 3: 在 wrapper 最外层接线单一 deadline**
 
 顺序固定为：
 
@@ -1016,7 +1016,7 @@ parse JSON
 
 除两个单阶段 hang 外，增加组合 RED：preflight 先消耗一部分测试总预算后成功，delegate 再挂起；断言 delegate 获得的 timeout 只等于剩余预算，wrapper 总耗时不超过同一个预算加测试调度容差，不能出现两个完整 timeout 串联。
 
-- [ ] **Step 4: 跑 GREEN 与相关回归**
+- [x] **Step 4: 跑 GREEN 与相关回归**
 
 Run:
 
@@ -1029,14 +1029,14 @@ pnpm run test:debt-hook
 
 Expected: 全部 PASS；未接入矩阵零持久 I/O。
 
-- [ ] **Step 5: 修正 token fixture 的仓内 topology**
+- [x] **Step 5: 修正 token fixture 的仓内 topology**
 
 把 `integration-tests/codex-hooks.token.ittest.mjs` 的 topology 从 `<workspace>/topology` 移到临时 Git 仓内部（如 `<workspace>/repo/.x-kb`），继续通过 `X_KB_DIR` 指向该目录；同步调整隔离断言，并增加 `realpath(topology)` 位于 `realpath(repo)` 内的断言。
 
 Run: `pnpm run ittest:token:codex-hooks`
 Expected: 确定性项 PASS；真实模型项仍可因人工信任证据缺失而明确 SKIP。
 
-- [ ] **Step 6: 提交**
+- [x] **Step 6: 提交**
 
 ```text
 git add extension/codex/kb-codex-topology.mjs extension/codex/kb-codex-hook.mjs tests/codex-hook.test.mjs integration-tests/codex-hooks.token.ittest.mjs
@@ -1050,7 +1050,7 @@ git commit -m "fix(codex-hooks): 未接入仓完全静默"
 - Modify: `docs/guide/cli/setup/codex.md`
 - Modify: `docs/plans/2026-07-19-codex-hooks-adapter.md`
 
-- [ ] **Step 1: 更新用户契约**
+- [x] **Step 1: 更新用户契约**
 
 写明：
 
@@ -1059,7 +1059,7 @@ git commit -m "fix(codex-hooks): 未接入仓完全静默"
 - Codex 若用 `X_KB_DIR`，路径必须位于当前仓内；
 - 普通 CLI/其他宿主的 example fallback 不变。
 
-- [ ] **Step 2: 运行完整目标验证**
+- [x] **Step 2: 运行完整目标验证**
 
 Run:
 
@@ -1079,7 +1079,7 @@ pnpm run ittest:token:codex-hooks
 
 Expected: 无 token 项全部 PASS；token 真模型项允许因人工 `/hooks` 证据缺失而明确 SKIP。
 
-- [ ] **Step 3: 聚合 check 与独立审查**
+- [x] **Step 3: 聚合 check 与独立审查**
 
 ```powershell
 $env:X_KB_DIR='./.tmp/.codex-hooks-check-missing'
@@ -1088,7 +1088,7 @@ pnpm run check
 
 准确记录既有 Windows `test:setup-skills` HOME/USERPROFILE 基线；新增 probe/wrapper 测试必须先通过。随后请求独立代码审查。
 
-- [ ] **Step 4: 更新 Evidence、状态并提交**
+- [x] **Step 4: 更新 Evidence、状态并提交**
 
 把 Task 10–12 checkbox、commit、测试结果与审查结论写回本计划；必要项通过后恢复 `status: completed`。
 
@@ -1126,6 +1126,15 @@ git commit -m "docs(codex-hooks): 记录未接入仓静默保证"
 - [x] 无 token Codex CLI add/list/cache/remove：Codex CLI `0.144.6`，`11/11 PASS`；installed cache 来自独立 `CODEX_HOME`，真实 `C:\Users\summe\.codex` 快照不变。
 - [x] token 真机回放：确定性安全边界 `27/27 PASS`；真实三事件模型回放 `1 SKIP`，因为未提供 `CODEX_E2E_HOME` 与人工 `/hooks` 信任证据，明确未调用模型。
 - [x] 独立代码审查：完整范围 `9227e0b..5ed333b` 结论 `APPROVED / READY`，无 Critical、Important 或 Minor finding。
+- [x] Chunk 4 Task 10 commits：无副作用私有 probe `27e16fa`；symlink/junction 相对 `extends` 修复 `9de77d3`；私有参数闸门前置到 redirect/format 之前 `0f0c2dc`；probe 自身强制 runtime-only（不再依赖调用方 env）`ee534b9`。
+- [x] Chunk 4 Task 10 独立复审：范围 `f30d2be..ee534b9` 结论 `Ready to proceed: Yes`，无 Critical / Important；上一轮「probe 未强制 runtime-only」finding 经复审确认已被 `ee534b9` 完整闭合，仅 2 条 JSDoc 措辞类 Minor，已在 `82549dd` 采纳。
+- [x] Chunk 4 Task 11 commit：`39d5a8f`。新增 `extension/codex/kb-codex-topology.mjs`（严格 Git 根定位 + 仓内 canonical containment + 无副作用探针握手），wrapper 在债务派生与 delegate 之前接线单一 deadline。
+- [x] Chunk 4 Task 11 测试矩阵：`SessionStart / PreToolUse / Stop` × `missing / example-only / invalid / disabled` 全部静默；另覆盖非 Git cwd、仓外绝对 `X_KB_DIR`、sibling-prefix、symlink/junction 逃逸、旧 CLI 与 5 种协议偏差、preflight hang、delegate hang、共享预算与 preflight 后删除 topology 的授权线性化点。负例零 I/O 以预埋 `.sync`／停滞实例／债务 state／trace 的 bytes+mtime 快照与目录条目等长断言，fake delegate 哨兵保持未触发。
+- [x] Chunk 4 Task 11 路径正例：仓内相对 `X_KB_DIR`、仓内绝对 `X_KB_DIR` 均优先于仓根 runtime；override 缺失 topology 时回退仓根；每例断言 delegate 收到的 canonical `X_KB_DIR` 正好含被授权文件且 `X_KB_RUNTIME_TOPOLOGY_ONLY=1`。
+- [x] Chunk 4 Task 11 token fixture：回放 topology 从 `<workspace>/topology` 迁入临时 Git 仓内部 `<workspace>/repo/.x-kb`，并新增 `realpath(topology)` 位于 `realpath(repo)` 内的 containment 断言。
+- [x] Chunk 4 Task 11/12 独立复审：范围 `ee534b9..82549dd` 结论 `Ready to merge: Yes`，无 Critical / Important；判定协议 1–10 与验收增量 12–17 逐条核对全部「满足」，复审方独立复跑并核对了本节所有测试数字。两条可选 Minor（`.git` 为文件的 fixture、缺 `cwd` 回退分支）已补测，并对 `.git` 用例做变异检验确认非空转。
+- [x] Chunk 4 真机最小验证（2026-07-20，真实 `CODEX_HOME`，模型 `gpt-5.4-mini`）：同一临时 Git 仓两次 `codex exec`。无 topology → 无注入、无债务状态文件；放入有效 topology → rollout transcript 出现 `<x-kb cmd="hook" kind="bootstrap">` 与候选场景，且债务状态文件名与该次 thread id 逐字匹配。验证后已 `codex plugin remove` + `marketplace remove`，真实 home 恢复基线。
+- [x] Chunk 4 Task 12 文档 commit：`82549dd`。`docs/guide/cli/setup/codex.md` 新增「激活条件」表与「hooks 已信任但某个仓完全没反应」排障节；`extension/README.md` 补用户级安装 ≠ 处处生效的契约与目录树条目；两处 JSDoc 采纳 Task 10 复审 Minor。
 
 ## Verify
 
@@ -1139,6 +1148,22 @@ git commit -m "docs(codex-hooks): 记录未接入仓静默保证"
 - [x] `pnpm run check`：新增 Codex 与此前所有阶段均通过；在既有 Windows `test:setup-skills` HOME/USERPROFILE 基线处 `18/19` 停止。被短路的 `check:boundary`、`test:boundary`、`test:setup-extension` 已单独通过。
 - [x] `pnpm run ittest:token:codex-hooks`：`27 PASS / 1 SKIP`；SKIP 原因为缺少人工 `/hooks` 信任证据，未调用模型。
 
+### Chunk 4 复验（2026-07-20，`X_KB_DIR='./.tmp/.codex-hooks-check-missing'`）
+
+- [x] `git diff --check`
+- [x] `pnpm run test:cli`：`91/91 PASS`
+- [x] `pnpm run test:topology`：`66/66 PASS`
+- [x] `pnpm run test:cli-subcmd`：`23/23 PASS`
+- [x] `pnpm run test:codex-events`：`6/6 PASS`
+- [x] `pnpm run test:codex-hook`：`37/37 PASS`（Task 11 前为 21；新增 16 项硬闸用例）
+- [x] `pnpm run test:hook-events`：`3/3 PASS`
+- [x] `pnpm run test:debt-hook`：`7/7 PASS`
+- [x] `pnpm run test:setup-extension`：`88/88 PASS`
+- [x] `pnpm run test:kimi-hook`：`7/7 PASS`；`pnpm run test:debt-pi`：`6/6 PASS`（其他宿主未回退）
+- [x] `pnpm run ittest:codex-plugin`：`11/11 PASS`，Codex CLI `0.144.6`，真实 `C:\Users\summe\.codex` 未变。
+- [x] `pnpm run ittest:token:codex-hooks`：`27 PASS / 1 SKIP`，SKIP 仍为缺人工 `/hooks` 信任证据，未调用模型。
+- [x] `pnpm run check`：仍在既有 Windows `test:setup-skills` HOME/USERPROFILE 基线处 `18/19` 停止；该失败与本次改动无关且未被掩盖。被短路的 `check:boundary`、`test:boundary`、`test:setup-extension` 已单独通过。
+
 ## 当前已知剩余风险
 
 - Codex hooks 信任必须由用户在 `/hooks` 中完成，无法由安装器自动闭环。
@@ -1148,3 +1173,7 @@ git commit -m "docs(codex-hooks): 记录未接入仓静默保证"
 - Codex transcript 不是稳定接口，测试只能使用最小字节/marker 假设。
 - worktree 共享 `.tmp` 会注入主 checkout runtime topology；聚合测试必须使用独立 `X_KB_DIR`。
 - Windows `test:setup-skills` 的 `HOME`/`USERPROFILE` 隔离缺陷会阻止 `pnpm run check` 全绿，但不得掩盖本次新增测试失败。
+- 硬闸给每个 Codex hook 事件增加一个短命探针进程；极端慢盘或 CLI 冷启动下，preflight 会占用共享预算，delegate 只能用剩余时间，表现为该事件静默而非报错。
+- `KB_CODEX_DELEGATE_TIMEOUT_MS` 语义从「delegate 超时」扩展为「preflight + delegate 总预算」；仅用于测试与排障，未在用户文档中作为公开调参暴露。
+- 硬闸只保证「本仓未维护 topology 时不生效」，不改变已接入仓的既有共享 `default` flow 桶风险。
+- **plugin 与 CLI 的分发耦合**：hook 通过私有动词与命令行上的 `x-kb` 握手，因此 CLI 落后于 plugin 时，plugin 在所有仓库静默。方向是 fail-closed（安全），但对用户表现为「装了没反应」。2026-07-20 真机验证时命中该情形（全局 `@skill/kb` 不含探针）；已写入 `docs/guide/cli/setup/codex.md` 的前置条件与排障，未来若要消除，需要让安装器校验 CLI 与 plugin 同代。

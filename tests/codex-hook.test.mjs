@@ -859,6 +859,46 @@ test('有效且启用的仓内 topology 保留既有三事件行为', () => {
   }
 });
 
+test('.git 为文件（linked worktree / submodule）时仍能定位仓根', () => {
+  const root = join(workDir, 'gitfile-repo');
+  const sub = join(root, 'src', 'nested');
+  mkdirSync(sub, { recursive: true });
+  // linked worktree 的 .git 是文件而非目录，内容为 `gitdir: <path>`。
+  writeFileSync(join(root, '.git'), 'gitdir: /elsewhere/.git/worktrees/x\n');
+  writeFileSync(join(root, '.kb-topology.yaml'), VALID_TOPOLOGY);
+  const { result, sentinel } = runGated(sub, 'SessionStart');
+  assert.equal(result.status, 0);
+  assert.equal(existsSync(sentinel), true, '.git 为文件时也应向上定位到仓根并授权');
+  assert.equal(
+    realpathSync(JSON.parse(readFileSync(sentinel, 'utf8')).env.xkbDir),
+    realpathSync(root),
+  );
+});
+
+test('payload 缺 cwd 时回退进程自身 cwd', () => {
+  const repo = createRepo('valid', 'gate-no-cwd');
+  const sentinel = join(repo, 'delegate-sentinel-nocwd.json');
+  // 不带 cwd 字段；以仓目录作为 hook 子进程的 cwd 启动。
+  const activated = runHook(
+    JSON.stringify({ hook_event_name: 'SessionStart', session_id: 'no-cwd' }),
+    { KB_CLI_PATH: realCliPath, KB_CODEX_DELEGATE_PATH: delegatePath, FAKE_RECORD_PATH: sentinel },
+    { cwd: repo },
+  );
+  assert.equal(activated.status, 0);
+  assert.equal(existsSync(sentinel), true, '进程 cwd 在已接入仓内时应授权');
+
+  const plain = join(workDir, 'no-cwd-not-a-repo');
+  mkdirSync(plain, { recursive: true });
+  const plainSentinel = join(plain, 'sentinel.json');
+  const silent = runHook(
+    JSON.stringify({ hook_event_name: 'SessionStart', session_id: 'no-cwd' }),
+    { KB_CLI_PATH: realCliPath, KB_CODEX_DELEGATE_PATH: delegatePath, FAKE_RECORD_PATH: plainSentinel },
+    { cwd: plain },
+  );
+  assertSilentSuccess(silent);
+  assert.equal(existsSync(plainSentinel), false, '进程 cwd 非 Git 仓时应静默');
+});
+
 test('非 Git 目录不启动 preflight 也不 delegate', () => {
   const plain = join(workDir, 'not-a-git-repo');
   mkdirSync(plain, { recursive: true });

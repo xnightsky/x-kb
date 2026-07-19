@@ -31,6 +31,7 @@ plugin 虽然装在用户级，但 x-kb 的知识配置属于各仓。**只有�
 1. 已完成公共 [`setup.md`](../setup.md)，目标仓的 `x-kb validate` 通过且总闸已开启。
 2. `codex --version` 可运行。
 3. 能从 x-kb 源码根运行 `bin/setup-extension.mjs`。
+4. **命令行上的 `x-kb` 与本 plugin 同代**——即该 CLI 已包含激活探针。plugin 与 CLI 是两条独立分发链：hook 会调用 `x-kb` 完成激活握手，旧版 CLI 不认识该私有动词而无副作用失败，于是 plugin 在**所有**仓库都保持静默。装完 plugin 却处处没反应时，先怀疑这一条。
 
 安装器会创建／校验目标仓的运行时 topology，但不会替你信任 hooks，也不会修改目标仓的 Codex hooks 配置文件。
 
@@ -185,6 +186,12 @@ node bin/setup-extension.mjs <目标仓> --host codex
 ### `CODEX_HOME` 不存在
 
 普通安装使用当前 Codex home。只有 `--dev --host codex` 的隔离联调要求你预先创建单独的 `CODEX_HOME`；安装器只打印命令，不复制真实 `auth.json`。详见 [`extension-dev.md`](../extension-dev.md)。
+
+### 所有仓都没反应（而不是某一个仓）
+
+多半是命令行上的 `x-kb` 版本落后于 plugin：激活握手用的是一个私有动词，旧 CLI 不认识它就无副作用失败，硬闸随之在每个仓都判静默。这是 fail-closed 的预期方向，不是故障，但需要你把 CLI 升到与 plugin 同代。
+
+区分「CLI 太旧」和「本仓没接入」：换到一个**确定已接入**的仓再开新线程；若那里也毫无反应，问题在 CLI 版本而不在 topology。升级后重新开线程即可，不需要重装或重新 `/hooks`。
 
 ### hooks 已信任，但某个仓完全没反应
 
