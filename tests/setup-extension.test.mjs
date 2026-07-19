@@ -13,7 +13,7 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   XKB_HOME,
   applyDisablement,
@@ -390,38 +390,94 @@ test('hasCommand：绝对不存在的命令 → false', () => {
   assert.equal(hasCommand('definitely-not-a-real-cli-xyz-000'), false);
 });
 
-test('executePlan：真实 fake host 保持空格/元字符参数边界，且不执行注入 marker', () => {
+test('executePlan：真实 .cmd/.bat 保真 argv/流/cwd/退出码，且不执行注入 marker', () => {
   const root = mkdtempSync(join(tmpdir(), 'kb exec-safe-'));
   const cwd = join(root, 'cwd with space');
   const binDir = join(root, 'bin');
-  const receivedPath = join(root, 'received args.json');
   const markerPath = join(cwd, 'INJECTED marker.txt');
   const helperPath = join(root, 'record args.mjs');
+  const runnerPath = join(root, 'run execute plan.mjs');
   mkdirSync(cwd);
   mkdirSync(binDir);
   try {
     writeFileSync(
       helperPath,
-      `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(receivedPath)}, JSON.stringify(process.argv.slice(2)));\n`,
+      [
+        "import { writeFileSync } from 'node:fs';",
+        'const chunks = [];',
+        'for await (const chunk of process.stdin) chunks.push(chunk);',
+        'writeFileSync(process.env.FAKE_RECEIVED, JSON.stringify({',
+        "  args: process.argv.slice(2), cwd: process.cwd(), stdin: Buffer.concat(chunks).toString('utf-8'),",
+        '}));',
+        "process.stdout.write('HOST_STDOUT\\n');",
+        "process.stderr.write('HOST_STDERR\\n');",
+        'process.exit(Number(process.env.FAKE_EXIT ?? 0));',
+        '',
+      ].join('\n'),
     );
-    const fakeHost = join(binDir, process.platform === 'win32' ? 'fake-host.cmd' : 'fake-host');
-    if (process.platform === 'win32') {
-      writeFileSync(fakeHost, `@echo off\r\n"${process.execPath}" "${helperPath}" "%~1" "%~2"\r\n`);
-    } else {
-      writeFileSync(fakeHost, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(helperPath)} "$1" "$2"\n`);
-      chmodSync(fakeHost, 0o755);
+    const expectedArgs = ['plain', 'with space', 'SAFE&echo PWNED', 'semi;arg', 'comma,arg', 'equal=arg', ''];
+    const extensions = process.platform === 'win32' ? ['.cmd', '.bat'] : [''];
+    for (const extension of extensions) {
+      const fakeHost = join(binDir, `fake-host${extension}`);
+      if (process.platform === 'win32') {
+        writeFileSync(fakeHost, `@echo off\r\n"${process.execPath}" "${helperPath}" %*\r\nexit /b %ERRORLEVEL%\r\n`);
+      } else {
+        writeFileSync(fakeHost, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(helperPath)} "$@"\n`);
+        chmodSync(fakeHost, 0o755);
+      }
+      const receivedPath = join(root, `received${extension || '.posix'}.json`);
+      writeFileSync(
+        runnerPath,
+        [
+          `import { executePlan } from ${JSON.stringify(pathToFileURL(script).href)};`,
+          `const ok = executePlan([{ title: '安全执行 fake host', cmd: ${JSON.stringify({
+            bin: fakeHost,
+            args: expectedArgs,
+            cwd,
+            env: { FAKE_RECEIVED: receivedPath, FAKE_EXIT: '0' },
+          })} }], { dryRun: false });`,
+          "console.log('__EXEC_RESULT__=' + ok);",
+          '',
+        ].join('\n'),
+      );
+      const success = spawnSync(process.execPath, [runnerPath], { encoding: 'utf-8', input: 'STDIN_PAYLOAD' });
+      assert.equal(success.status, 0, success.stderr);
+      assert.match(success.stdout, /HOST_STDOUT/);
+      assert.match(success.stdout, /__EXEC_RESULT__=true/);
+      assert.match(success.stderr, /HOST_STDERR/);
+      assert.doesNotMatch(success.stdout, /(?:^|\r?\n)PWNED(?:\r?\n|$)/);
+      assert.deepEqual(JSON.parse(readFileSync(receivedPath, 'utf-8')), {
+        args: expectedArgs,
+        cwd,
+        stdin: 'STDIN_PAYLOAD',
+      });
+      assert.equal(existsSync(markerPath), false, `${extension || 'POSIX'} 不得生成注入 marker`);
+
+      writeFileSync(
+        runnerPath,
+        [
+          `import { executePlan } from ${JSON.stringify(pathToFileURL(script).href)};`,
+          `const ok = executePlan([{ title: '透传非零退出', cmd: ${JSON.stringify({
+            bin: fakeHost,
+            args: ['plain'],
+            cwd,
+            env: { FAKE_RECEIVED: receivedPath, FAKE_EXIT: '7' },
+          })} }], { dryRun: false });`,
+          "console.log('__EXEC_RESULT__=' + ok);",
+          '',
+        ].join('\n'),
+      );
+      const failure = spawnSync(process.execPath, [runnerPath], { encoding: 'utf-8', input: 'FAIL_STDIN' });
+      assert.equal(failure.status, 0, failure.stderr);
+      assert.match(failure.stdout, /HOST_STDOUT/);
+      assert.match(failure.stdout, /__EXEC_RESULT__=false/);
+      assert.match(failure.stderr, /HOST_STDERR/);
+      assert.deepEqual(JSON.parse(readFileSync(receivedPath, 'utf-8')), {
+        args: ['plain'],
+        cwd,
+        stdin: 'FAIL_STDIN',
+      });
     }
-
-    const spacedArg = join(root, 'target path with space');
-    const injectedArg = 'SAFE&echo INJECTED>INJECTED marker.txt';
-    const ok = executePlan([{
-      title: '安全执行 fake host',
-      cmd: { bin: fakeHost, args: [spacedArg, injectedArg], cwd },
-    }], { dryRun: false });
-
-    assert.equal(ok, true);
-    assert.deepEqual(JSON.parse(readFileSync(receivedPath, 'utf-8')), [spacedArg, injectedArg]);
-    assert.equal(existsSync(markerPath), false, 'shell 元字符不得触发额外命令');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

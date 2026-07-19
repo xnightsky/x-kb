@@ -52,6 +52,7 @@ const WINDOWS_BRIDGE_SCRIPT = [
   'exit $LASTEXITCODE',
 ].join('; ');
 const WINDOWS_BRIDGE_ENCODED = Buffer.from(WINDOWS_BRIDGE_SCRIPT, 'utf16le').toString('base64');
+const CMD_META_CHARS_REGEXP = /([()\][%!^"`<>&|;, *?])/g;
 /** Kimi 插件 id（= manifest name，= installed.json 记录键 = 命令/技能命名空间）。 */
 const KIMI_PLUGIN_ID = 'x-kb';
 
@@ -602,6 +603,35 @@ function resolveExecutablePath(bin, env = process.env, platform = process.platfo
 }
 
 /**
+ * 按 cmd.exe 规则转义命令路径中的元字符。
+ *
+ * @param {string} value
+ * @returns {string}
+ */
+function escapeCmdCommand(value) {
+  return String(value).replace(CMD_META_CHARS_REGEXP, '^$1');
+}
+
+/**
+ * 按 Windows argv 与 cmd.exe 双层解析规则转义单个参数。
+ *
+ * @param {string} value
+ * @param {boolean} [doubleEscapeMetaChars=false]
+ * @returns {string}
+ */
+function escapeCmdArgument(value, doubleEscapeMetaChars = false) {
+  let escaped = String(value);
+  escaped = escaped.replace(/(?=(\\+?)?)\1"/g, '$1$1\\"');
+  escaped = escaped.replace(/(?=(\\+?)?)\1$/, '$1$1');
+  escaped = `"${escaped}"`;
+  escaped = escaped.replace(CMD_META_CHARS_REGEXP, '^$1');
+  if (doubleEscapeMetaChars) {
+    escaped = escaped.replace(CMD_META_CHARS_REGEXP, '^$1');
+  }
+  return escaped;
+}
+
+/**
  * 判定某命令能否从 PATH 或显式路径解析；只检查文件，不启动命令。
  *
  * @param {string} bin
@@ -617,7 +647,7 @@ export function hasCommand(bin) {
  * @param {{bin:string,args:string[],env?:Record<string,string>}} cmd
  * @param {NodeJS.ProcessEnv} [env=process.env]
  * @param {NodeJS.Platform} [platform=process.platform]
- * @returns {{bin:string,args:string[],env:NodeJS.ProcessEnv}}
+ * @returns {{bin:string,args:string[],env:NodeJS.ProcessEnv,windowsVerbatimArguments?:boolean}}
  */
 function resolveCommandLaunch(cmd, env = process.env, platform = process.platform) {
   const childEnv = { ...env, ...cmd.env };
@@ -632,6 +662,22 @@ function resolveCommandLaunch(cmd, env = process.env, platform = process.platfor
   }
 
   const systemRoot = childEnv.SystemRoot ?? childEnv.SYSTEMROOT;
+  if (extension === '.cmd' || extension === '.bat') {
+    const comSpec = childEnv.ComSpec
+      ?? (systemRoot ? join(systemRoot, 'System32', 'cmd.exe') : 'cmd.exe');
+    const doubleEscape = /node_modules[\\/]\.bin[\\/][^\\/]+\.(?:cmd|bat)$/i.test(resolved);
+    const commandLine = [
+      escapeCmdCommand(resolved),
+      ...cmd.args.map((arg) => escapeCmdArgument(arg, doubleEscape)),
+    ].join(' ');
+    return {
+      bin: comSpec,
+      args: ['/d', '/s', '/c', `"${commandLine}"`],
+      env: childEnv,
+      windowsVerbatimArguments: true,
+    };
+  }
+
   const bundledPowerShell = systemRoot
     ? join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
     : null;
@@ -884,6 +930,7 @@ function execCmd(step, { dryRun }) {
     env: launch.env,
     shell: false,
     windowsHide: true,
+    windowsVerbatimArguments: launch.windowsVerbatimArguments ?? false,
   });
   if (r.error || r.status !== 0) {
     if (step.allowFail) {
