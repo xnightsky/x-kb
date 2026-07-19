@@ -128,9 +128,29 @@ node bin/setup-extension.mjs <目标仓> --host codex --uninstall
 
 运行 `codex --version` 并确认 Codex 可执行文件在启动安装器的 `PATH` 中。`--host codex` 只调用本机 Codex CLI，不下载或安装 Codex。
 
-### marketplace 已存在或指向旧源
+### plugin cache 仍是旧内容
 
-普通安装允许 `codex plugin marketplace add` 的“已存在”失败继续，但随后 `plugin add` 必须成功。先用 `--dry-run` 核对计划；若安装的 bytes 仍是旧版本，改用 `--refresh`。维护 worktree 版本时不要污染真实 home，使用 [`extension-dev.md`](../extension-dev.md) 的隔离 `CODEX_HOME` 流程。
+若 `codex plugin marketplace list` 显示 `x-kb` 已指向当前正确的 x-kb 源，但安装的 bytes 仍是旧版本，先用 `--dry-run` 核对计划，再运行 `--refresh`。它只在**同一个 marketplace 源**上执行 `plugin remove` → `plugin add`，用于强刷 cache，不会更改 marketplace 路径。
+
+维护 worktree 版本时不要污染真实 home，使用 [`extension-dev.md`](../extension-dev.md) 的隔离 `CODEX_HOME` 流程。
+
+### marketplace `x-kb` 指向旧源
+
+`--refresh` 不能修复旧 marketplace 路径。下面每条命令都会修改用户级 Codex 状态；确认影响范围后，在当前 Codex home 中先清掉旧 plugin 与旧 marketplace：
+
+```bash
+# plugin 若已安装则先卸载；“已不存在”是良性成功
+codex plugin remove kb@x-kb
+codex plugin marketplace remove x-kb
+```
+
+然后切到**正确的 x-kb 源码根**，让安装器重新注册 marketplace 并安装 plugin：
+
+```bash
+node bin/setup-extension.mjs <目标仓> --host codex
+```
+
+安装成功后重新启动 Codex，在 `/hooks` 审查并信任三类 `kb` hooks，再新开线程验证 `SessionStart`。不要把同源 cache 旧与 marketplace 路径旧混为一类。
 
 ### `/hooks` 看不到或 hooks 没执行
 
