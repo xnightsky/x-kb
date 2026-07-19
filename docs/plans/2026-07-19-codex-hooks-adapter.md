@@ -457,7 +457,7 @@ assert.deepEqual(
 {
   const [remove, install] = hostSteps('codex', '/opt/x-kb', '/work/target', 'user', true)
     .filter((step) => step.cmd);
-  assert.equal(remove.allowFail, true);
+  assert.notEqual(remove.allowFail, true);
   assert.notEqual(install.allowFail, true);
 }
 assert.deepEqual(
@@ -468,7 +468,7 @@ assert.deepEqual(
 assert.equal(
   hostUninstallSteps('codex', '/opt/x-kb', '/work/target')
     .find((step) => step.cmd).allowFail,
-  true,
+  undefined,
 );
 ```
 
@@ -497,8 +497,8 @@ Expected: FAIL，`codex` 尚未被接受或 `hostSteps` 报未知宿主。
 - HELP 的 host 合法值加入 `codex`；scope/dev 说明明确 Codex 用户级与隔离 home。
 - 新增 `codexWriteWarningStep()`，其 note 固定包含设计规定的两行提示。
 - `hostSteps('codex')` 实现 normal 与 refresh，并把 warning 作为第一步。
-- `hostUninstallSteps('codex')` 同样先返回 warning，再返回 allowFail remove。
-- normal 的 marketplace add、refresh 的 remove、uninstall 的 remove 都是 `allowFail:true`；plugin add 不允许失败。
+- `hostUninstallSteps('codex')` 同样先返回 warning，再返回必须成功的 remove。
+- normal 的 marketplace add 是 `allowFail:true`；refresh 与 uninstall 的 remove、plugin add 都不允许失败。Codex CLI 对“插件已不存在”的 remove 原生返回成功，未知非零必须视为真实故障。
 - 新增并导出 `codexDevSteps(xkbHome)`；`buildPlan` 在 `dev && host==='codex'` 时追加这些打印步骤。所有示例命令共享一个 `<隔离-CODEX_HOME>`，明确 home 需预创建、缺认证时在该 home 登录且不复制真实 `auth.json`。
 - 所有受影响的 `@param` host union 同步加入 `codex`，不新增 `@example`。
 
@@ -886,6 +886,7 @@ git commit -m "docs(codex-hooks): 记录原生适配验收证据"
 | 2026-07-19 | delegate flow key 复用 `KB_FLOW_SESSION || CLAUDE_CODE_SESSION_ID || default`，原始 Codex session 单独派生 debt state | 让 hook gate/停滞检查与模型 CLI 读同一 flow 桶，同时保持债务会话隔离 |
 | 2026-07-19 | token 真机回放采用人工信任证据门 | `/hooks` 是用户交互安全边界，不以 bypass 或伪自动化替代 |
 | 2026-07-19 | 不修复 Windows HOME 基线 | 与 Codex 功能无关，避免扩大范围和污染评分资产 |
+| 2026-07-19 | refresh/uninstall 的 Codex remove 必须成功 | 隔离实测确认“插件已不存在”时 CLI 原生返回 0；吞掉未知非零会误报卸载成功 |
 
 ## Evidence
 

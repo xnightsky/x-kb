@@ -286,7 +286,7 @@ codex plugin add kb@x-kb
 ### 刷新
 
 ```text
-codex plugin remove kb@x-kb   # allowFail
+codex plugin remove kb@x-kb
 codex plugin add kb@x-kb
 ```
 
@@ -295,10 +295,12 @@ codex plugin add kb@x-kb
 ### 卸载
 
 ```text
-codex plugin remove kb@x-kb   # allowFail
+codex plugin remove kb@x-kb
 ```
 
 与现有 Claude 策略一致：卸载 plugin，不自动删除 marketplace source。这样同一 marketplace 仍可服务其他组件，也避免误删用户主动添加的来源。
+
+Codex CLI 对“插件已不存在”的 remove 原生返回成功，因此 refresh/uninstall 不需要 `allowFail`。未知非零代表真实故障，必须中止且不得打印卸载成功提示。
 
 ### 安装后提示
 
