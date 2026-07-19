@@ -17,4 +17,4 @@
 | --- | --- |
 | [`skill-ai-cli-topology-boundary.md`](skill-ai-cli-topology-boundary.md) | Skill / AI / CLI / Topology 四层职责边界:Skill 能力包、AI/调用方选择者、CLI 确定性执行器、topology 外侧配置数据;opaque-id 防火墙真相源 |
 | [`topology-schema.md`](topology-schema.md) | `.kb-topology.yaml` 权威 schema:`skills` 配置层 / `cli.nodes` 节点层两层分家、`kind` 载入轴、`args` 参数袋、派生函数、继承合并、迁移映射 |
-| [`injection-contract.md`](injection-contract.md) | 投递层注入契约：`bootstrap` / `menu` / `staleness` / `nudge` + flow-gate；Claude Code、Pi、Kimi 三个已实现 adapter 的事件表，以及 Codex 宿主已有但 x-kb 尚未适配的载体；各端共守每会话一次、共享渲染、fail-open 等不变量 |
+| [`injection-contract.md`](injection-contract.md) | 投递层注入契约：`bootstrap` / `menu` / `staleness` / `nudge` + flow-gate；Claude Code、Pi、Kimi、Codex 四个已实现 adapter 的事件表，以及各宿主尚未接入的载体；各端共守每会话一次、共享渲染、fail-open 等不变量 |
