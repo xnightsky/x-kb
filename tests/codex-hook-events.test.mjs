@@ -14,6 +14,8 @@ const ok = (name) => { pass++; console.log(`OK   ${name}`); };
 const bad = (name, error) => { fail++; console.log(`FAIL ${name}: ${error.message}`); };
 
 try {
+  assert.equal(shouldDelegate(undefined), false, 'undefined payload 不委托');
+  assert.equal(shouldDelegate(null), false, 'null payload 不委托');
   assert.equal(shouldDelegate({ hook_event_name: 'SessionStart' }), true, 'SessionStart 委托');
   assert.equal(shouldDelegate({ hook_event_name: 'PreToolUse' }), true, 'PreToolUse 委托');
   assert.equal(shouldDelegate({ hook_event_name: 'Stop' }), true, '首次 Stop 委托');
@@ -109,12 +111,13 @@ try {
   const output = JSON.stringify({
     hookSpecificOutput: {
       hookEventName: 'Stop',
-      additionalContext: '先完成 flow gate',
+      additionalContext: ' 先完成 flow gate ',
     },
   });
   assert.deepEqual(
     JSON.parse(transformDelegateOutput('Stop', output)),
-    { decision: 'block', reason: '先完成 flow gate' },
+    { decision: 'block', reason: ' 先完成 flow gate ' },
+    '非空 reason 保留原文，不 trim',
   );
   ok('Stop additionalContext 转 Codex block 决策');
 } catch (error) { bad('transformDelegateOutput stop', error); }
@@ -122,6 +125,9 @@ try {
 try {
   const emptyReason = JSON.stringify({
     hookSpecificOutput: { hookEventName: 'Stop', additionalContext: '' },
+  });
+  const whitespaceReason = JSON.stringify({
+    hookSpecificOutput: { hookEventName: 'Stop', additionalContext: '   ' },
   });
   const wrongHook = JSON.stringify({
     hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: 'context' },
@@ -133,6 +139,7 @@ try {
   assert.equal(transformDelegateOutput('Stop', '{}'), '', '未知 JSON 形态留白');
   assert.equal(transformDelegateOutput('Stop', wrongHook), '', '非 Stop hookSpecificOutput 留白');
   assert.equal(transformDelegateOutput('Stop', emptyReason), '', '空 reason 留白');
+  assert.equal(transformDelegateOutput('Stop', whitespaceReason), '', '纯空白 reason 留白');
   assert.equal(
     transformDelegateOutput('UnknownEvent', '{"decision":"block"}'),
     '',

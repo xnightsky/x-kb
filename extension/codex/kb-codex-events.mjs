@@ -1,4 +1,5 @@
 export function shouldDelegate(payload = {}) {
+  if (!payload || typeof payload !== 'object') return false;
   const hookEventName = payload.hook_event_name;
   if (hookEventName === 'SessionStart' || hookEventName === 'PreToolUse') return true;
   if (hookEventName === 'Stop') return payload.stop_hook_active !== true;
@@ -29,6 +30,6 @@ export function transformDelegateOutput(hookEventName, stdout) {
 
   const hookOutput = parsed?.hookSpecificOutput;
   const reason = hookOutput?.additionalContext;
-  if (hookOutput?.hookEventName !== 'Stop' || typeof reason !== 'string' || !reason) return '';
+  if (hookOutput?.hookEventName !== 'Stop' || typeof reason !== 'string' || !reason.trim()) return '';
   return JSON.stringify({ decision: 'block', reason });
 }
