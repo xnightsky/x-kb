@@ -3,7 +3,9 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
+  appendFileSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -18,6 +20,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const hookPath = resolve(here, '..', 'extension', 'codex', 'kb-codex-hook.mjs');
 const workDir = mkdtempSync(join(tmpdir(), 'kb-codex-hook-'));
 const delegatePath = join(workDir, 'fake-delegate.mjs');
+const realDelegateCliPath = join(workDir, 'fake-kb-cli.mjs');
 
 writeFileSync(delegatePath, `
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -58,6 +61,51 @@ else if (payload.hook_event_name === 'Stop') {
 }
 `);
 
+writeFileSync(realDelegateCliPath, `
+import { appendFileSync } from 'node:fs';
+
+const command = process.argv[2];
+if (process.env.FAKE_CLI_RECORD_PATH) {
+  appendFileSync(process.env.FAKE_CLI_RECORD_PATH, JSON.stringify({
+    command,
+    args: process.argv.slice(2),
+    flowSession: process.env.KB_FLOW_SESSION ?? null,
+    debtState: process.env.KB_DEBT_STATE ?? null,
+  }) + '\\n');
+}
+if (command === 'scenarios') {
+  if (process.env.FAKE_SCENARIOS_FAIL === '1') process.exit(1);
+  console.log(JSON.stringify([
+    { id: 'write-plan', label: '用户要求写计划' },
+    { id: 'fix-bug', label: '用户报告 bug' },
+  ]));
+} else if (command === 'skills' && process.argv[3] === 'get' && process.argv[4] === 'core') {
+  if (process.env.FAKE_CORE_FAIL === '1') process.exit(1);
+  console.log(JSON.stringify({
+    id: 'core',
+    description: 'CLI usage',
+    body: '# 怎么用 x-kb\\n\\nCLI 当前权威协议。',
+  }));
+} else if (command === 'attention') {
+  const mode = process.env.FAKE_ATTENTION_MODE || 'menu';
+  const matchesFlow = process.env.KB_FLOW_SESSION === process.env.FAKE_EXPECT_FLOW_SESSION;
+  if ((mode === 'gate' || mode === 'approved') && matchesFlow) {
+    console.log(JSON.stringify({
+      mode: 'gate',
+      instance: 'main',
+      node: 'health-check',
+      passed: mode === 'approved',
+    }));
+  } else {
+    console.log(JSON.stringify({ mode: 'menu', menu: [] }));
+  }
+} else if (command === 'chains' && process.argv[3] === '--status') {
+  console.log('[fake-chains] active: main@health-check');
+} else {
+  process.exit(1);
+}
+`);
+
 after(() => rmSync(workDir, { recursive: true, force: true }));
 
 const ISOLATED_ENV_KEYS = [
@@ -68,10 +116,20 @@ const ISOLATED_ENV_KEYS = [
   'KB_DEBT_EMIT',
   'KB_DEBT_SESSION',
   'KB_DEBT_STATE',
+  'KB_DEBT_STALL_TICKS',
+  'KB_DEBT_THRESHOLDS',
+  'KB_FLOW_DIR',
+  'KB_FLOW_NUDGE',
   'KB_FLOW_SESSION',
+  'KB_CLI_PATH',
   'CLAUDE_CODE_SESSION_ID',
+  'FAKE_ATTENTION_MODE',
+  'FAKE_CLI_RECORD_PATH',
+  'FAKE_CORE_FAIL',
+  'FAKE_EXPECT_FLOW_SESSION',
   'FAKE_MODE',
   'FAKE_RECORD_PATH',
+  'FAKE_SCENARIOS_FAIL',
   'FAKE_STDERR',
 ];
 
@@ -95,6 +153,43 @@ function assertSilentSuccess(result) {
   assert.equal(result.status, 0);
   assert.equal(result.stdout, '');
   assert.equal(result.stderr, '');
+}
+
+let realFixtureIndex = 0;
+function createRealFixture(label) {
+  const root = join(workDir, `real-${realFixtureIndex++}-${label}`);
+  const debtDir = join(root, 'debt');
+  const flowDir = join(root, 'flow');
+  const transcriptPath = join(root, 'transcript.jsonl');
+  const cliRecordPath = join(root, 'cli-record.jsonl');
+  mkdirSync(flowDir, { recursive: true });
+  writeFileSync(transcriptPath, '');
+  return { root, debtDir, flowDir, transcriptPath, cliRecordPath };
+}
+
+function runRealDelegate(payload, fixture, env = {}) {
+  const result = runHook(JSON.stringify({
+    cwd: workDir,
+    transcript_path: fixture.transcriptPath,
+    ...payload,
+  }), {
+    KB_CLI_PATH: realDelegateCliPath,
+    KB_DEBT_DIR: fixture.debtDir,
+    KB_FLOW_DIR: fixture.flowDir,
+    FAKE_CLI_RECORD_PATH: fixture.cliRecordPath,
+    ...env,
+  });
+  assert.equal(result.status, 0);
+  assert.equal(result.stderr, '');
+  return result;
+}
+
+function readCliRecords(fixture) {
+  if (!existsSync(fixture.cliRecordPath)) return [];
+  return readFileSync(fixture.cliRecordPath, 'utf8')
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
 }
 
 let recordIndex = 0;
@@ -305,4 +400,215 @@ test('Stop 强制 emit，非 Stop 完整保留 ambient emit', () => {
     KB_DEBT_EMIT: 'ambient',
   });
   assert.equal(ambient.record.env.debtEmit, 'ambient');
+});
+
+test('真实 delegate 的 SessionStart 输出完整 bootstrap、menu-only 并在 CLI 双失败时留白', () => {
+  const payload = {
+    hook_event_name: 'SessionStart',
+    session_id: 'codex-bootstrap',
+    cwd: workDir,
+  };
+  const baseEnv = { KB_CLI_PATH: realDelegateCliPath };
+
+  const full = runHook(JSON.stringify(payload), baseEnv);
+  assert.equal(full.status, 0);
+  assert.equal(full.stderr, '');
+  const fullOutput = JSON.parse(full.stdout);
+  assert.equal(fullOutput.hookSpecificOutput.hookEventName, 'SessionStart');
+  assert.match(fullOutput.hookSpecificOutput.additionalContext, /^<x-kb cmd="hook" kind="bootstrap" v="1">/);
+  assert.match(fullOutput.hookSpecificOutput.additionalContext, /CLI 当前权威协议/);
+  assert.match(fullOutput.hookSpecificOutput.additionalContext, /write-plan/);
+
+  const menuOnly = runHook(JSON.stringify(payload), {
+    ...baseEnv,
+    FAKE_CORE_FAIL: '1',
+  });
+  assert.equal(menuOnly.status, 0);
+  assert.equal(menuOnly.stderr, '');
+  const menuOutput = JSON.parse(menuOnly.stdout);
+  assert.match(menuOutput.hookSpecificOutput.additionalContext, /^<x-kb cmd="hook" kind="menu" v="1">/);
+  assert.match(menuOutput.hookSpecificOutput.additionalContext, /skills get core/);
+
+  const unavailable = runHook(JSON.stringify(payload), {
+    ...baseEnv,
+    FAKE_CORE_FAIL: '1',
+    FAKE_SCENARIOS_FAIL: '1',
+  });
+  assertSilentSuccess(unavailable);
+
+  const missingCli = runHook(JSON.stringify(payload), {
+    KB_CLI_PATH: join(workDir, 'missing-real-cli.mjs'),
+  });
+  assertSilentSuccess(missingCli);
+});
+
+test('真实 delegate 的 PreToolUse 按 flow 优先级阻断且债务状态按原始 Codex session 隔离', () => {
+  const cases = [
+    {
+      name: 'default',
+      originalSession: 'codex-default',
+      expectedFlow: 'default',
+      env: {},
+    },
+    {
+      name: 'explicit',
+      originalSession: 'codex-explicit',
+      expectedFlow: 'explicit-flow',
+      env: {
+        KB_FLOW_SESSION: 'explicit-flow',
+        CLAUDE_CODE_SESSION_ID: 'claude-flow',
+      },
+    },
+    {
+      name: 'claude',
+      originalSession: 'codex-claude',
+      expectedFlow: 'claude-flow',
+      env: { CLAUDE_CODE_SESSION_ID: 'claude-flow' },
+    },
+  ];
+
+  for (const item of cases) {
+    const fixture = createRealFixture(`pretool-${item.name}`);
+    const result = runRealDelegate({
+      hook_event_name: 'PreToolUse',
+      session_id: item.originalSession,
+      tool_name: 'Bash',
+      tool_input: { command: 'x-kb flow next --on main' },
+    }, fixture, {
+      FAKE_ATTENTION_MODE: 'gate',
+      FAKE_EXPECT_FLOW_SESSION: item.expectedFlow,
+      ...item.env,
+    });
+    const output = JSON.parse(result.stdout);
+    assert.equal(output.hookSpecificOutput.hookEventName, 'PreToolUse');
+    assert.equal(output.hookSpecificOutput.permissionDecision, 'deny');
+    assert.match(output.hookSpecificOutput.permissionDecisionReason, /health-check/);
+
+    const attention = readCliRecords(fixture).find((record) => record.command === 'attention');
+    assert.equal(attention.flowSession, item.expectedFlow, `${item.name} 应把 flow key 传给真实 delegate`);
+    assert.equal(
+      attention.debtState,
+      join(fixture.debtDir, `${item.originalSession}.json`),
+      `${item.name} 的债务状态应按原始 Codex session 隔离`,
+    );
+  }
+});
+
+test('真实 delegate 的 PreToolUse 对已过闸和无关工具静默放行', () => {
+  const approvedFixture = createRealFixture('pretool-approved');
+  const approved = runRealDelegate({
+    hook_event_name: 'PreToolUse',
+    session_id: 'codex-approved',
+    tool_name: 'Bash',
+    tool_input: { command: 'x-kb flow next --on main' },
+  }, approvedFixture, {
+    FAKE_ATTENTION_MODE: 'approved',
+    FAKE_EXPECT_FLOW_SESSION: 'approved-flow',
+    KB_FLOW_SESSION: 'approved-flow',
+  });
+  assertSilentSuccess(approved);
+
+  for (const [label, payload] of [
+    ['unrelated-command', {
+      hook_event_name: 'PreToolUse',
+      session_id: 'codex-unrelated-command',
+      tool_name: 'Bash',
+      tool_input: { command: 'x-kb flow status --on main' },
+    }],
+    ['unrelated-tool', {
+      hook_event_name: 'PreToolUse',
+      session_id: 'codex-unrelated-tool',
+      tool_name: 'Read',
+      tool_input: { command: 'x-kb flow next --on main' },
+    }],
+  ]) {
+    const fixture = createRealFixture(`pretool-${label}`);
+    const result = runRealDelegate(payload, fixture, {
+      FAKE_ATTENTION_MODE: 'gate',
+      FAKE_EXPECT_FLOW_SESSION: 'default',
+    });
+    assertSilentSuccess(result);
+    assert.deepEqual(readCliRecords(fixture), [], `${label} 不应调用 attention`);
+  }
+});
+
+test('真实 delegate 的 Stop 在无债务和无停滞时静默但推进原始 session 状态', () => {
+  const fixture = createRealFixture('stop-quiet');
+  const result = runRealDelegate({
+    hook_event_name: 'Stop',
+    session_id: 'codex-quiet',
+  }, fixture, {
+    KB_FLOW_SESSION: 'quiet-flow',
+  });
+  assertSilentSuccess(result);
+
+  const originalState = join(fixture.debtDir, 'codex-quiet.json');
+  assert.equal(existsSync(originalState), true);
+  assert.equal(JSON.parse(readFileSync(originalState, 'utf8')).tick, 1);
+  assert.equal(existsSync(join(fixture.debtDir, 'quiet-flow.json')), false);
+});
+
+test('真实 delegate 的 Stop 路由债提醒转换为 Codex block 且状态仍按原始 session 隔离', () => {
+  const fixture = createRealFixture('stop-staleness');
+  const flowSession = 'staleness-flow';
+  writeFileSync(join(fixture.flowDir, `${flowSession}.sync`), 'sync');
+  const payload = {
+    hook_event_name: 'Stop',
+    session_id: 'codex-staleness',
+  };
+  const env = {
+    KB_FLOW_SESSION: flowSession,
+    KB_FLOW_NUDGE: '0',
+    KB_DEBT_THRESHOLDS: '100,200',
+  };
+
+  assertSilentSuccess(runRealDelegate(payload, fixture, env));
+  appendFileSync(fixture.transcriptPath, `${JSON.stringify({
+    type: 'user',
+    message: { role: 'user', content: [{ type: 'text', text: 'x'.repeat(300) }] },
+  })}\n`);
+  const reminder = runRealDelegate(payload, fixture, env);
+  const output = JSON.parse(reminder.stdout);
+  assert.equal(output.decision, 'block');
+  assert.match(output.reason, /^<x-kb cmd="hook" kind="staleness" v="1">/);
+  assert.match(output.reason, /kb-routing/);
+
+  assert.equal(existsSync(join(fixture.debtDir, 'codex-staleness.json')), true);
+  assert.equal(existsSync(join(fixture.debtDir, `${flowSession}.json`)), false);
+});
+
+test('真实 delegate 的 Stop 停滞只阻断一次，continuation 不推进状态', () => {
+  const fixture = createRealFixture('stop-nudge');
+  const flowSession = 'nudge-flow';
+  const instanceDir = join(fixture.flowDir, flowSession);
+  mkdirSync(instanceDir, { recursive: true });
+  writeFileSync(join(instanceDir, 'main.json'), JSON.stringify({ chain: [] }));
+  const payload = {
+    hook_event_name: 'Stop',
+    session_id: 'codex-nudge',
+  };
+  const env = {
+    KB_FLOW_SESSION: flowSession,
+    KB_DEBT_THRESHOLDS: '999999,1999999',
+  };
+
+  assertSilentSuccess(runRealDelegate(payload, fixture, env));
+  assertSilentSuccess(runRealDelegate(payload, fixture, env));
+  const stalled = runRealDelegate(payload, fixture, env);
+  const output = JSON.parse(stalled.stdout);
+  assert.equal(output.decision, 'block');
+  assert.match(output.reason, /^<x-kb cmd="hook" kind="nudge" v="1">/);
+  assert.match(output.reason, /main/);
+
+  const statePath = join(fixture.debtDir, 'codex-nudge.json');
+  const beforeContinuation = readFileSync(statePath, 'utf8');
+  const continuation = runRealDelegate({
+    ...payload,
+    stop_hook_active: true,
+  }, fixture, env);
+  assertSilentSuccess(continuation);
+  assert.equal(readFileSync(statePath, 'utf8'), beforeContinuation);
+
+  assertSilentSuccess(runRealDelegate(payload, fixture, env));
+  assert.equal(JSON.parse(readFileSync(statePath, 'utf8')).tick, 4);
 });
