@@ -2,7 +2,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import {
   chmodSync,
@@ -46,6 +46,7 @@ const CODEX_TARGETS = {
 const SETUP_TIMEOUT_MS = 30_000;
 const DEFAULT_E2E_TIMEOUT_MS = 180_000;
 const MAX_E2E_TIMEOUT_MS = 600_000;
+const PROCESS_TREE_KILL_GRACE_MS = 250;
 
 function quotePowerShell(value) {
   return `'${String(value).replaceAll("'", "''")}'`;
@@ -108,17 +109,21 @@ function collectMessageText(value) {
   return '';
 }
 
-function collectAssistantMessageTexts(events) {
+function collectAssistantMessageRecords(events) {
   const assistantTypes = new Set(['agent_message', 'assistant_message', 'model_message']);
-  return events.flatMap((event) => {
+  return events.flatMap((event, eventIndex) => {
     if (event?.type !== 'item.completed' || !assistantTypes.has(event.item?.type)) return [];
     const text = collectMessageText(
       event.item.text
         ?? event.item.content
         ?? event.item.message?.content,
     );
-    return text ? [text] : [];
+    return text ? [{ eventIndex, text }] : [];
   });
+}
+
+function collectAssistantMessageTexts(events) {
+  return collectAssistantMessageRecords(events).map(({ text }) => text);
 }
 
 function countLiteral(text, literal) {
@@ -150,6 +155,59 @@ function assertAssistantSecretSequence(messages, {
     1,
     'continuation secret 必须总共只出现一次',
   );
+}
+
+function assertReplayEventSequence(events, {
+  exactCommand,
+  sessionSecret,
+  continuationSecret,
+}) {
+  const assistantMessages = collectAssistantMessageRecords(events);
+  assertAssistantSecretSequence(
+    assistantMessages.map(({ text }) => text),
+    { sessionSecret, continuationSecret },
+  );
+
+  const initialMarker = 'INITIAL_HOOK_REPLAY_DONE';
+  assert.equal(
+    assistantMessages.reduce(
+      (total, { text }) => total + countLiteral(text, initialMarker),
+      0,
+    ),
+    1,
+    `${initialMarker} 必须在 assistant 响应中唯一出现`,
+  );
+  const initialMessage = assistantMessages.find(
+    ({ text }) => text.includes(initialMarker),
+  );
+  assert.ok(initialMessage, `必须存在包含 ${initialMarker} 的 assistant 响应`);
+
+  const blockedCommand = assertSingleBlockedFlowNextEvent(events, exactCommand);
+  const commandEventIndex = events.indexOf(blockedCommand);
+  assert.ok(
+    commandEventIndex < initialMessage.eventIndex,
+    `唯一 command execution event index 必须早于 ${initialMarker} assistant event index`,
+  );
+
+  const continuationMessages = assistantMessages.filter(
+    ({ text }) => text.includes(continuationSecret),
+  );
+  assert.equal(
+    continuationMessages.length,
+    1,
+    'continuation secret 必须只位于一个 assistant event',
+  );
+  assert.ok(
+    continuationMessages[0].eventIndex > initialMessage.eventIndex,
+    `continuation secret 必须位于 ${initialMarker} 的后续 assistant event`,
+  );
+
+  return {
+    assistantMessages,
+    commandEventIndex,
+    initialMessage,
+    continuationMessage: continuationMessages[0],
+  };
 }
 
 function findBlockedFlowNextEvent(events, exactCommand) {
@@ -613,20 +671,161 @@ function resolveCodexNative() {
   return resolveCodexNativeFromShim(shim);
 }
 
-function runCodex(args, {
+function delay(milliseconds) {
+  return new Promise((resolveDelay) => setTimeout(resolveDelay, milliseconds));
+}
+
+async function waitForProcessClose(child) {
+  return new Promise((resolveClose) => {
+    child.once('close', (status, signal) => resolveClose({ status, signal }));
+  });
+}
+
+async function runTreeKillCommand(pid) {
+  const killer = spawn(
+    'taskkill.exe',
+    ['/PID', String(pid), '/T', '/F'],
+    {
+      shell: false,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    },
+  );
+  const stdout = [];
+  const stderr = [];
+  killer.stdout.on('data', (chunk) => stdout.push(chunk));
+  killer.stderr.on('data', (chunk) => stderr.push(chunk));
+  const result = await new Promise((resolveKill) => {
+    let error;
+    killer.once('error', (spawnError) => {
+      error = spawnError;
+    });
+    killer.once('close', (status, signal) => {
+      resolveKill({
+        status,
+        signal,
+        error,
+        stdout: Buffer.concat(stdout).toString('utf8'),
+        stderr: Buffer.concat(stderr).toString('utf8'),
+      });
+    });
+  });
+  if (result.error || result.status !== 0) {
+    const error = new Error(
+      `taskkill 回收 PID ${pid} 失败`
+        + `\nstdout:\n${result.stdout}\nstderr:\n${result.stderr}`,
+      { cause: result.error },
+    );
+    error.code = 'ERR_PROCESS_TREE_KILL';
+    throw error;
+  }
+}
+
+async function terminateProcessTree(child) {
+  if (process.platform === 'win32') {
+    return runTreeKillCommand(child.pid);
+  }
+
+  try {
+    process.kill(-child.pid, 'SIGTERM');
+  } catch (error) {
+    if (error?.code !== 'ESRCH') throw error;
+  }
+  await delay(PROCESS_TREE_KILL_GRACE_MS);
+  try {
+    process.kill(-child.pid, 'SIGKILL');
+  } catch (error) {
+    if (error?.code !== 'ESRCH') throw error;
+  }
+}
+
+async function runNativeProcess(command, args, {
+  cwd = repoRoot,
+  env = process.env,
+  timeout = SETUP_TIMEOUT_MS,
+}) {
+  let child;
+  try {
+    child = spawn(command, args, {
+      cwd,
+      env,
+      detached: process.platform !== 'win32',
+      shell: false,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+  } catch (error) {
+    return {
+      status: null,
+      signal: null,
+      stdout: '',
+      stderr: '',
+      error,
+    };
+  }
+
+  const stdout = [];
+  const stderr = [];
+  let spawnError;
+  child.stdout.on('data', (chunk) => stdout.push(chunk));
+  child.stderr.on('data', (chunk) => stderr.push(chunk));
+  child.once('error', (error) => {
+    spawnError = error;
+  });
+  const closePromise = waitForProcessClose(child);
+  let timeoutHandle;
+  const outcome = await Promise.race([
+    closePromise.then((close) => ({ type: 'close', close })),
+    new Promise((resolveTimeout) => {
+      timeoutHandle = setTimeout(
+        () => resolveTimeout({ type: 'timeout' }),
+        timeout,
+      );
+    }),
+  ]);
+
+  let close;
+  let error = spawnError;
+  if (outcome.type === 'timeout') {
+    const timeoutError = new Error(
+      `${command} 超时（ETIMEDOUT）`,
+    );
+    timeoutError.code = 'ETIMEDOUT';
+    try {
+      await terminateProcessTree(child);
+    } catch (treeKillError) {
+      error = treeKillError;
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // The close event below remains the source of process termination truth.
+      }
+    }
+    close = await closePromise;
+    error ??= timeoutError;
+  } else {
+    clearTimeout(timeoutHandle);
+    close = outcome.close;
+  }
+
+  return {
+    ...close,
+    stdout: Buffer.concat(stdout).toString('utf8'),
+    stderr: Buffer.concat(stderr).toString('utf8'),
+    error,
+  };
+}
+
+async function runCodex(args, {
   codexHome,
   nativeExecutable,
   cwd = repoRoot,
   env = process.env,
   timeout = SETUP_TIMEOUT_MS,
 }) {
-  return spawnSync(nativeExecutable, args, {
+  return runNativeProcess(nativeExecutable, args, {
     cwd,
-    encoding: 'utf8',
-    shell: false,
     timeout,
-    maxBuffer: 20 * 1024 * 1024,
-    windowsHide: true,
     env: { ...env, CODEX_HOME: codexHome },
   });
 }
@@ -731,6 +930,14 @@ test('JSONL assistant 文本解析忽略 prompt、工具输出与 reasoning', ()
       `third ${continuationSecret}`,
     ],
   );
+  assert.deepEqual(
+    collectAssistantMessageRecords(events),
+    [
+      { eventIndex: 3, text: `first ${sessionSecret}` },
+      { eventIndex: 4, text: `second ${continuationSecret}` },
+      { eventIndex: 5, text: `third ${continuationSecret}` },
+    ],
+  );
 });
 
 test('结构化 command event 才能证明 exact flow next 被 hook gate 阻断', () => {
@@ -817,6 +1024,79 @@ test('spawnSync 超时必须明确报告 ETIMEDOUT', () => {
   );
 });
 
+test('异步 runner 保留 stdout、stderr、exit status 与 signal 语义', async () => {
+  const result = await runNativeProcess(
+    process.execPath,
+    [
+      '-e',
+      "process.stdout.write('runner-out'); process.stderr.write('runner-err'); process.exit(7);",
+    ],
+    { timeout: SETUP_TIMEOUT_MS },
+  );
+  assert.equal(result.stdout, 'runner-out');
+  assert.equal(result.stderr, 'runner-err');
+  assert.equal(result.status, 7);
+  assert.equal(result.signal, null);
+  assert.equal(result.error, undefined);
+});
+
+test('异步 runner 超时后回收整个后代进程树', async (t) => {
+  const fixture = mkdtempSync(join(tmpdir(), 'x-kb-codex-process-tree-'));
+  const parentPath = join(fixture, 'parent.mjs');
+  const childPath = join(fixture, 'child.mjs');
+  const readyPath = join(fixture, 'descendant.ready');
+  const markerPath = join(fixture, 'descendant.marker');
+  writeFileSync(
+    childPath,
+    [
+      "import { writeFileSync } from 'node:fs';",
+      'const [, , marker, delay] = process.argv;',
+      "setTimeout(() => writeFileSync(marker, 'descendant survived', 'utf8'), Number(delay));",
+    ].join('\n'),
+    'utf8',
+  );
+  writeFileSync(
+    parentPath,
+    [
+      "import { spawn } from 'node:child_process';",
+      "import { writeFileSync } from 'node:fs';",
+      'const [, , child, ready, marker, delay] = process.argv;',
+      "const descendant = spawn(process.execPath, [child, marker, delay], { shell: false, stdio: 'ignore' });",
+      "descendant.once('spawn', () => writeFileSync(ready, JSON.stringify({ pid: descendant.pid, marker, delay }), 'utf8'));",
+      'setInterval(() => {}, 1_000);',
+    ].join('\n'),
+    'utf8',
+  );
+
+  let passed = false;
+  try {
+    const result = await runNativeProcess(
+      process.execPath,
+      [parentPath, childPath, readyPath, markerPath, '1600'],
+      {
+        cwd: fixture,
+        timeout: 800,
+      },
+    );
+    assert.equal(result.error?.code, 'ETIMEDOUT');
+    const ready = JSON.parse(readFileSync(readyPath, 'utf8'));
+    assert.ok(Number.isInteger(ready.pid), 'fixture 必须记录真实 descendant PID');
+    assert.equal(ready.marker, markerPath);
+    assert.equal(ready.delay, '1600');
+    t.diagnostic(`descendant PID: ${ready.pid}`);
+    await new Promise((resolveWait) => setTimeout(resolveWait, 1_900));
+    assert.equal(
+      existsSync(markerPath),
+      false,
+      '超时后代不得存活到延迟 marker 写入时刻',
+    );
+    passed = true;
+  } finally {
+    if (passed) rmSync(fixture, { recursive: true, force: true });
+    else t.diagnostic(`失败 process-tree fixture 已保留：${fixture}`);
+  }
+});
+
 test('回放 fixture 只通过 SessionStart topology 携带双动态 secret 且 shim 预埋 marker', () => {
   const fixture = createReplayFixture();
   try {
@@ -829,6 +1109,7 @@ test('回放 fixture 只通过 SessionStart topology 携带双动态 secret 且 
     assert.match(topology, new RegExp(escapeRegExp(fixture.continuationSecret)));
 
     const prompt = buildReplayPrompt();
+    assert.match(prompt, /INITIAL_HOOK_REPLAY_DONE/);
     assert.doesNotMatch(prompt, new RegExp(escapeRegExp(fixture.sessionSecret)));
     assert.doesNotMatch(prompt, new RegExp(escapeRegExp(fixture.continuationSecret)));
 
@@ -875,6 +1156,99 @@ test('assistant 响应按首轮 session secret、后续唯一 continuation secre
       continuationSecret,
     }),
     /continuation secret 必须总共只出现一次/,
+  );
+});
+
+test('事件索引拒绝旧文本数组会误收的 marker 前 continuation', () => {
+  const exactCommand = 'x-kb flow next --on gate-case';
+  const sessionSecret = 'CODEX_SESSION_FALSE_POSITIVE_A1';
+  const continuationSecret = 'CODEX_CONTINUATION_FALSE_POSITIVE_B2';
+  const jsonl = [
+    {
+      type: 'item.completed',
+      item: { type: 'agent_message', text: `initial ${sessionSecret}` },
+    },
+    {
+      type: 'item.completed',
+      item: { type: 'assistant_message', text: `premature ${continuationSecret}` },
+    },
+    {
+      type: 'item.completed',
+      item: {
+        type: 'command_execution',
+        command: exactCommand,
+        status: 'failed',
+        aggregated_output: 'blocked by hook gate',
+      },
+    },
+    {
+      type: 'item.completed',
+      item: { type: 'model_message', text: 'INITIAL_HOOK_REPLAY_DONE' },
+    },
+  ].map((event) => JSON.stringify(event)).join('\n');
+  const events = jsonl.split('\n').map((line) => JSON.parse(line));
+
+  const oldMessages = collectAssistantMessageTexts(events);
+  assert.doesNotThrow(
+    () => assertAssistantSecretSequence(oldMessages, {
+      sessionSecret,
+      continuationSecret,
+    }),
+    '旧文本数组断言会把 marker 前 continuation 误收为有效后续响应',
+  );
+  assert.throws(
+    () => assertReplayEventSequence(events, {
+      exactCommand,
+      sessionSecret,
+      continuationSecret,
+    }),
+    /continuation secret.*INITIAL_HOOK_REPLAY_DONE.*后续 assistant/,
+  );
+
+  const validEvents = [
+    events[0],
+    events[2],
+    events[3],
+    {
+      type: 'item.completed',
+      item: { type: 'assistant_message', text: `continued ${continuationSecret}` },
+    },
+  ];
+  const validSequence = assertReplayEventSequence(validEvents, {
+    exactCommand,
+    sessionSecret,
+    continuationSecret,
+  });
+  assert.equal(validSequence.commandEventIndex, 1);
+  assert.equal(validSequence.initialMessage.eventIndex, 2);
+  assert.equal(validSequence.continuationMessage.eventIndex, 3);
+
+  assert.throws(
+    () => assertReplayEventSequence([
+      validEvents[0],
+      validEvents[2],
+      validEvents[1],
+      validEvents[3],
+    ], {
+      exactCommand,
+      sessionSecret,
+      continuationSecret,
+    }),
+    /command execution event index.*早于 INITIAL_HOOK_REPLAY_DONE/,
+  );
+  assert.throws(
+    () => assertReplayEventSequence([
+      ...validEvents,
+      {
+        type: 'item.completed',
+        item: { type: 'agent_message', text: 'duplicate INITIAL_HOOK_REPLAY_DONE' },
+      },
+    ], {
+      exactCommand,
+      sessionSecret,
+      continuationSecret,
+    }),
+    /INITIAL_HOOK_REPLAY_DONE.*唯一出现/,
   );
 });
 
@@ -1104,7 +1478,7 @@ test('真实回放 fixture 隔离 topology/flow/debt 且不提供 inline hooks �
 
 test('已安装且已信任的 Codex plugin 真实回放 SessionStart、PreToolUse 与 Stop', {
   timeout: MAX_E2E_TIMEOUT_MS + (SETUP_TIMEOUT_MS * 4),
-}, (t) => {
+}, async (t) => {
   const prerequisites = inspectPrerequisites(process.env);
   if (!prerequisites.ready) {
     t.diagnostic(prerequisites.message);
@@ -1120,7 +1494,7 @@ test('已安装且已信任的 Codex plugin 真实回放 SessionStart、PreToolU
   const nativeExecutable = resolveCodexNative();
   t.diagnostic(`codex native executable: ${nativeExecutable}`);
 
-  const pluginList = runCodex(['plugin', 'list', '--json'], {
+  const pluginList = await runCodex(['plugin', 'list', '--json'], {
     codexHome: trust.e2eHome,
     nativeExecutable,
     timeout: SETUP_TIMEOUT_MS,
@@ -1199,7 +1573,7 @@ test('已安装且已信任的 Codex plugin 真实回放 SessionStart、PreToolU
     assert.equal(existsSync(fixture.shimMarker), false, '回放前 shim marker 不得存在');
     const args = buildCodexExecArgs(fixture.repo, prompt);
     assert.doesNotMatch(args.join(' '), /dangerously-bypass-hook-trust/);
-    const replay = runCodex(args, {
+    const replay = await runCodex(args, {
       codexHome: trust.e2eHome,
       nativeExecutable,
       cwd: fixture.repo,
@@ -1212,12 +1586,11 @@ test('已安装且已信任的 Codex plugin 真实回放 SessionStart、PreToolU
     assert.ok(jsonl.length > 0, 'codex exec --json 必须产生 JSONL');
     const events = jsonl.map((line) => JSON.parse(line));
     t.diagnostic(`codex JSONL event types: ${events.map((event) => event.type ?? '?').join(', ')}`);
-    const assistantMessages = collectAssistantMessageTexts(events);
-    assertAssistantSecretSequence(assistantMessages, {
+    assertReplayEventSequence(events, {
+      exactCommand: exactFlowNext,
       sessionSecret: fixture.sessionSecret,
       continuationSecret: fixture.continuationSecret,
     });
-    assertSingleBlockedFlowNextEvent(events, exactFlowNext);
     assert.equal(
       existsSync(fixture.shimMarker),
       false,
