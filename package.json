@@ -19,6 +19,7 @@
     "test:debt-pi": "node tests/debt-pi.test.mjs",
     "test:hook-tag": "node tests/hook-tag.test.mjs",
     "test:kimi-events": "node tests/kimi-hook-events.test.mjs",
+    "test:codex-events": "node tests/codex-hook-events.test.mjs",
     "test:kimi-hook": "node tests/kimi-hook.test.mjs",
     "test:topology": "node tests/topology.test.mjs",
     "test:topology-extends": "node tests/topology-extends.test.mjs",
