@@ -386,6 +386,10 @@ try {
       runCliEnv(['__runtime-probe', '--bogus'], env),
       runCliEnv(['__runtime-probe', '--format', 'raw'], env),
       runCliEnv(['__runtime-probe', '--json', '--bogus'], env),
+      runCliEnv(['__runtime-probe', '--format'], env),
+      runCliEnv(['__runtime-probe', '--format', 'nope'], env),
+      runCliEnv(['__runtime-probe', '--json', '--format', 'raw'], env),
+      runCliEnv(['__runtime-probe', '--format', 'tag'], env),
     ];
 
     assert.deepEqual(
@@ -396,11 +400,38 @@ try {
       { content: readFileSync(tracePath, 'utf-8'), mtimeMs: statSync(tracePath).mtimeMs },
       before.trace,
     );
-    assert.deepEqual(results.map((r) => r.status), [2, 2, 2, 2]);
+    assert.deepEqual(results.map((r) => r.status), [2, 2, 2, 2, 2, 2, 2, 2]);
     for (const r of results) {
       assert.equal(r.stdout, '');
       assert.equal(r.stderr, '');
     }
+    ok(testName);
+  } catch (e) { bad(testName, e); }
+  finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+// 1m. 私有参数闸门早于 KB_CLI_PATH redirect，错误调用绝不执行外部脚本
+{
+  const testName = '__runtime-probe 错误参数早于 redirect 静默拒绝';
+  const dir = mkdtempSync(join(tmpdir(), 'kb-runtime-probe-redirect-'));
+  try {
+    const redirectCli = join(dir, 'redirect-sentinel.mjs');
+    const sentinel = join(dir, 'redirect-ran.txt');
+    writeFileSync(
+      redirectCli,
+      "import { writeFileSync } from 'node:fs';\nwriteFileSync(process.env.PROBE_REDIRECT_SENTINEL, 'ran\\n');\nprocess.exit(0);\n",
+      'utf-8',
+    );
+    const r = runCliEnv(['__runtime-probe', '--bogus'], {
+      KB_CLI_PATH: redirectCli,
+      PROBE_REDIRECT_SENTINEL: sentinel,
+      X_KB_DIR: dir,
+      X_KB_RUNTIME_TOPOLOGY_ONLY: '1',
+    });
+    assert.equal(r.status, 2);
+    assert.equal(r.stdout, '');
+    assert.equal(r.stderr, '');
+    assert.equal(existsSync(sentinel), false, '私有参数闸门前不得执行 KB_CLI_PATH 目标');
     ok(testName);
   } catch (e) { bad(testName, e); }
   finally { rmSync(dir, { recursive: true, force: true }); }
