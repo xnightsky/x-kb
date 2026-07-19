@@ -41,6 +41,8 @@ import { writeTopologySafely } from '../cli/lib/kb-topology-write.mjs';
 export const XKB_HOME = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 const KNOWN_HOSTS = ['claude', 'pi', 'kimi', 'codex'];
+const CODEX_INSTALL_SUCCESS = '✓ Codex plugin 已安装。下一步：在 Codex 中运行 /hooks，审查并信任 kb hooks；随后新开线程验证 SessionStart bootstrap。';
+const CODEX_UNINSTALL_SUCCESS = '✓ Codex plugin 已卸载。已加载的 hooks 将在新开线程或重新加载 Codex 后消失。';
 const WINDOWS_ARGV_ENV = '_X_KB_SETUP_EXTENSION_ARGV';
 const WINDOWS_BRIDGE_SCRIPT = [
   "$ProgressPreference = 'SilentlyContinue'",
@@ -1018,6 +1020,7 @@ export function parseArgs(argv) {
  *     enablement 仍由各自 worktree 的 `.claude/settings.json` 控制；若消费仓 gitignore 了 `.claude/*.json`，
  *     各 worktree 需各自补 `enabledPlugins`，或取消 gitignore 并提交一份 `.claude/settings.json`。
  *   - pi 无 worktree 传播 → 逐 worktree `-l` 装。
+ *   - codex 是用户级 plugin → 只在主 checkout 语义区装一次。
  *   - 每个 worktree 各建/校验自己的 topology。
  *
  * 注意：不要与 `--refresh` 同用。`claude plugin disable kb@x-kb` 会按插件 ID 禁用，不区分 scope，
@@ -1038,14 +1041,16 @@ function runBroadcast(opts, targetRepo, hosts) {
   console.log(`x-kb setup:extension（broadcast·逐 worktree 铺开）${opts.dryRun ? '（dry-run，不落地）' : ''}`);
   console.log(`  x-kb 安装根 : ${XKB_HOME}`);
   console.log(`  主 checkout : ${mainWt?.path ?? '（未定位）'}`);
-  console.log(`  worktree    : ${worktrees.length} 个（claude install 记录传播全 worktree；每 worktree 补 enablement 开关）`);
+  console.log(`  worktree    : ${worktrees.length} 个（claude install 记录传播全 worktree；codex 用户级只装一次；每 worktree 补 enablement 开关）`);
   console.log(`  宿主        : ${hosts.map((h) => `${h.host}${h.present ? '✓' : '✗'}`).join('  ') || '（none）'}`);
   console.log('');
 
   for (const wt of worktrees) {
     console.log(`── ${wt.isMain ? '主 checkout' : 'worktree'}：${wt.path} ──`);
-    // 非主 worktree 去掉 claude（从主 checkout 自动传播）与 kimi（per-user 全局·装一次即覆盖所有 worktree）。
-    const wtHosts = wt.isMain ? hosts : hosts.filter((h) => h.host !== 'claude' && h.host !== 'kimi');
+    // 非主 worktree 去掉 claude（从主 checkout 自动传播）、kimi/codex（per-user 全局·装一次即覆盖所有 worktree）。
+    const wtHosts = wt.isMain
+      ? hosts
+      : hosts.filter((h) => h.host !== 'claude' && h.host !== 'kimi' && h.host !== 'codex');
     const topoDest = resolveTopologyTarget(wt.path, process.env.X_KB_DIR);
     const steps = buildPlan({
       xkbHome: XKB_HOME,
@@ -1066,7 +1071,8 @@ function runBroadcast(opts, targetRepo, hosts) {
 
   if (opts.dryRun) console.log('✓ broadcast dry-run 完成：以上为将执行的计划，未改动任何文件或宿主。');
   else {
-    console.log('✓ broadcast 完成：claude install 在主 checkout（记录传播全 worktree）+ 每 worktree 已补 enablement 开关；pi 逐 worktree；每 worktree topology 就绪。');
+    if (hosts.some((h) => h.host === 'codex' && h.present)) console.log(CODEX_INSTALL_SUCCESS);
+    console.log('✓ broadcast 完成：claude install 在主 checkout（记录传播全 worktree）+ codex 用户级只装一次 + 每 worktree 已补 enablement 开关；pi 逐 worktree；每 worktree topology 就绪。');
     if (opts.refresh) {
       console.log('⚠ 注意：本次带 --refresh，执行过 claude plugin disable，会顺手关掉同一机器的 user-scope 兜底。');
       console.log('   若依赖 user-scope 兜底，请检查并重开。');
@@ -1076,7 +1082,7 @@ function runBroadcast(opts, targetRepo, hosts) {
 
 /**
  * `--uninstall --broadcast`：逐 worktree 卸载。
- * 每 worktree 移除 enablement（state-aware）；claude install 只主 checkout 卸一次；pi 逐 worktree。
+ * 每 worktree 移除 enablement（state-aware）；claude install 与 codex 用户级 plugin 只主 checkout 卸一次；pi 逐 worktree。
  * 不删 topology（保留 KB 数据）。
  *
  * @param {{dryRun:boolean}} opts
@@ -1093,11 +1099,12 @@ function runUninstallBroadcast(opts, targetRepo, hosts) {
   const wantClaude = hosts.some((h) => h.host === 'claude' && h.present);
   const wantPi = hosts.some((h) => h.host === 'pi' && h.present);
   const wantKimi = hosts.some((h) => h.host === 'kimi' && h.present);
+  const wantCodex = hosts.some((h) => h.host === 'codex' && h.present);
 
   console.log(`x-kb unsetup:extension（broadcast·逐 worktree 卸载）${opts.dryRun ? '（dry-run，不落地）' : ''}`);
   console.log(`  x-kb 安装根 : ${XKB_HOME}`);
   console.log(`  主 checkout : ${mainWt?.path ?? '（未定位）'}`);
-  console.log(`  worktree    : ${worktrees.length} 个（逐 worktree 移除 enablement；claude 卸 install 记录·pi 逐 worktree 卸）`);
+  console.log(`  worktree    : ${worktrees.length} 个（逐 worktree 移除 enablement；claude/codex 主 checkout 各卸一次·pi 逐 worktree 卸）`);
   console.log(`  宿主        : ${hosts.map((h) => `${h.host}${h.present ? '✓' : '✗'}`).join('  ') || '（none）'}`);
   console.log('');
 
@@ -1116,7 +1123,15 @@ function runUninstallBroadcast(opts, targetRepo, hosts) {
     console.log('');
   }
 
-  // 3. pi 逐 worktree 卸
+  // 3. codex 用户级 plugin 只在主 checkout 语义区卸一次
+  if (wantCodex && mainWt) {
+    console.log('── 主 checkout 卸 codex 用户级 plugin ──');
+    const steps = hostUninstallSteps('codex', XKB_HOME, mainWt.path, 'project');
+    if (!executePlan(steps, { dryRun: opts.dryRun })) { console.error('✗ codex uninstall 失败'); process.exit(1); }
+    console.log('');
+  }
+
+  // 4. pi 逐 worktree 卸
   if (wantPi) {
     for (const wt of worktrees) {
       console.log(`── ${wt.isMain ? '主 checkout' : 'worktree'} 卸 pi：${wt.path} ──`);
@@ -1126,7 +1141,7 @@ function runUninstallBroadcast(opts, targetRepo, hosts) {
     }
   }
 
-  // 4. kimi 全局注册只卸一次（per-user，无 worktree 概念）
+  // 5. kimi 全局注册只卸一次（per-user，无 worktree 概念）
   if (wantKimi) {
     console.log('── 卸 kimi（全局注册）──');
     const steps = [kimiUninstallStep({ kimiHome: resolveKimiHome() })];
@@ -1135,7 +1150,10 @@ function runUninstallBroadcast(opts, targetRepo, hosts) {
   }
 
   if (opts.dryRun) console.log('✓ uninstall broadcast dry-run 完成：以上为将卸载的计划，未改动任何文件或宿主。');
-  else console.log('✓ uninstall broadcast 完成：已逐 worktree 移除 enablement + 主 checkout 卸 claude install + pi 逐 worktree 卸（不删 topology）。');
+  else {
+    if (wantCodex) console.log(CODEX_UNINSTALL_SUCCESS);
+    console.log('✓ uninstall broadcast 完成：已逐 worktree 移除 enablement + 主 checkout 卸 claude install/codex 用户级 plugin + pi 逐 worktree 卸（不删 topology）。');
+  }
 }
 
 function main() {
@@ -1172,6 +1190,7 @@ function main() {
     console.log('');
 
     // 2. 宿主卸载（按 opts.host 过滤 present 宿主）
+    const uninstallingCodex = hosts.some((h) => h.host === 'codex' && h.present);
     for (const h of hosts) {
       if (!h.present) {
         console.log(`  ↷ 跳过 ${h.host}：本机未找到`);
@@ -1184,7 +1203,10 @@ function main() {
     }
 
     if (opts.dryRun) console.log('\n✓ dry-run 完成：以上为将卸载的计划，未改动任何文件或宿主。');
-    else console.log('\n✓ 已卸载 enablement + 宿主 install（不删 topology，KB 数据保留）。');
+    else {
+      if (uninstallingCodex) console.log(`\n${CODEX_UNINSTALL_SUCCESS}`);
+      console.log('\n✓ 已卸载 enablement + 宿主 install（不删 topology，KB 数据保留）。');
+    }
     return;
   }
 
@@ -1241,8 +1263,11 @@ function main() {
 
   if (opts.dryRun) console.log('✓ dry-run 完成：以上为将执行的计划，未改动任何文件或宿主。');
   else if (opts.dev) console.log('✓ dev 计划就绪：topology 已建；运行上面的会话级命令即用 dev 版 extension（会话内·不持久·不碰 marketplace，零全局污染）。');
-  else if (guardClaude && !effectiveHosts.some((h) => h.present)) console.log('✓ topology 已就绪；claude 项目级装被拦截（见上）。改指主 checkout 后用 broadcast 统一处理各 worktree 的 enablement，install 记录本身会传播全 worktree。');
-  else console.log('✓ 接入完成。新开一个宿主会话即可看到 SessionStart / context 注入的候选场景菜单。');
+  else {
+    if (effectiveHosts.some((h) => h.host === 'codex' && h.present)) console.log(CODEX_INSTALL_SUCCESS);
+    if (guardClaude && !effectiveHosts.some((h) => h.present)) console.log('✓ topology 已就绪；claude 项目级装被拦截（见上）。改指主 checkout 后用 broadcast 统一处理各 worktree 的 enablement，install 记录本身会传播全 worktree。');
+    else console.log('✓ 接入完成。新开一个宿主会话即可看到 SessionStart / context 注入的候选场景菜单。');
+  }
 }
 
 // 仅作为脚本直接运行时执行 main；被 import（测试）时只暴露纯函数。
