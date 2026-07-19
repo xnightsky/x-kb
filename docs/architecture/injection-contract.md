@@ -1,17 +1,48 @@
 ---
 title: 注入契约 —— 投递层「何事件注入何物」跨 adapter 校准
 date: 2026-07-13
+updated: 2026-07-19
 status: active
 ---
 
-> 本文固化 extension（投递层）的**注入契约**：注入分几类、两个 adapter（Claude Code hooks / pi extension）各用哪个事件承载哪一类、两边都必须守的不变量。
+> 本文固化 extension（投递层）的**注入契约**：注入分几类、三个已实现 adapter（Claude Code hooks / pi extension / Kimi Code hooks）各用哪个事件承载哪一类、所有 adapter 必须守的不变量；同时记录 Codex 已具备但 x-kb 尚未接入的宿主能力。
 > 投递层的定位见 [`skill-ai-cli-topology-boundary.md`](skill-ai-cli-topology-boundary.md)：**hooks 是架在 CLI 上的可选增强，把 CLI 输出送进对话，不依赖任何具体 skill**。本文是那句话的细则。
 
 ## 一句话
 
-投递层有**两个 adapter**——Claude Code 走**进程外子进程**（`hooks.json` 声明、stdout 出 JSON），pi 走**进程内 extension**（`pi.on(event, handler)`）。**事件面不同，但注入语义必须一致**。注入只有**四类 + 一个闸**；每个 adapter 各维护一张事件表，随各自宿主版本就地校准。
+投递层有**三个已实现 adapter**——Claude Code 走进程外 command hook，Pi 走进程内 extension，Kimi Code 走插件内进程外 command hook。Codex 宿主已经提供 lifecycle hooks、插件 hooks 和 `AGENTS.md`，但 x-kb 当前没有 Codex adapter。各宿主可以共享 `bootstrap / staleness / nudge / flow-gate` 这组**策略词汇**，不能据此宣称它们观察到相同事实、理解相同语义；宿主“能做”与 x-kb“已做”必须分栏记录。
 
 投递层曾有一条 **slash command 面**（用户敲 `/kb-*` 主动 pull 动作），已于 2026-07 全部移除，改为 CLI 动词直接调用（见下文[「已移除：slash command」](#已移除slash-command)）。本体讲注入（push）。
+
+## 适配的是宿主，不是模型名
+
+x-kb 对接的是 AI coding **宿主事件契约**：会话何时开始、何时提交 prompt、何时调用工具、何时压缩、何时结束回合，以及输出如何进入下一次模型请求。hook 属于宿主运行时，不属于“AI 语言”；模型差异不应复制成另一套事件 adapter。
+
+| 层 | 负责什么 | 变化时怎么处理 |
+| --- | --- | --- |
+| 策略词汇 | bootstrap、staleness、nudge、flow-gate | 可跨宿主共享名称和日志字段，不共享事实结论 |
+| 宿主原始事件 | 事件名、输入字段、注入角色、阻断方式、状态位置 | 每个宿主单独适配、逐版本真测 |
+| adapter 确定性派生 | 首次事件、路径变化、工具失败、flow 状态、体量和停滞 | 只用可复算谓词，记录缺失与覆盖盲区 |
+| 语义分类 | 目标变化、职责边界、知识需求、不确定性、结论和影响度 | 独立 classifier/规则/人工标注；概率输出，不属于 hook 契约 |
+| 模型策略 | 线索显式度、提醒措辞、阈值、是否采用 | 在同一 adapter 上分别标定 |
+
+因此“Codex 如何召回”首先是 Codex CLI/App 载体问题，不等同于某个 OpenAI 模型的能力判断；同理，Pi 可以挂不同 provider，事件面仍由 Pi 决定。
+
+### hook 能力硬边界
+
+```text
+宿主原始事件 → adapter 确定性派生 → 可选语义 classifier → policy → 宿主投递/阻断
+     hook             adapter              非 hook 真值          x-kb         hook
+```
+
+- `UserPromptSubmit` 只证明收到新文本，不证明目标或阶段改变。
+- 路径参数只证明访问或写入某路径，不证明跨越模块职责边界。
+- 工具失败只证明调用失败，不证明需要历史知识或外部调研。
+- `Stop` / `agent_end` 只证明一轮即将结束，不证明正在形成高价值结论。
+- resume、compact、model-select 只在宿主真实暴露时成立，也不自动等于注意力已衰减。
+- hook 可以调用规则或模型做语义分类，但判定来自 classifier，必须记录版本、置信度和误判；不能改名为“hook 已识别边界”。
+
+本仓当前三个 adapter 都没有目标变化、职责边界、不确定性或结论形成 classifier。它们实现的是一次性 bootstrap、确定性 flow-gate、体量债和 mtime 停滞判断。
 
 ## 注入的四类 + 一个闸（adapter 中立）
 
@@ -58,7 +89,7 @@ status: active
 | 资源 | `project_trust`* | 信任决策 | ✓ | — |
 | | `resources_discover`* | session_start 后 | ✓ **返回 skillPaths/promptPaths/themePaths** | 不注册：Pi 已自动发现 `~/.agents/skills`，重复返回 x-kb 路径只会去重 |
 | **上下文** | **`context`*** | **每次 LLM 调用前（组装上下文）** | ✓ **返回/改 messages ← 唯一注入口** | 首轮 bootstrap / menu 降级；后续 staleness |
-| provider | `before_provider_request`* | 发 provider 请求前 | ✓ 改 payload | — |
+| provider | `before_provider_request`* | 发 provider 请求前 | ✓ 改 payload（**含 system prompt**） | **未用**：三 adapter 里唯一能动态改系统提示词的口子；底层/风险高，**暂不启用**（其余 hook 只注会话上下文，不触系统提示） |
 | | `after_provider_response` | 收到响应后 | ✗ | — |
 | agent 循环 | `before_agent_start`* | loop 起步前 | ✓ | — |
 | | `agent_start` | loop 开始 | ✗ | — |
@@ -89,6 +120,40 @@ async emitContext(messages) {
 - 原地 `event.messages.push()` **已生效**（`event.messages` 别名 `currentMessages`、无返回时保留被改的引用；mock 测试亦守此）；本项目 **`push` + `return` 双保险**——push 满足现行行为与测试，`return { messages }` 兼顾官方 `ContextEventResult` 契约，不赌单一路径。
 - handler 抛错被 `emitContext` 吞掉（`emitError`），不破 agent loop。
 
+## Kimi Code adapter 事件表
+
+进程外 command hook（`extension/kimi/kb-kimi-hook.mjs`），由 `extension/kimi.plugin.json` 声明。Kimi 当前只有 `UserPromptSubmit`、`PreToolUse`、`Stop` 的返回值能影响主流程；其他生命周期事件只观察。本文不写死事件总数，避免随宿主新增事件产生无意义漂移。
+
+| Kimi 事件 | 宿主能力 | x-kb 当前用途 | 当前是否注入/阻断 |
+| --- | --- | --- | --- |
+| `SessionStart` | 只观察；hook stdout 不进入主流程 | 未注册 | 否 |
+| `UserPromptSubmit` | stdout 可追加到上下文，也可阻断 prompt | 依 `session_id` 状态守卫，把首回合事件收敛为每会话一次 `bootstrap` / `menu` | 首回合注入 |
+| `PreToolUse(Bash)` | 可 deny 工具调用并反馈原因 | flow-gate `deny` | 命中未过闸才阻断 |
+| `Stop` | 可阻止停止并让模型继续 | 未注册；没有 transcript/messages，暂不做 volume debt | 否 |
+| `PostCompact` 等观察事件 | 可更新外部状态，返回值不影响主流程 | 未注册 | 否 |
+
+Kimi 插件另有 `sessionStart.skill` 静态载体，可在会话开始加载一份 skill 文本，但它**只注入文本、不执行 CLI**。因此：
+
+- 若只需要稳定召回纪律，可用 `sessionStart.skill`；
+- x-kb 的动态 bootstrap 必须读取当前 core 与 scenarios，当前仍由首个 `UserPromptSubmit` command hook 执行；
+- “Kimi 的 `SessionStart` hook 不能动态注入”不能写成“Kimi 宿主没有会话开始载体”。
+
+## Codex 宿主能力（x-kb adapter 尚未实现）
+
+Codex 当前支持用户级/项目级 `hooks.json`、`config.toml` inline hooks，以及插件随包 hooks；项目级 hooks 只在可信项目中加载，非托管 hook 还需用户审阅并信任。以下是**可映射能力**，不是当前 x-kb 已交付行为：
+
+| 研究目标 | Codex 原始载体 | 载体能硬证明 | 不能推出 | x-kb 当前状态 |
+| --- | --- | --- | --- | --- |
+| 稳定召回纪律 | 全局、仓库及目录级 `AGENTS.md` / `AGENTS.override.md` | 指令进入持久规则层 | 模型一定采用 | 已有 CLI-only 指南；依赖模型遵从 |
+| 会话 bootstrap | `SessionStart(startup\|resume\|clear\|compact)` 的 model-visible additional context | thread/start source 到达 | 目标变化或记忆丢失 | adapter 未实现 |
+| 用户输入候选 | `UserPromptSubmit` | 新 prompt 文本到达 | 目标/阶段发生变化 | adapter 未实现 |
+| 工具前 gate | `PreToolUse` | 被覆盖的本地工具名与参数 | 动作高影响或缺知识；hosted tools 可绕过 | adapter 未实现 |
+| 工具后候选 | `PostToolUse` | 被覆盖工具已返回 | 结果构成需召回的失败 | adapter 未实现 |
+| compaction 刷新 | `PreCompact` / `PostCompact` | manual/auto compaction 生命周期 | 注意力已经衰减到某程度 | adapter 未实现 |
+| 回合末提醒/续跑 | `Stop` | turn scope 即将结束 | 正在形成结论或任务真正完成 | adapter 未实现 |
+
+Codex 每条 model-visible hook 输出约有 2,500 token 限制，超出时会落文件并只给模型预览；这再次约束 bootstrap/reminder 必须精简。transcript 路径虽可读，但官方明确其格式不是稳定 hook 接口，不能直接照搬 Claude adapter 的 transcript parser。Codex 本地 tool hook 也不是完整执行边界：hosted tools 不经过该路径，部分特殊工具路径可以退出默认 hook path。
+
 ## 会话键来源（`--mine` 按哪个变量隔离本会话）
 
 flow 状态按会话键存于 `tmpdir/kb-flow/<会话键>/`；`x-kb flow list --mine` 等按会话过滤的读取，会话键解析优先级（`cli/domain/kb-flow.mjs` `sessionKey`）：
@@ -99,31 +164,34 @@ flow 状态按会话键存于 `tmpdir/kb-flow/<会话键>/`；`x-kb flow list --
 | --- | --- | --- |
 | Claude Code | `CLAUDE_CODE_SESSION_ID` | 宿主**原生**注入（总在 env，与插件无关） |
 | pi | `KB_FLOW_SESSION` | pi 扩展 `session_start` 设为 `pi-<sessionId>`（`extension/pi/index.mjs`；尊重外部已设值） |
+| Kimi Code | 无自动键 | hook 与模型 Bash 都继承启动环境；未手动设置 `KB_FLOW_SESSION` 时共同落入 `default` 桶 |
+| Codex | 尚未定义 | x-kb 无 adapter；未来不能在未核实 Bash 环境传播前猜测映射 |
 
-该变量在 `process.env` 里、被宿主的 bash 工具继承，故模型手敲 `x-kb flow list --mine` 与宿主内部读到的是同一会话键、同一份 flow 状态。
+对已经建立会话键的 adapter，该值位于 `process.env` 并由宿主 Bash 工具继承，故模型运行 `x-kb flow list --mine` 与 adapter 内部读取的是同一会话键、同一份 flow 状态。Kimi 与 Codex 的例外见上表和下方 caveat。
 
-> caveat：pi 的键由**扩展**在 `session_start` 写入，非 pi 二进制原生；裸 pi（未加载 x-kb 扩展）无此键，flow 全塌进 `'default'` 桶（多会话互相可见）。Claude 的 `CLAUDE_CODE_SESSION_ID` 是宿主原生。
+> caveat：pi 的键由**扩展**在 `session_start` 写入，非 pi 二进制原生；裸 pi（未加载 x-kb 扩展）无此键，flow 全塌进 `'default'` 桶。Kimi adapter 不能给模型未来的 Bash 设置环境变量，故默认同样跨会话共享 `default`；需要隔离时由用户以 `KB_FLOW_SESSION=<唯一值> kimi` 启动。Claude 的 `CLAUDE_CODE_SESSION_ID` 是宿主原生。
 
-## 契约不变量（两 adapter 都必须守）
+## 契约不变量（所有 adapter 都必须守）
 
-1. **启动上下文 = 每会话一份**，两 adapter 一致；**不得每回合重注**。CC 用 `SessionStart`，Pi 用首个 `context`；resume / 新进程重开随之重注。
-2. 正常路径分别读取 `x-kb skills get core --json` 与 `x-kb scenarios --json`，由 `core/kb-menu.mjs` 的共享纯函数生成同一正文；两个 adapter 只允许外层 `cmd` 不同。
+1. **启动上下文 = 每个逻辑会话最多一份**；**不得每回合重注**。CC 用 `SessionStart`，Pi 用首个 `context`，Kimi 用首个 `UserPromptSubmit` + `session_id` 幂等状态。
+2. 正常路径分别读取 `x-kb skills get core --json` 与 `x-kb scenarios --json`，由 `core/kb-menu.mjs` 的共享纯函数生成同一正文；adapter 只允许外层 `cmd` 与宿主包装不同。
 3. 完整 `bootstrap` 已包含 CLI 当前 core，第一条主动 x-kb 命令直接是 `x-kb scenario <id> --json`，不得重复探测 `which` / `--version` / `scenarios` / `skills get core`；随后原样执行 `next_action`。
 4. core 失败但 scenarios 成功时才注入 `kind=menu` 降级并要求模型主动取 core；scenarios 失败时静默。降级不宣称首动作可靠。
 5. adapter 召回带 `X_KB_SOURCE=hook`，recall-trace 记 `source:hook`；core 与 scenarios 都遵守该归因。
-6. **归属 tag**：整段套 `<x-kb cmd=hook|pi kind=bootstrap|menu|staleness|nudge>…</x-kb>`；body ≤ 9,000 字符，外层 tag 后加且必须闭合。
+6. **归属 tag**：整段套 `<x-kb cmd=hook|pi|kimi kind=bootstrap|menu|staleness|nudge>…</x-kb>`；body ≤ 9,000 字符，外层 tag 后加且必须闭合。
 7. **pi 注入 `push` + `return` 双保险**：`emitContext` 里 `event.messages` 别名被返回的 `currentMessages`，原地 `push` 已生效；同时返回 `{ messages }`。
-8. **恒不破环**：任何异常吞掉、不阻塞会话（CC 恒 exit 0；pi 吞错不破 agent loop）。
+8. **恒不破环**：任何异常吞掉、不阻塞会话（CC/Kimi command hook 恒 exit 0；Pi 吞错不破 agent loop）。flow-gate 的 deny 是有证据命中后的业务决定，不是 adapter 崩溃。
+9. **不伪造语义事实**：任何新增的时机决策日志必须区分原始事件、确定性派生和 classifier 输出；没有 classifier 时，目标变化、职责边界、知识需求、不确定性和结论形成一律记为未知。现有 adapter 未产出这些语义字段，不要求伪补。
 
 ## kind × adapter 对齐矩阵
 
-| kind | Claude Code | pi |
-| --- | --- | --- |
-| `bootstrap` | `SessionStart` | 首个 `context` 一次 |
-| `menu`（降级） | `SessionStart` core 失败 | 首个 `context` core 失败 |
-| `staleness` | `Stop`（EMIT 默认关） | `context`（arm 后越阈；`agent_end` 记账） |
-| `nudge` | `Stop` ✅ | 无（已知分歧） |
-| flow-gate | `PreToolUse` ✅ | 无（已知分歧） |
+| kind | Claude Code | Pi | Kimi Code | Codex |
+| --- | --- | --- | --- | --- |
+| `bootstrap` | `SessionStart` | 首个 `context` 一次 | 首个 `UserPromptSubmit` 一次 | 未实现；宿主可用 `SessionStart` |
+| `menu`（降级） | `SessionStart` core 失败 | 首个 `context` core 失败 | 首个 `UserPromptSubmit` core 失败 | 未实现 |
+| `staleness` | `Stop`（EMIT 默认关） | `context`（arm 后越阈；`agent_end` 记账） | 无 | 未实现；宿主有 `Stop`，但 transcript 非稳定接口 |
+| `nudge` | `Stop` ✅ | 无（已知分歧） | 无 | 未实现 |
+| flow-gate | `PreToolUse` ✅ | 无（已知分歧） | `PreToolUse(Bash)` ✅ | 未实现；宿主有 `PreToolUse` |
 
 ## 已移除：slash command
 
@@ -134,6 +202,7 @@ flow 状态按会话键存于 `tmpdir/kb-flow/<会话键>/`；`x-kb flow list --
 | Claude Code（插件） | `/kb:routing-status` | `x-kb flow list` |
 | Claude Code（仓本地 dev） | `/kb-on`·`/kb-off`·`/kb-trace-on`·`/kb-trace-off` | `x-kb enable`·`disable`·`trace-on`·`trace-off` |
 | Pi | `/kb-status`·`/kb-on`·`/kb-off`·`/kb-trace-on`·`/kb-trace-off` | `x-kb flow list --mine`·`enable`·`disable`·`trace-on`·`trace-off` |
+| Kimi Code / Codex | 未提供 x-kb slash command | 直接运行对应 `x-kb` CLI 动词 |
 
 所有开关与状态查询改用对应 CLI 动词直接调用（`x-kb enable` / `disable` / `trace-on` / `trace-off` / `flow list --mine`）。详情见 [`docs/guide/cli/commands.md`](../guide/cli/commands.md)。
 
@@ -141,18 +210,26 @@ flow 状态按会话键存于 `tmpdir/kb-flow/<会话键>/`；`x-kb flow list --
 
 - **staleness 默认开关不对称**：CC 侧 `Stop` staleness 受 `KB_DEBT_EMIT` 闸门、**默认关**；pi 侧 `context` staleness `evaluateKbDebt` 命中即注、**默认开**（arm 后越阈）。本次不动，记此差异。
 - **pi 无 `nudge` / flow-gate（指当前 adapter 未实现，非能力缺失）**：x-kb pi adapter 目前不发停滞催办、无硬闸。**能力上 pi 具备**：硬闸可挂 `tool_call`*（`ToolCallEventResult.block`）；停滞催办 / 强制续跑可从 `agent_end`（更准是 `agent_settled`，续跑后才 fire）命令式调 `ExtensionActions.sendMessage(deliverAs:"followUp")` → pi `agent.continue()` 起新一轮（S1：`dist/core/extensions/types.d.ts@0.80.7`；runtime `_handlePostAgentRun`→`agent.continue()` 经 deepwiki 佐证）。但两宿主都无法替模型发起 tool call，续跑仍是「续命+重注」非「保证 pump」——力度取舍见 [scenario-consume-form](../design/2026-07-15-scenario-consume-form.md)。均属后续增量。
+- **Kimi 只有 bootstrap + flow-gate**：`Stop` 不下发 transcript/messages，当前不实现 volume debt；flow 状态默认落 `default` 桶，不能安全实现跨会话扫描式 nudge。`sessionStart.skill` 可承载静态纪律，但不能替动态 CLI bootstrap。
+- **Codex 是“宿主有能力、x-kb 未适配”**：当前使用 `AGENTS.md` 或手动 prompt 只能完成持久披露，不能宣称已有事件驱动 bootstrap、gate 或 staleness。未来 adapter 需单独验证 hook trust、model-visible 输出、工具覆盖、会话键和 transcript 边界。
 - **Pi skill 发现已核实，不是根治点**：0.80.6 的 package manager 会同时自动发现 `~/.pi/agent/skills` 与用户级 `~/.agents/skills`，resource loader 还会按真实路径去重。x-kb 入口已安装到 `~/.agents/skills` 时，再用 `resources_discover` 返回同一路径没有新增语义；行为回放也证明“skill 已可见”不等于弱模型会加载。根治切口应放在 `scenario --json` 的确定性 `next_action` 与 flow dispatch，而不是复制或重复挂载 skill。
 
 ## 当前落地
 
-1. `renderBootstrap` 与 `renderScenarioMenu` 位于 `core/kb-menu.mjs`，Claude/Pi 共用。
-2. Claude `SessionStart` 与 Pi 首个 `context` 都读取 core + scenarios；Pi 保留 push+return 双保险。
+1. `renderBootstrap` 与 `renderScenarioMenu` 位于 `core/kb-menu.mjs`，Claude/Pi/Kimi 共用。
+2. Claude `SessionStart`、Pi 首个 `context` 与 Kimi 首个 `UserPromptSubmit` 都读取 core + scenarios；Pi 保留 push+return 双保险，Kimi 以临时 state 守每会话一次。
 3. `menu` 只作为 core 获取失败的可观测降级，不等价于完整支持。
-4. `UserPromptSubmit` 不注册启动上下文，避免每轮重注。
+4. Claude/Pi 不用 `UserPromptSubmit` 注册启动上下文；Kimi 因 `SessionStart` 只观察而例外，但必须用 `session_id` 守卫避免每轮重注。
+5. Codex 当前没有 x-kb adapter；接入状态以 [Codex 与未适配宿主指南](../guide/cli/setup/cli-only.md)为准。
 
 ## 血缘
 
 - 边界总纲：[`skill-ai-cli-topology-boundary.md`](skill-ai-cli-topology-boundary.md)
 - staleness 半的定点设计：[`../design/2026-06-16-kb-routing-hook-resync-injection.md`](../design/2026-06-16-kb-routing-hook-resync-injection.md)、[`../design/2026-07-10-resync-behavior-replay-calibration.md`](../design/2026-07-10-resync-behavior-replay-calibration.md)
-- pi 事件校准源：`@earendil-works/pi-coding-agent@0.80.3` `dist/core/extensions/types.d.ts` + `runner.js`
+- Kimi adapter：[`../design/2026-07-17-kimi-code-extension-adapter.md`](../design/2026-07-17-kimi-code-extension-adapter.md)
+- Codex 官方载体：[Hooks](https://developers.openai.com/codex/hooks)、[AGENTS.md](https://developers.openai.com/codex/guides/agents-md)
+- Kimi 官方载体：[Hooks](https://moonshotai.github.io/kimi-code/en/customization/hooks)、[Plugins](https://moonshotai.github.io/kimi-code/en/customization/plugins.html)
+- Claude Code 官方载体：[Hooks](https://code.claude.com/docs/en/hooks)
+- Pi 官方载体：[Extensions](https://github.com/badlogic/pi-mono/blob/main/packages/coding-agent/docs/extensions.md)
+- pi 事件校准源：`@earendil-works/pi-coding-agent@0.80.6` `dist/core/extensions/types.d.ts` + `runner.js`
 - pi slash command 校准源：同包 `dist/core/slash-commands.d.ts`（`SlashCommandSource`）+ `extensions/types.d.ts`（`registerCommand` / `ResourcesDiscoverResult.promptPaths`）；DeepWiki 仅粗描述、不作准
