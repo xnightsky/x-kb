@@ -542,7 +542,8 @@ function createReplayFixture() {
   const canonicalWorkspace = realpathSync.native(workspace);
   assertInside(canonicalTemp, canonicalWorkspace, 'replay workspace');
   const repo = join(workspace, 'repo');
-  const topologyDir = join(workspace, 'topology');
+  // 激活硬闸只接受仓内运行时 topology：fixture 必须把它放在临时 Git 仓内部。
+  const topologyDir = join(repo, '.x-kb');
   const flowDir = join(workspace, 'flow');
   const debtDir = join(workspace, 'debt');
   const binDir = join(workspace, 'bin');
@@ -601,10 +602,13 @@ function createReplayFixture() {
       }],
     },
   };
-  writeFileSync(
-    join(topologyDir, '.kb-topology.yaml'),
-    JSON.stringify(topology, null, 2),
-    'utf8',
+  const topologyPath = join(topologyDir, '.kb-topology.yaml');
+  writeFileSync(topologyPath, JSON.stringify(topology, null, 2), 'utf8');
+  // 与 wrapper 的 containment 判定同源：canonical topology 必须位于 canonical 仓内。
+  assertInside(
+    realpathSync.native(repo),
+    realpathSync.native(topologyPath),
+    'replay runtime topology',
   );
 
   const cliPath = join(repoRoot, 'cli', 'kb-cli.mjs');
