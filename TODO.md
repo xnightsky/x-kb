@@ -36,6 +36,32 @@
 
 > **为什么必须真机验**：`loadStalenessPolicy()` 失败时按设计吞错返 `null` → 完全退回硬编码。**该失败完全静默**——单元测试因 stub 了 spawn 而全绿、`--status` 照样显示 ⚙、pi 行为看似正常。即「配置驱动在生产里彻底失效」与「一切正常」在可观测面上不可区分，只有真机 `mode=` 字段能分辨。后续 adapter 迁移（P-CC / P-Kimi-mig）**必须各自补这一条**，不可靠单测结论。→ 已由下方断链告警把这条静默失效变成可观测。
 
+### ✅ P-Pi 迁移轨走完：`bootstrap` / `menu` 也翻 ⚙ — 提交 `aabed52`
+
+`injection-policy --status` 的 pi 列现已**无 🔒**（`bootstrap`/`menu`/`staleness` 全 ⚙）。
+
+- 加载器由 staleness 专用改为**缓存整份投影 kinds + `kindPolicy(kind)`**（`loadStalenessPolicy` → `loadInjectionKinds`，会话内仍只 spawn 一次）；断链守卫随之覆盖三格。
+- **语义不对称（易写错，已落成断言）**：`bootstrap` 是主路、`menu` 只是 core 失败时的降级支路（injection-contract 不变量 4）——关 menu 只掐降级、**不得误伤主路**；二者无记账语义故**无 shadow 态**，非 emit 即不发。
+- base.yaml **无需改**：baseline `enabled:true` 投影到 pi 即 `emit`，与现状天然一致（不同于 staleness 曾静默继承错值）。
+- 真机：A 组正常注入零告警；B 组改 yaml 关 bootstrap → `injected 计数 0`（投影 `mode=off`），已还原。
+- **守卫首次真抓到东西**：翻格后 `断链不误报` 用例红——其 stub 只给一个 kind，守卫如实报另两格断链。**守卫对、fixture 不真实**（真实投影总是全给），修的是 fixture。
+
+### ⏸ P-Pi 接线轨（`nudge` / `flowGate`）—— 按决策押后，但**前置已清、勿再调研**
+
+2026-07-20 核实：**三项 API 在实装 pi 0.80.6 全部可用**，接线无技术障碍，押后纯属优先级：
+
+| 能力 | 证据（实装 0.80.6） | 用途 |
+| --- | --- | --- |
+| `agent_settled` | `dist/core/extensions/types.d.ts:858` 可 `pi.on()` 订阅 | nudge 正确触发点（`agent_end` 会被 followUp 反复触发→回环） |
+| `ToolCallEventResult.block` | 同文件 `:766-769` | flowGate 硬闸 |
+| `sendMessage` `deliverAs:"followUp"` | 同文件 `:290-292` | nudge 续跑 |
+
+> **两个踩过的坑，别重蹈**：
+> ① 机器上存在**多份** `@earendil-works/pi-coding-agent`——`@capyup/pi-goal` 等包各自嵌套 **0.74.0**，实装的 0.80.6 在 `<nvm>/node_modules/` 顶层。查 API 前先按 version 排序定位，否则会误判「新 API 不存在」（本轮就误判过一次）。
+> ② **DeepWiki 在此题上答错**（称 `agent_settled` 未经 `pi.on` 暴露）——它索引仓库 main，与本地实装版本可能不同代。涉及「这台机器上能不能用」时，**本地类型定义是更高权威**。
+>
+> 接线时纯核心已现成、宿主无关：flowGate 用 `core/kb-gate.mjs` 的 `isFlowNextCommand`/`buildPreToolDecision`（claude/kimi 在用）；nudge 用 `kb-debt-core.mjs` 的 `evaluateFlowStall`（claude 在用）。pi 只缺 I/O 接线。
+
 ### ✅ 配置驱动断链告警（承上：把静默失效变可观测）— 提交 `2c2669e`
 
 - **纯谓词** `isConfigDriveBroken(host, kind, policy)`（`extension/core/kb-injection-consume.mjs`，零 I/O，各 adapter 复用）：矩阵声称该格 ⚙ 却没载到投影 → true；非 ⚙ 格 / 未知 host/kind 一律 false（不误报、不炸）。
@@ -56,10 +82,19 @@
 
 > **遗留（非阻塞）**：`docs/design/2026-07-20-override-when-then-merge.md:200` 的非目标段仍写「adapter 仍走各自硬编码默认」——那是该设计自身的范围声明（写作时为真），未随 pi 迁移更新。故意不改：逐份回溯历史设计文档正是本仓靠「代码=真相 + 镜像测试」要避免的文档跑步机。
 
+### ▶ 下一条线：Kimi（2026-07-21 起）
+
+pi 列已收干净，切 Kimi。该列现状 `bootstrap 🔒 · menu 🔒 · staleness 🚧° · nudge 🚧° · flowGate 🔒`，分两轨：
+
+- **迁移轨（🔒→⚙）P-Kimi-mig**：`bootstrap` / `menu` / `flowGate` 三格。复用 `kb-injection-consume.mjs` + `isConfigDriveBroken` 守卫；照 P-Pi 的形状走（**含 A/B/C 真机三组，不可只靠单测**）。注意 kimi 是 **command hook**（进程外、恒 exit 0），不是 pi 那种进程内 extension，I/O 形态不同。
+- **待核轨（🚧°）**：`staleness`(turns 路径能否解锁) / `nudge`(global 降级)，需先核实载体，非纯接线。
+
+另有两项 Kimi 真机欠账（见下方「待办」）：path 节点消费行为、flow 硬闸端到端 live。
+
 ### Backlog（未排期）
 
 - **validate 的 inert / 未实装 INFO 提示**（基建非目标；需给 `validateInjectionPolicy` 加独立 notices 通道、勿污染 errors[]）。状态文档 §六 末项 `- [ ]`。
-- **其余 adapter 迁移轨**（🔒→⚙）：P-CC（claude 全 kind，冻结后迁）、P-Kimi-mig（kimi flowGate）。复用 `kb-injection-consume.mjs`。
+- **其余 adapter 迁移轨**（🔒→⚙）：P-CC（claude 全 kind，冻结后迁）。P-Kimi-mig 已提为当前线，见上。复用 `kb-injection-consume.mjs`。
 - **接新行为轨**（🚧→🔒）：pi nudge/flowGate 接线、kimi staleness(turns)/nudge(global) 降级接线、Codex 整机。见注入设计 §七 P1/P3/P4。
 - **pi turns 切换**：pilot 只镜像 bytes 现状；切 turns 是独立调优（迁移完成后一次 yaml 编辑）。
 
