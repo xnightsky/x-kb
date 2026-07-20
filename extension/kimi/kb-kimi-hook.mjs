@@ -43,15 +43,33 @@
  *   Given PreToolUse 的 Bash flow next 命中未过闸 When 触发 Then stdout 出 permissionDecision:deny、exit 0
  * @behavior 永不阻塞
  *   Given 任意异常（坏 JSON / 无 stdin / CLI 缺失 / 落盘失败）When 任一事件 Then 吞错、无注入、exit 0
+ * @behavior 配置驱动-bootstrap 关
+ *   Given injection-policy kimi.bootstrap.mode=off When UserPromptSubmit Then stdout 空（不注入）
+ * @behavior 配置驱动-menu 关+core 失败
+ *   Given injection-policy kimi.menu.mode=off + core 失败 When UserPromptSubmit Then stdout 空（降级支路被掐）
+ * @behavior 配置驱动-menu 关但 core 正常
+ *   Given injection-policy kimi.menu.mode=off + core 正常 When UserPromptSubmit Then bootstrap 仍正常注入（关 menu 不误伤主路）
+ * @behavior 配置驱动-flowGate 关
+ *   Given injection-policy kimi.flowGate.mode=off + 命中未过闸 flow next When PreToolUse Then 不 deny、stdout 空
+ * @behavior 配置驱动-断链留痕
+ *   Given injection-policy CLI 失败且能力矩阵声称配置驱动(kind) When 投影加载 Then KB_KIMI_LOG 含 WARN config-drive-broken（不受 DEBUG 门控）
+ * @behavior 配置驱动-零误报
+ *   Given 投影正常 When 投影加载 Then KB_KIMI_LOG 无 config-drive-broken
  */
 
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { buildBootstrapMessage, buildPreToolDecision, isFlowNextCommand } from './kb-kimi-events.mjs';
+import { isConfigDriveBroken } from '../core/kb-injection-consume.mjs';
 
 const DEBUG = !!process.env.KB_KIMI_DEBUG;
+
+/** kimi adapter 已接线、需查配置驱动断链的 kind（staleness/nudge 未接，不在此列）。 */
+const KIMI_INJECTION_KINDS = Object.freeze(['bootstrap', 'menu', 'flowGate']);
+/** 投影 kinds 进程内缓存：undefined=未载；null=载过但不可用→全 kind 退回现状（恒发）。 */
+let injectionKinds;
 
 /** 主流程：恒 exit 0，任何异常静默吞掉。 @returns {void} */
 function main() {
@@ -81,20 +99,25 @@ function handleUserPromptSubmit(payload) {
   const sessionId = payload.session_id || process.env.KB_KIMI_SESSION || 'default';
   const stateFile = resolveStateFile(sessionId);
   // 幂等守卫：非首回合（state 已标记 bootstrapped）→ 静默透传，绝不重注（否则每条用户消息都被重塞整份菜单）。
+  // 投影加载放在守卫**之后**：UserPromptSubmit 每回合 fire，守卫前加载等于每回合都 spawn，白费。
   if (readState(stateFile)?.bootstrapped) { dbg('bootstrap already done, skip'); return done(); }
 
   // 首回合：先落 state.bootstrapped=true（语义是「已尝试一次」，非「已成功注入」）——即便本次没真注入
   // （CLI 缺失/非 x-kb 仓），也不再每回合重探 CLI（省 spawn + 让全局插件在无关仓自然静默）。
   writeState(stateFile, { bootstrapped: true });
 
+  // 配置驱动：投影关 bootstrap → 整段跳过（包括 bootstrap 主路和 menu 降级支路）
+  if (!shouldEmit(payload.cwd, 'bootstrap', 'UserPromptSubmit')) { dbg('bootstrap off by policy'); return done(); }
+
   const core = runKbCliJson(payload.cwd, ['skills', 'get', 'core', '--json'], 'UserPromptSubmit');
   const menu = runKbCliJson(payload.cwd, ['scenarios', '--json'], 'UserPromptSubmit');
-  const message = buildBootstrapMessage({ core, menu });
+  // 配置驱动：menu 投影关 → 降级支路被掐；bootstrap 主路不受影响（语义不对称，见 injection-contract 不变量 4）
+  const message = buildBootstrapMessage({ core, menu, allowMenu: shouldEmit(payload.cwd, 'menu', 'UserPromptSubmit') });
   if (message) {
     process.stdout.write(message); // Kimi 把 UserPromptSubmit hook 的 stdout 追加进上下文（外层包 <hook_result>）
     dbg('bootstrap injected');
   } else {
-    dbg('no bootstrap payload (CLI absent / non-x-kb repo)');
+    dbg('no bootstrap payload (CLI absent / non-x-kb repo / kind=gated)');
   }
   done();
 }
@@ -106,6 +129,8 @@ function handleUserPromptSubmit(payload) {
  */
 function handlePreToolUse(payload) {
   if (payload.tool_name !== 'Bash' || !isFlowNextCommand(payload.tool_input?.command)) return done();
+  // 配置驱动：投影关 flowGate → 不 deny、stdout 空（退回放行），投影加载放在命中之后避免普通 Bash 调用触发 spawn
+  if (!shouldEmit(payload.cwd, 'flowGate', 'PreToolUse')) { dbg('flowGate off by policy'); return done(); }
   const attention = runKbCliJson(payload.cwd, ['attention', '--status', '--json'], 'PreToolUse');
   const decision = buildPreToolDecision(payload, attention);
   if (decision) {
@@ -117,6 +142,63 @@ function handlePreToolUse(payload) {
 
 /** 恒零退出。 @returns {never} */
 function done() { process.exit(0); }
+
+// ── 配置驱动投影（进程内缓存：每次 hook 触发都是全新进程，模块级变量即为一次调用缓存）─────
+
+/**
+ * 载注入投影 kinds：spawn `injection-policy --adapter kimi --json` 取投影。
+ * 加载后遍历 KIMI_INJECTION_KINDS，对每个 isConfigDriveBroken 为 true 的写一行断链告警到日志（不受 DEBUG 门控）。
+ * @param {string|undefined} cwd
+ * @param {string} event - 触发本次加载的 hook 事件名（落 X_KB_EVENT 归因；两条路径都会加载，写死会记错事件）
+ * @returns {object|null} 投影的 kinds 或 null（null → 调用方退回硬编码现状，永不破环）
+ */
+function loadInjectionKinds(cwd, event) {
+  const proj = runKbCliJson(cwd, ['injection-policy', '--adapter', 'kimi', '--json'], event);
+  const kinds = (proj && proj.kinds) || null;
+  for (const kind of KIMI_INJECTION_KINDS) {
+    if (isConfigDriveBroken('kimi', kind, kinds && kinds[kind])) {
+      writeLog(`${new Date().toISOString()} [kimi] WARN config-drive-broken kimi.${kind} — 能力矩阵声称配置驱动(⚙)，但 injection-policy 投影不可用，本次退回硬编码默认（改 .kb-topology.yaml 不会生效）。查：x-kb injection-policy --adapter kimi --json`);
+    }
+  }
+  return kinds;
+}
+
+/**
+ * 取某 kind 的有效策略；进程内只 spawn 一次（模块级变量缓存，含 null）。
+ * @param {string|undefined} cwd
+ * @param {string} kind - bootstrap | menu | flowGate
+ * @param {string} event - 触发本次加载的 hook 事件名（仅首次真加载时用于归因）
+ * @returns {object|null} 该 kind 的有效策略；null=投影不可用或未含该 kind（调用方退回现状）
+ */
+function kindPolicy(cwd, kind, event) {
+  if (injectionKinds === undefined) injectionKinds = loadInjectionKinds(cwd, event);
+  return (injectionKinds && injectionKinds[kind]) || null;
+}
+
+/**
+ * 该 kind 是否应真发：无投影 → true（退回现状，永不破环）；有投影 → 仅 policy.mode === 'emit'。
+ * @param {string|undefined} cwd
+ * @param {string} kind
+ * @param {string} event - 触发本次加载的 hook 事件名（落 X_KB_EVENT 归因）
+ * @returns {boolean}
+ */
+function shouldEmit(cwd, kind, event) {
+  const p = kindPolicy(cwd, kind, event);
+  return !p || p.mode === 'emit';
+}
+
+/**
+ * 追加写一行到日志文件（best-effort，绝不抛），不受 DEBUG 门控，用于断链告警等无条件留痕。
+ * @param {string} line
+ * @returns {void}
+ */
+function writeLog(line) {
+  try {
+    const f = process.env.KB_KIMI_LOG || resolve(tmpdir(), 'kb-debt', 'kimi-inject.log');
+    mkdirSync(dirname(f), { recursive: true });
+    appendFileSync(f, line + '\n');
+  } catch { /* ignore */ }
+}
 
 /** 同步读 stdin 全文并解析 JSON；无输入/坏 JSON → null。 @returns {object|null} */
 function readStdinJson() {

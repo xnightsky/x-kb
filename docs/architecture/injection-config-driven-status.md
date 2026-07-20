@@ -52,9 +52,9 @@ kimi: {
 ```
 
 - `roadmap ∈ { 'todo'（能力已核实、未接） | 'unverified'（待核） | 'degraded'（仅降级可行） | 'infeasible'（不可行） }`，**仅 `supported:false` 时有意义**。
-- `configDriven: bool`，**仅 `supported:true` 时有意义**；现 pi 三格为 `true`，claude/kimi 已接线格仍 `false`。
+- `configDriven: bool`，**仅 `supported:true` 时有意义**；现 pi 三格与 kimi 三格为 `true`，claude 已接线格仍 `false`。
 - 不变量（测试钉死）：`configDriven===true ⟹ supported===true`；`supported===true ⟹ roadmap 缺省`（已接线不谈 roadmap）；`supported===false ⟹ roadmap` 必填。
-- 进阶（让 flag 不撒谎）：`configDriven[pi][*]===true` 当且仅当 `extension/pi/index.mjs` 真读了投影（grep `loadInjectionKinds` / `kindPolicy`）。断链时该文件会写 `WARN config-drive-broken pi.<kind>`，使「声称 ⚙ 却没读到投影」不再静默。
+- 进阶（让 flag 不撒谎）：`configDriven[<host>][*]===true` 当且仅当该 adapter 真读了投影（grep `loadInjectionKinds` / `kindPolicy`：pi 在 `extension/pi/index.mjs`、kimi 在 `extension/kimi/kb-kimi-hook.mjs`）。断链时对应文件会写 `WARN config-drive-broken <host>.<kind>`，使「声称 ⚙ 却没读到投影」不再静默。两者的告警都走无条件写日志、**不受 DEBUG 门控**（走 DEBUG 等于生产静默）。
 
 ## 三、当前状态矩阵
 
@@ -64,11 +64,11 @@ kimi: {
 
 | kind \ host | claude | pi | kimi |
 | --- | --- | --- | --- |
-| `bootstrap` | 🔒 | ⚙ | 🔒 |
-| `menu` | 🔒 | ⚙ | 🔒 |
+| `bootstrap` | 🔒 | ⚙ | ⚙ |
+| `menu` | 🔒 | ⚙ | ⚙ |
 | `staleness` | 🔒 | ⚙ | 🚧° ¹ |
 | `nudge` | 🔒 | 🚧 ² | 🚧° ³ |
-| `flowGate` | 🔒 | 🚧 ² | 🔒 |
+| `flowGate` | 🔒 | 🚧 ² | ⚙ |
 
 `🚧°` = 待核/降级（非直接可接）。脚注（依注入设计 §七路线图）：
 
@@ -76,7 +76,7 @@ kimi: {
 2. **pi nudge / flowGate**：能力已核实（`agent_settled`→`sendMessage(followUp)` / `tool_call`→`block`），adapter 未接（P1，弱模型优先）。
 3. **kimi nudge**：`default` 桶无法隔离，`global` 降级待接、默认关须显式 opt-in（P3）。
 
-**现状：pi 已接线三格（`bootstrap`/`menu`/`staleness`）全 ⚙——pi 列的迁移轨已走完；其余 host 的已接线格仍 🔒。** 且有 4 格是 `🚧/🚧°`（能力有/待核、未实装），不是「不可行」。
+**现状：pi 已接线三格（`bootstrap`/`menu`/`staleness`）与 kimi 已接线三格（`bootstrap`/`menu`/`flowGate`）全 ⚙——两列的迁移轨都已走完；仅 claude 列的已接线格仍 🔒（P-CC 待迁）。** 且有 4 格是 `🚧/🚧°`（能力有/待核、未实装），不是「不可行」。
 （`codex` 未进 `INJECTION_HOSTS`，接线后加一列，现视作整列 `🚧°`。）
 
 ## 四、反烂机制（照本仓「代码=真相 / 校验兜底 / 文档渲染」范式）

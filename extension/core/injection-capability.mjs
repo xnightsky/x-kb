@@ -44,11 +44,11 @@ export const INJECTION_CAPABILITY = Object.freeze({
     flowGate: { supported: false, roadmap: 'todo', allowedEvents: {} },  // 🚧 能力已核实（tool_call→block），adapter 未接（P1）
   },
   kimi: {
-    bootstrap: { supported: true, configDriven: false, allowedEvents: { emit: ['UserPromptSubmit'] } },
-    menu: { supported: true, configDriven: false, allowedEvents: { emit: ['UserPromptSubmit'] } },
+    bootstrap: { supported: true, configDriven: true, allowedEvents: { emit: ['UserPromptSubmit'] } },  // ⚙ 本次迁配置驱动
+    menu: { supported: true, configDriven: true, allowedEvents: { emit: ['UserPromptSubmit'] } },       // ⚙ 同上（core 失败降级支路）
     staleness: { supported: false, roadmap: 'unverified', allowedEvents: {} }, // 🚧° Stop 无 transcript；turns 路径待核（P3）
     nudge: { supported: false, roadmap: 'degraded', allowedEvents: {} },       // 🚧° default 桶无法隔离；global 降级待接（P3）
-    flowGate: { supported: true, configDriven: false, allowedEvents: { gate: ['PreToolUse'] } },
+    flowGate: { supported: true, configDriven: true, allowedEvents: { gate: ['PreToolUse'] } },        // ⚙ 本次迁配置驱动
   },
 });
 
