@@ -12,7 +12,7 @@
 
 - **override `{when, then}` 形态 + 按-when 合并**：条目收敛 `{when, then}`；extends 按 when 键合并（同 when 整项替换 / 新 when 追加 / base 独有保留）；`injection-policy --explain`；schema 拒平铺残留护栏。设计 `docs/design/2026-07-20-override-when-then-merge.md`。
 - **注入配置驱动状态基建**：能力矩阵加 `configDriven`（supported 格）/`roadmap`（unsupported 格）字段；`deriveInjectionStatus()`；投影输出 `configDriven`；`injection-policy --explain`/`--status` 显阶梯（`— / 🚧 / 🔒 / ⚙`）；状态文档 + 表镜像测试。架构 `docs/architecture/injection-config-driven-status.md`；计划 `docs/plans/2026-07-20-injection-config-driven-status-infra.md`。
-  - **当前矩阵：pi 列三格全 ⚙**（`bootstrap`/`menu`/`staleness`）**+ kimi 列三格全 ⚙**（`bootstrap`/`menu`/`flowGate`），两条迁移轨都已走完；**仅 claude 列已接线格仍 🔒**（P-CC 待迁）；4 格 `🚧/🚧°`（能力有/待核、未实装）。`node cli/kb-cli.mjs injection-policy --status` 可看。
+  - **当前矩阵：pi 列五格全 ⚙**（`bootstrap`/`menu`/`staleness`/`nudge`/`flowGate`，pi 是首个整列 ⚙ 的 adapter）**+ kimi 列三格全 ⚙**（`bootstrap`/`menu`/`flowGate`）；**仅 claude 列已接线格仍 🔒**（P-CC 待迁）；2 格 `🚧°`（kimi `staleness`/`nudge`，待核/降级）。`node cli/kb-cli.mjs injection-policy --status` 可看。
 
 ### ✅ 已完成：P-Pi pilot —— `pi.staleness` 真配置驱动（首个翻 ⚙）
 
@@ -74,6 +74,19 @@
 
 > **遗留（非阻塞）**：`docs/design/2026-07-20-override-when-then-merge.md:200` 的非目标段仍写「adapter 仍走各自硬编码默认」——那是该设计自身的范围声明（写作时为真），未随 pi 迁移更新。故意不改：逐份回溯历史设计文档正是本仓靠「代码=真相 + 镜像测试」要避免的文档跑步机。
 
+### ✅ P-Pi 接线轨走完：`nudge` / `flowGate` 从 🚧 直通 ⚙ — 提交 `1b273a8`+`93dc8b2`
+
+pi 成为**首个整列 ⚙** 的 adapter。两个 kind 一轮内走完 🚧→🔒→⚙。
+
+- **flowGate**：挂 `tool_call`，零拷贝复用 `core/kb-gate.mjs` 的 `buildPreToolDecision`（与 claude/kimi 同一份判定），命中返 `{block:true, reason}`。
+- **nudge**：挂 **`agent_settled`（不是 `agent_end`）**——后者按每个 low-level run fire、`sendMessage(followUp)` 会再触发它，**挂错必自激回环**。
+- **防回环两层**（结论已落 `docs/architecture/injection-contract.md` §已知分歧）：① 纯函数层 `evaluateFlowStall` 的 `staleTicks === stallTicks` **严格相等**（既有、非本次新增，**改成 `>=` 即引入回环**）；② adapter 的 `nudgeInFlight` 兜底（`persist()` 吞错时第一层失效）。与 CC 侧 `stop_hook_active` **机制不同，勿互相照搬**。
+- 事件由 `base.yaml` 的 `host:pi` override 钉成 `agent_settled` / `tool_call`（默认值是 Claude 形状的 `Stop` / `PreToolUse`）。
+
+**真机五组**（pi 0.80.6，`--dev` 会话加载 + `KB_CLI_PATH` 重定向）：A 仓内零告警 / B 仓外断链出 **5** 条 WARN（新增 `pi.nudge`·`pi.flowGate`）/ C 关 DEBUG 仍出 5 条且 dbg 归零 / **D 真拦一次 `tool_call`**（模型收到硬闸原文）/ **E 真发一次 nudge**（`staleTicks` 0→1→2 触发，第 4 轮 `nudgeInFlight cleared, skip`，5 轮总触发 = 1，两层防回环live 验证）。
+
+> 欠账（非阻塞）：D 组的 attention 走 `KB_ATTENTION_JSON` seam，`tool_call` 内那次 attention CLI spawn 的活体路径未单独覆盖（与已覆盖路径同为 `fetchKbJson`）。
+
 ### ▶ 下一条线：Kimi（2026-07-21 起）
 
 pi 列已收干净，切 Kimi。该列现状 `bootstrap 🔒 · menu 🔒 · staleness 🚧° · nudge 🚧° · flowGate 🔒`，分两轨：
@@ -87,7 +100,7 @@ pi 列已收干净，切 Kimi。该列现状 `bootstrap 🔒 · menu 🔒 · sta
 
 - **validate 的 inert / 未实装 INFO 提示**（基建非目标；需给 `validateInjectionPolicy` 加独立 notices 通道、勿污染 errors[]）。状态文档 §六 末项 `- [ ]`。
 - **其余 adapter 迁移轨**（🔒→⚙）：P-CC（claude 全 kind，冻结后迁）。P-Kimi-mig 已提为当前线，见上。复用 `kb-injection-consume.mjs`。
-- **接新行为轨**（🚧→🔒）：pi nudge/flowGate 接线、kimi staleness(turns)/nudge(global) 降级接线、Codex 整机。见注入设计 §七 P1/P3/P4。
+- **接新行为轨**（🚧→🔒）：~~pi nudge/flowGate 接线~~（已走完，见下「P-Pi 接线轨」）、kimi staleness(turns)/nudge(global) 降级接线、Codex 整机。见注入设计 §七 P3/P4。
 - **pi turns 切换**：pilot 只镜像 bytes 现状；切 turns 是独立调优（迁移完成后一次 yaml 编辑）。
 
 ---
