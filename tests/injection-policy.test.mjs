@@ -213,7 +213,7 @@ try {
   ok('validate 交叉校验：R1/R2/R3/R4 + 合法放行');
 } catch (e) { bad('validate 交叉校验', e); }
 
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 
 /** 在临时目录写一份运行时拓扑（extends 仓库 base），spawn CLI 并回收。 */
@@ -328,6 +328,23 @@ try {
   assert.equal(INJECTION_STATUS_GLYPH.unverified, '🚧°');
   ok('configDriven/roadmap 不变量 + deriveInjectionStatus 派生');
 } catch (e) { bad('configDriven/roadmap', e); }
+
+// 13. 状态文档 §三 表镜像常量派生（改常量忘改表即红；照 base↔README 结构镜像范式）
+try {
+  const docPath = resolve(kbRoot, 'docs/architecture/injection-config-driven-status.md');
+  const doc = readFileSync(docPath, 'utf-8').split('\n');
+  const status = deriveInjectionStatus();
+  const glyphOf = (cell) => cell.includes('⚙') ? '⚙' : cell.includes('🔒') ? '🔒' : cell.includes('🚧°') ? '🚧°' : cell.includes('🚧') ? '🚧' : cell.includes('—') ? '—' : '?';
+  for (const kind of INJECTION_KINDS) {
+    const row = doc.find((l) => l.trim().startsWith(`| \`${kind}\``));
+    assert.ok(row, `状态文档表含 ${kind} 行`);
+    const cells = row.split('|').slice(2, 2 + INJECTION_HOSTS.length).map((c) => c.trim());
+    INJECTION_HOSTS.forEach((host, i) => {
+      assert.equal(glyphOf(cells[i]), INJECTION_STATUS_GLYPH[status[host][kind]], `文档 ${kind}/${host} 字形与常量派生一致`);
+    });
+  }
+  ok('状态文档 §三 表镜像常量派生');
+} catch (e) { bad('状态文档镜像', e); }
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);

@@ -1,6 +1,6 @@
 ---
 title: 注入配置驱动状态（config-driven status）—— 每个注入点在生命周期阶梯的哪一格
-status: draft（架构定义 + 当前状态；code-backing 待基建 plan 落地）
+status: draft（架构定义 + 当前状态；code-backing 已落地；剩 validate inert-INFO 待后续）
 ---
 
 > 追踪每个 `(adapter, kind)` **走到了注入生命周期的哪一格**：从「能力未实装」到「已接线硬编码」再到「配置驱动」。
@@ -99,10 +99,10 @@ kimi: {
 
 本文档现在只是：① 定义阶梯与 `roadmap`/`configDriven` 事实及不变量；② 如实记录当前状态。下列 code-backing **尚未实现**，须后续独立基建 plan 落地（**不碰任何 adapter**，只做矩阵/文档/校验）：
 
-- [ ] `injection-capability.mjs` 加 `configDriven`（supported 格）+ `roadmap`（unsupported 格）字段，把注释里的现状抬成机器可辨；
-- [ ] 三条不变量测试；
-- [ ] `resolveInjectionPolicy` 输出加 `configDriven` + `injection-policy --explain` 渲染 🚧/🔒/⚙；
-- [ ] 本文档 §三表的镜像测试；
+- [x] `injection-capability.mjs` 加 `configDriven`（supported 格）+ `roadmap`（unsupported 格）字段，把注释里的现状抬成机器可辨；
+- [x] 三条不变量测试；
+- [x] `resolveInjectionPolicy` 输出加 `configDriven` + `injection-policy --explain` 渲染 🚧/🔒/⚙；
+- [x] 本文档 §三表的镜像测试；
 - [ ] validate 的 inert / 未实装 INFO 提示。
 
 落地后，各 adapter 接线/迁移 plan（pilot 起）只负责「把自己那一格往上翻」。
