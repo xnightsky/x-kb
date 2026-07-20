@@ -24,13 +24,25 @@ date: 2026-07-20
 
 拓扑化一次性解决这三点：散 → 配置块即总表；硬编码 → 配置驱动；不可反推 → `policyVersion` 落到拓扑、盖进 trace。
 
-## 三、配置 schema：`.kb-topology.yaml` 的 `hook.injection` 块
+## 三、配置 schema：`.kb-topology.yaml` 的 `cli.hook.injection` 块
 
-根键选 `hook.injection`（嵌在 `hook:` 下，给未来别的 hook 配置留位），不是顶层 `injection:`。
+根键选 `cli.hook.injection`（嵌在 `cli.hook` 下，给未来别的 hook 配置留位），不是顶层 `injection:`。
+
+> **实现落差（D1，v1 已落地）**：本块最终落在 `cli.hook.injection`（嵌 `cli:` 下），**非本节下方示例所画的根级 `hook:`**。原因：`cli/lib/kb-topology-extends.mjs` 的 `mergeTopology` 只保留根级 `version/skills/cli` 三键，任何根级新键经派生文件 `extends` 展开后会被静默丢弃；且既有跨切面配置 `cli.trace`/`cli.enable` 也都住 `cli` 下。实际形态（v1）：
+>
+> ```yaml
+> cli:
+>   hook:
+>     injection:
+>       policyVersion: 2026-07-20.a
+>       # …（其余同下方示例，整体在 cli.hook.injection 下）
+> ```
+>
+> 下方详解示例为省缩进把 `hook:` 画在最外层，语义等价——把 `hook:` 子树整体缩进两格移到 `cli:` 下即为实际形态。真相源以 `.kb-topology.base.yaml` 与本节表格为准。详见 `docs/plans/2026-07-20-injection-policy-cli-infra.md` 决策 D1。
 
 ```yaml
-# .kb-topology.yaml
-hook:                                  # hook 域总键；未来别的 hook 配置也挂这下面
+# .kb-topology.yaml（下方 hook: 实际嵌在 cli: 下 → cli.hook.injection，见上方 D1 说明）
+hook:                                  # hook 域总键（实际挂 cli 下）；未来别的 hook 配置也挂这下面
   injection:                           # 注入策略子块
     policyVersion: 2026-07-20.a        # 实验臂 ID；任何策略改动都升它，盖进 recall-trace 供分桶归因
     # 每个 kind 直接挂 adapter 中立基线；per-(host/model/situation) 变化写在该 kind 自己的
@@ -245,15 +257,15 @@ CLI 按当前 `(host, model, situation)`，对每个 kind 取**基线深合并�
                           倒推：死点 / 刷屏点 / 钝阈值 ───────────┘
 ```
 
-trace 记录形状（每条新增 `policyVersion` 做归因锚，理想再带有效旋钮 hash）：
+trace 记录形状（每条新增 `policyVersion` 做归因锚；`knobsHash` 为 v2 理想项，**v1 未实现**——只盖 `policyVersion` 字符串，见 §十一）：
 
 ```json
 { "ts": "…", "source": "hook", "event": "Stop", "kind": "staleness",
   "level": 1, "host": "claude", "model": "…",
-  "policyVersion": "2026-07-20.a", "knobsHash": "…" }
+  "policyVersion": "2026-07-20.a" }
 ```
 
-1. 让 recall-trace 每条记录盖上当前 `policyVersion`（理想再带有效旋钮值的 hash，便于精确分桶）。
+1. 让 recall-trace 每条记录盖上当前 `policyVersion`（v1 已实现；有效旋钮值的 hash `knobsHash` 为 v2 理想项，见 §十一）。
 2. 于是「改一版参数」自动成为 calibration.md 的**实验臂**（`host + model + policyVersion`）——拓扑块从此就是**实验臂的定义处**。
 3. 闭环：**改 `hook.injection` → 升 `policyVersion` → 跑若干会话 → 按 version 分桶看 trace → 倒推**：
    - 某 hook 点**从不命中** → 死点（策略太保守 or 事件绑错）；
@@ -303,12 +315,25 @@ trace 记录形状（每条新增 `policyVersion` 做归因锚，理想再带有
 - **turns 默认 6 / 15 未经标定**——是占位候选、不是定律，真值由 behavior-replay 在 Pi/Kimi 上跑出（bytes 的 8192/24576 同样待标）。
 - **Kimi `Stop`/`UserPromptSubmit` 能否承载 staleness 注入**——`turns` 只解决「量得到」，注入载体仍需实测（Kimi `Stop` 只观察、首个 UPS 已用于 bootstrap）。
 - **能力矩阵是否需 per-role `allowedEvents`**——当前按 kind 约束角色 + 与 `allowedEvents` 求交；若同 kind 不同角色允许的事件集不同，可能要细到 per-role。
-- **`policyVersion` 是否自动 hash 有效旋钮值**——防「改了旋钮忘升 version」导致 trace 归因串臂；倾向 CLI 投影时算 `knobsHash` 一并盖入。
+- **`policyVersion` 是否自动 hash 有效旋钮值**——防「改了旋钮忘升 version」导致 trace 归因串臂；倾向 CLI 投影时算 `knobsHash` 一并盖入。**（v1 未实现：trace 只盖 `policyVersion` 字符串；`knobsHash` 留 v2，见 §十二「v1 实现落差」。）**
 - **`global` 降级的 caveat 文案与 AI 过滤成功率未验证**——并发多会话下误催率需实测，达标前恒 `enabled:false`。
 
 > **脑洞（当下不做，记录备查）：把当前拓扑动态刷成一个 skill。** 若决策点动态注入长期仍拉不动采纳率，可考虑——**不是安装前/后固化的静态 skill，而是每次会话重启时从当前拓扑重新生成、自动进入系统提示 skill catalog 的一份 skill**。它把「系统提示级持久放置」（catalog 天然在系统提示里，见 §3.1 载体边界）与「拓扑新鲜度」（内容随 `scenarios`/`core` 实时重生）结合，规避静态 skill 内容固化的老问题。
 >
 > 需解决的坑：① **刷新时机 vs 宿主 catalog 装配顺序**（重启时谁先跑——hook 刷新是否赶得上 catalog 组装）；② 仍受「**在系统提示里≠被采纳**」约束（Kimi 实测 catalog 里带 MUST 仍零调用）——故它是**值得一试的方向、非银弹**，且只该承载稳定纪律 + 当前菜单，不塞每决策点的具体知识。
+
+## 十二、v1 实现落差（本设计 vs 已落地 CLI 切片）
+
+v1 CLI 基建切片（`docs/plans/2026-07-20-injection-policy-cli-infra.md`）落地时相对本设计的**有意偏差**，集中记录如下（决策依据见该 plan 决策区 D1–D5）：
+
+| # | 本设计原述 | v1 实际 | 依据 / 性质 |
+| --- | --- | --- | --- |
+| 1 | 配置块挂**根级** `hook.injection`（§三） | 挂 **`cli.hook.injection`**（嵌 `cli:` 下） | **D1**：`mergeTopology` 只保根级 `version/skills/cli`，根级新键经 extends 会被静默丢弃；与既有 `cli.trace`/`cli.enable` 一致。子块形状与语义完全保留。 |
+| 2 | trace 每条理想再带 `knobsHash`（§六/§十一） | 只盖 `policyVersion` 字符串 | 本就是 §十一**开放问题**（"倾向…"），非既定需求；`knobsHash` 留 **v2**。 |
+| 3 | Kimi nudge 经 `scope:global` 降级可支持（P3，§三示例/§四） | 能力矩阵 `kimi.nudge` 扁平 `supported:false`；base 不含该 override | **D3**：v1 只写实各 adapter **当前已接线**能力（kimi nudge 未接）。降级-scope 的 `allowedScopes` 精细模型随 kimi nudge 接线（P3）再落。与「`supported` 不进配置」自洽。 |
+| 4 | `override` 三维含 `situation`（§三/overrides 标准） | `situation` 结构上被接受、参与合并，但**可检测性不强校验** | **D5**：overrides 通用标准的 situation 可检测性矩阵本 plan 不含；v1 base 也不用 situation。 |
+
+范围边界：v1 **只做 CLI 侧**（能力矩阵 / 投影解析器 / schema+语义校验 / `injection-policy` 动词 / `policyVersion`→trace）。**adapter 改读投影去硬编码**是后续独立 plan——在此之前，adapter 仍走各自硬编码默认，本设计的运行时语义（§3.1）尚未由投影驱动。
 
 ## 血缘
 

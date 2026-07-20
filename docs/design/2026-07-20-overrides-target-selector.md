@@ -114,9 +114,11 @@ disable: { scenarios: [tech-selection], skills: [kb-plan], features: [staleness]
 
 ```yaml
 # 注入 kind：staleness 自己声明「弱模型下开我」
-hook:
-  injection:
-    defaults:
+# （v1 落地：注入块实际路径 cli.hook.injection，且**未采用** defaults: 包层——各 kind 直接挂
+#  injection 下；见注入设计 §三 与 plan 决策 D1、D4。本草图保留原选择器语义，仅路径/包层对齐实现。）
+cli:
+  hook:
+    injection:
       staleness:
         enabled: false
         override:                          # 兄弟于 enabled；只改本 kind 自己
