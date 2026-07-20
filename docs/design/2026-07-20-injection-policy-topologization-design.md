@@ -33,55 +33,43 @@ date: 2026-07-20
 hook:                                  # hook 域总键；未来别的 hook 配置也挂这下面
   injection:                           # 注入策略子块
     policyVersion: 2026-07-20.a        # 实验臂 ID；任何策略改动都升它，盖进 recall-trace 供分桶归因
-    defaults:                          # adapter 中立基线；下面 adapters 逐项覆盖，缺省即继承这里
-      bootstrap:                       # 会话级启动上下文（core + 场景菜单 + 首动作）
-        enabled: true                  # true=发；false=该会话零披露（无状态，无 shadow）
-      menu:                            # bootstrap 降级：仅 core 获取失败时的场景菜单
-        enabled: true                  # true=core 失败时降级发菜单；false=core 失败也静默（无状态，无 shadow）
-      staleness:                       # 路由债再同步（飘离 KB 太久，建议再入 kb-routing）
-        enabled: false                 # 强弱总闸；false=shadow（reducer 照算、记 inject.log、不推模型），见 §3.1
-        volumeUnit: turns              # 漂移度量：turns=按未同步回合数（v1 默认，好标定/无假触发/可能解锁 Kimi）｜bytes=按新增 transcript 字节
-        armThreshold: 6                # L1 阈：turns 时=离开 KB 满 6 回合发 L1（bytes 模式当前默认 8192≈8KB）
-        hardThreshold: 15              # L2 阈：turns 时=满 15 回合发 L2（bytes 模式当前默认 24576≈24KB）
-        cooldownTurns: 1               # 冷却：两次注入至少隔几个 Stop 检查点；当前默认 1
-      nudge:                           # flow 实例停滞催办（挂着未推进）
-        enabled: true                  # true=发；false=shadow（照测停滞、记日志、不推模型），见 §3.1
-        stallTicks: 2                  # 停滞连续几个 Stop 检查点（.json mtime 未变）才催办；精确第 N 跳发一次
-        scope: session                 # session=按会话隔离实例（精确）｜global=降级：dump 全局实例 + caveat 交 AI 自行过滤（宿主无法隔离时用，须显式开）
-      flowGate:                        # 未过闸的标准 flow next 硬闸
-        enabled: true                  # true=拦；false=不拦、退回软约束（无状态，无 shadow）
-    adapters:                          # 逐 adapter 覆盖 + 事件绑定；只写要改的字段，其余继承 defaults
-      claude:                          # Claude Code adapter —— v1 不迁移，保持当前硬编码（bytes 8192/24576）；下方仅回显现状
-        staleness:                     # —
-          enabled: false               # CC 侧默认关（原 KB_DEBT_EMIT=1 才开 → 配置化）
-          volumeUnit: bytes            # 冻结现状：Claude 当前实现按字节计（迁移后再随默认切 turns）
-          events:                      # 角色 → 宿主事件；受能力矩阵 allowedEvents 约束
-            inject: Stop               # CC 的 Stop 单事件里一并完成扫描+评估+注入+记账（inject=account 同源）
-        flowGate:                      # —
-          events:                      # —
-            gate: PreToolUse           # CC 硬闸挂在 PreToolUse(Bash)
-      pi:                              # Pi extension adapter
-        staleness:                     # —
-          enabled: true                # Pi 侧默认开（arm 后越阈即注）
-          events:                      # 两层：角色 → 宿主事件（pi staleness 跨两个事件，各司其职）
-            inject: context            # 注入落点：context（每次 LLM 调用前，pi 唯一能注 messages 的点）
-            account: agent_end         # 记账落点：agent_end（user 回应末记 tick/债，本身不注入）
-        nudge:                         # —
-          supported: false             # 注释性回显：能力已核实、adapter 未接（见 §七 P1）；真值以代码能力矩阵为准
-        flowGate:                      # —
-          supported: false             # 同上：Pi 可挂 tool_call* 硬闸但未接（见 §七 P1）
-      kimi:                            # Kimi Code adapter
-        staleness:                     # —
-          supported: false             # bytes 模式不支持（Stop 无 transcript）；volumeUnit:turns 或可解锁，待核载体（见 §七 P3）
-          volumeUnit: turns            # 回显：若解锁只能走 turns（不依赖 transcript）
-        nudge:                         # —
-          enabled: false               # 降级模式，默认关；须显式 opt-in（见 scope 与 §七 P3）
-          scope: global                # default 桶无法按会话隔离 → 只能 global 降级：dump 全局实例 + 提示 AI 自行过滤
-          events:                      # —
-            check: Stop                # 停滞检查落点（scope:global 下 dump 全局实例）
-        flowGate:                      # —
-          events:                      # —
-            gate: PreToolUse           # Kimi 硬闸挂在 PreToolUse(Bash)
+    # 每个 kind 直接挂 adapter 中立基线；per-(host/model/situation) 变化写在该 kind 自己的
+    # override —— 本地字段、兄弟于基线、只改本 kind。override 选择器语义（host×model×situation、
+    # 省略=*、最具体者胜、可检测性门控）见 overrides 标准：2026-07-20-overrides-target-selector.md
+    bootstrap:                         # 会话级启动上下文（core + 场景菜单 + 首动作）
+      enabled: true                    # true=发；false=该会话零披露（无状态，无 shadow）
+    menu:                              # bootstrap 降级：仅 core 获取失败时的场景菜单
+      enabled: true                    # true=core 失败降级发菜单；false=core 失败也静默
+    staleness:                         # 路由债再同步（飘离 KB 太久，建议再入 kb-routing）
+      enabled: false                   # 强弱总闸；false=shadow（reducer 照算、记 inject.log、不推），见 §3.1
+      volumeUnit: turns                # 漂移度量：turns（v1 默认，可能解锁 Kimi）｜bytes；见 §3.1
+      armThreshold: 6                  # L1 阈：turns 时=离开 KB 满 6 回合（bytes 模式默认 8192≈8KB）
+      hardThreshold: 15                # L2 阈：turns 时=满 15 回合（bytes 模式默认 24576≈24KB）
+      cooldownTurns: 1                 # 冷却：两次注入至少隔几个 Stop 检查点
+      override:                        # 本地条件覆盖（兄弟于上面基线，只改 staleness 自己）
+        - when: { host: claude }       # Claude v1 冻结现状
+          volumeUnit: bytes            #   当前实现按字节（迁移后再随默认切 turns）
+          events: { inject: Stop }     #   Stop 单事件完成扫描+评估+注入+记账
+        - when: { host: pi }           # Pi 默认开、跨两事件
+          enabled: true
+          events: { inject: context, account: agent_end }
+        - when: { host: claude, model: claude-haiku-4-5 }
+          enabled: true                #   弱模型：开路由再同步
+      # Kimi staleness 暂不支持（Stop 无 transcript）；见 §四 能力矩阵 / §七 P3
+    nudge:                             # flow 实例停滞催办（挂着未推进）
+      enabled: true                    # true=发；false=shadow（照测、记日志、不推），见 §3.1
+      stallTicks: 2                    # 停滞连续几个 Stop 检查点（.json mtime 未变）才发；精确第 N 跳
+      scope: session                   # session=按会话隔离（精确）｜global=降级
+      events: { check: Stop }          # 停滞检查落点
+      override:
+        - when: { host: kimi }         # Kimi 降级
+          enabled: false               #   默认关，须显式 opt-in
+          scope: global                #   default 桶无法隔离 → dump 全局 + caveat 交 AI 过滤
+      # Pi nudge 暂不支持（能力有、adapter 未接），见 §四 / §七 P1
+    flowGate:                          # 未过闸的标准 flow next 硬闸
+      enabled: true                    # true=拦；false=不拦、退回软约束（无状态，无 shadow）
+      events: { gate: PreToolUse }     # 硬闸落点（Claude / Kimi 同，继承此基线）
+      # Pi flowGate 暂不支持（能力有、adapter 未接），见 §四 / §七 P1
 ```
 
 字段收敛（v1）：
@@ -93,10 +81,11 @@ hook:                                  # hook 域总键；未来别的 hook 配�
 | 每 kind 通用 | `events` (role→宿主事件 map) | **两层：角色→宿主事件**；单职责 kind 一条（如 `gate: PreToolUse`），跨事件 kind 多条（如 pi staleness `inject: context` + `account: agent_end`）。各事件受能力矩阵 `allowedEvents` 约束 |
 | `staleness` 专属 | `volumeUnit`(turns[默认]｜bytes) / `armThreshold` / `hardThreshold` / `cooldownTurns`(默认 1) | 漂移单位（turns=未同步回合数，bytes=字节）、L1 阈、L2 阈、冷却检查点数（见 §3.1） |
 | `nudge` 专属 | `stallTicks`(默认 2) / `scope`(session[默认]｜global) | 停滞连续几个 Stop 检查点才催办；`scope` 见 §3.1（global=降级、须显式开） |
+| 每 kind 通用 | `override` (list) | **本地条件覆盖**，兄弟于基线、**只改本 kind**；每条 `when:{host,model,situation}` + 要改的字段。选择器语义见 [overrides 标准](2026-07-20-overrides-target-selector.md) |
 
-`supported` **不进配置**——它是代码事实，来源见 §四。配置里出现 `supported: false` 只是**注释性回显**（写给读者看「这点没接」），真值以代码为准，`validate` 以代码为准裁决。
+`supported` **不进配置**——它是代码事实（§四 能力矩阵）。某 `(host, kind)` 不支持时**不在配置里写回显**，直接以 §四 为准；`validate` 拦「给不支持点写 `enabled`/`override`」。
 
-**合并语义**：adapter 有效策略 = `defaults[kind]` 深合并 `adapters[<a>][kind]`，再和能力矩阵求交。缺省即继承 defaults。
+**合并语义**：某 kind 有效策略 = 该 kind 基线 深合并 命中的 `override`（`when` 最具体者胜），再与能力矩阵求交。`override` 是**本地字段**（兄弟于基线、只改本 kind），不是中央表；`host/model/situation` 与解析规则见 [overrides 标准](2026-07-20-overrides-target-selector.md)。
 
 ## 3.1 字段的运行时语义（触发机制）
 
@@ -227,10 +216,10 @@ adapter × kind → { supported: bool, allowedEvents: [...], allowedScopes?: [..
 新动词（实现进后续 plan）：
 
 ```
-x-kb injection-policy --adapter <claude|pi|kimi> [--json]
+x-kb injection-policy --adapter <claude|pi|kimi> [--model <id>] [--situation <s>] [--json]
 ```
 
-CLI 把 `defaults` + 该 adapter 覆盖合并，再和能力矩阵求交，吐出**该 adapter 必须遵守的有效策略**：每 kind 的 `{mode, events, 已解析阈值}`（`events` 为角色→宿主事件的两层映射），其中 `mode` 是把 `enabled` × 有无状态解析出的三态动作——`emit`（照发）/ `shadow`（有状态 kind 关闭时照算记账、不推模型）/ `off`（无状态 kind 关闭时直接不做）。adapter 退化成**纯策略解释器**——不再自己硬编码 `8KB/24KB`、不再读 `KB_DEBT_EMIT` / `KB_FLOW_NUDGE` 环境变量，按 `mode` 执行、阈值从投影取值。
+CLI 按当前 `(host, model, situation)`，对每个 kind 取**基线深合并命中的 `override`**（`when` 最具体者胜，见 [overrides 标准](2026-07-20-overrides-target-selector.md)），再和能力矩阵求交，吐出**该 adapter 必须遵守的有效策略**：每 kind 的 `{mode, events, 已解析阈值}`（`events` 为角色→宿主事件的两层映射），其中 `mode` 是把 `enabled` × 有无状态解析出的三态动作——`emit`（照发）/ `shadow`（有状态 kind 关闭时照算记账、不推模型）/ `off`（无状态 kind 关闭时直接不做）。adapter 退化成**纯策略解释器**——不再自己硬编码 `8KB/24KB`、不再读 `KB_DEBT_EMIT` / `KB_FLOW_NUDGE` 环境变量，按 `mode` 执行、阈值从投影取值。
 
 这保持 x-kb 分工不变：**CLI 做确定性计算（合并+求交+解析），adapter 只执行**。投影是确定性的：同一份拓扑 + 同一份能力矩阵 → 同一份有效策略。
 
