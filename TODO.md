@@ -25,7 +25,18 @@
 - [x] **Task 4** 翻 `pi.staleness` 格 🔒→⚙：常量 `configDriven`→`true` + 状态文档表 + 基建 Test 12 断言 — 提交 `a59c08e`（`injection-policy.test.mjs` 16 passed，含表镜像 Test 13）
 - [x] **Task 5** 文档对齐（注入设计 §七 加「✅ 已闭环」行 / §十二 落差表 #7 + turns 待定；base.yaml 顶部注释）— 提交 `a76ab64`
 
-**pilot 结论**：config→投影→adapter 闭环已跑通。pi 的 staleness 强弱/单位/阈值现由 `.kb-topology.base.yaml` 的 `cli.hook.injection.staleness` 驱动，改 yaml 即改行为，无需动代码。`KB_DEBT_THRESHOLDS` env 过渡期仍压过投影（后续单独一版再删）。
+**✅ 真机验证（2026-07-20，pi 0.80.6，`pi -e <repo>/extension -p … </dev/null`，`KB_DEBT_DEBUG=1`）**——补上「全部测试走 stub seam、真实 spawn 路径零验证」的缺口：
+
+| 场景 | base.yaml pi override | `agent_end` dbg 行 | 结论 |
+| --- | --- | --- | --- |
+| 原样 | `enabled: true` | `volume=862 mode=emit … inject=no` | **spawn 真通**（非 `mode=fallback`）；单位确为 bytes，与 Task 2 镜像一致 |
+| 临时改 | `enabled: false` | `volume=2297 mode=shadow … inject=no` | **改 yaml 真改行为**（emit→shadow），零代码改动；CLI 投影同步 `"mode":"shadow"` / `"configDriven":true` |
+
+（第二次为一次性实验，已 `git checkout` 还原，工作树已复核干净。）
+
+> **为什么必须真机验**：`loadStalenessPolicy()` 失败时按设计吞错返 `null` → 完全退回硬编码。**该失败完全静默**——单元测试因 stub 了 spawn 而全绿、`--status` 照样显示 ⚙、pi 行为看似正常。即「配置驱动在生产里彻底失效」与「一切正常」在可观测面上不可区分，只有真机 `mode=` 字段能分辨。后续 adapter 迁移（P-CC / P-Kimi-mig）**必须各自补这一条**，不可靠单测结论。
+
+**pilot 结论**：config→投影→adapter 闭环已跑通（含真机）。pi 的 staleness 强弱/单位/阈值现由 `.kb-topology.base.yaml` 的 `cli.hook.injection.staleness` 驱动，改 yaml 即改行为，无需动代码。`KB_DEBT_THRESHOLDS` env 过渡期仍压过投影（后续单独一版再删）。
 
 > **遗留（非阻塞）**：`docs/design/2026-07-20-override-when-then-merge.md:200` 的非目标段仍写「adapter 仍走各自硬编码默认」——那是该设计自身的范围声明（写作时为真），未随 pi 迁移更新。故意不改：逐份回溯历史设计文档正是本仓靠「代码=真相 + 镜像测试」要避免的文档跑步机。
 
