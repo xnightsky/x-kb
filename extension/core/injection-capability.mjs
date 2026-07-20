@@ -1,0 +1,53 @@
+/**
+ * @file injection-capability.mjs — 注入能力矩阵（adapter × kind 地面真相）
+ * @module extension/core/injection-capability
+ *
+ * 反映各 adapter 代码「真能做什么」：哪个 (host, kind) 已接线、允许哪些宿主事件（角色→事件白名单）、
+ * 允许哪些 scope。这是配置改不动的地面真相——代码变它变、配置只读；与 `cli.hook.injection` 配置的
+ * 「取值意图」正交（supported=能力事实、enabled=意图）。见
+ * docs/design/2026-07-20-injection-policy-topologization-design.md §四。
+ *
+ * v1 只写实各 adapter 当前已接线的能力（pi nudge/flowGate 未接、kimi staleness/nudge 未接）；
+ * 后续 adapter 迁移接线后同步翻正对应条目。纯常量、零依赖、Object.freeze 冻结。
+ */
+
+/** 注入 kind 全集（顺序即投影输出顺序）。 */
+export const INJECTION_KINDS = Object.freeze([
+  'bootstrap', 'menu', 'staleness', 'nudge', 'flowGate',
+]);
+
+/** 有状态 kind（enabled:false → shadow：reducer 照算记账、不 emit）。其余为无状态（false → off）。 */
+export const STATEFUL_KINDS = Object.freeze(new Set(['staleness', 'nudge']));
+
+/**
+ * adapter × kind → 能力条目：
+ * - supported: adapter 代码当前是否已接该 kind；
+ * - allowedEvents: 角色 → 允许的宿主事件白名单（配置 events 须为其子集）；
+ * - allowedScopes: 仅 nudge 有意义，允许的 scope 集。
+ */
+export const INJECTION_CAPABILITY = Object.freeze({
+  claude: {
+    bootstrap: { supported: true, allowedEvents: { emit: ['SessionStart'] } },
+    menu: { supported: true, allowedEvents: { emit: ['SessionStart'] } },
+    staleness: { supported: true, allowedEvents: { inject: ['Stop'], account: ['Stop'] } },
+    nudge: { supported: true, allowedEvents: { check: ['Stop'] }, allowedScopes: ['session'] },
+    flowGate: { supported: true, allowedEvents: { gate: ['PreToolUse'] } },
+  },
+  pi: {
+    bootstrap: { supported: true, allowedEvents: { emit: ['context'] } },
+    menu: { supported: true, allowedEvents: { emit: ['context'] } },
+    staleness: { supported: true, allowedEvents: { inject: ['context'], account: ['agent_end'] } },
+    nudge: { supported: false, allowedEvents: {} },   // P1：能力有、adapter 未接
+    flowGate: { supported: false, allowedEvents: {} }, // P1：能力有、adapter 未接
+  },
+  kimi: {
+    bootstrap: { supported: true, allowedEvents: { emit: ['UserPromptSubmit'] } },
+    menu: { supported: true, allowedEvents: { emit: ['UserPromptSubmit'] } },
+    staleness: { supported: false, allowedEvents: {} }, // P3：Stop 无 transcript，turns 待解锁
+    nudge: { supported: false, allowedEvents: {} },     // P3：Stop 未接、global 降级待接
+    flowGate: { supported: true, allowedEvents: { gate: ['PreToolUse'] } },
+  },
+});
+
+/** 投影/校验支持的 adapter（host）全集 = 能力矩阵 keys。 */
+export const INJECTION_HOSTS = Object.freeze(Object.keys(INJECTION_CAPABILITY));

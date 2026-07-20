@@ -8,6 +8,7 @@
 
 import { validateTopologySchema, getVirtualNodes, getRouterId } from '../lib/kb-topology.mjs';
 import { getLinearChains } from './kb-topology-resolve.mjs';
+import { validateInjectionPolicy } from '../lib/kb-injection-policy.mjs';
 
 /** machine 条目总数硬上限 */
 export const MAX_MACHINES = 50;
@@ -153,6 +154,9 @@ export function validateTopologyExtended(data) {
     }
   }
 
+  // 注入策略块（cli.hook.injection）语义交叉校验（supported / events 白名单 / 阈值 / scope）。
+  // 结构形状已由 validateTopologySchema 兜底；此处只做「能力求交」层面的语义检查。
+  errors.push(...validateInjectionPolicy(root));
   return errors;
 }
 

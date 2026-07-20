@@ -58,7 +58,7 @@ const wantJson = format === 'json';
 const filteredRest = parsedFormat.rest;
 
 if (!cmd || cmd === '--help' || cmd === '-h') {
-  console.log(`用法: x-kb <validate|flow|chains|chain|node|scenarios|scenario|run-node|attention|skills|plugins|enable|disable|trace-on|trace-off> [options]
+  console.log(`用法: x-kb <validate|flow|chains|chain|node|scenarios|scenario|run-node|attention|injection-policy|skills|plugins|enable|disable|trace-on|trace-off> [options]
 
   validate   拓扑 schema + 结构约束（无环/跳数/成员/闸门）
   flow       链路状态机（多实例：--as/--on）
@@ -69,6 +69,7 @@ if (!cmd || cmd === '--help' || cmd === '-h') {
   scenario   按 id 精确取一个场景，吐编排链（JSON 含唯一 next_action）
   run-node   执行族节点：以 shell 跑其 run 命令，输出结果与 pass/fail：以 shell 跑其 run 命令，输出结果与 pass/fail
   attention   hook 载荷决策入口：空闲→场景菜单 / 有实例僵住→催办 pump（只读，不写 sync）
+  injection-policy  按 (adapter/model/situation) 投影 cli.hook.injection → 有效策略（只读；--adapter 必填）
   skills     x-kb 自说明书召回（list / get <topic>；怎么用 x-kb，只读）
   plugins    外部插件工具（list；显式扫描 PATH，普通 help 不扫描）
   enable     开启 KB 路由总闸（写运行时 cli.enable:true）
@@ -115,6 +116,12 @@ if (cmd === 'scenarios') {
   // 场景菜单属只读，不写 sync 标记
   const { runScenariosCli } = await import('./commands/kb-topology-scenarios.mjs');
   process.exit(runScenariosCli(filteredRest, { format, wantJson }));
+}
+
+if (cmd === 'injection-policy') {
+  // 投影动词属只读，不写 sync 标记。
+  const { runInjectionPolicyCli } = await import('./commands/kb-injection-policy.mjs');
+  process.exit(runInjectionPolicyCli(filteredRest, { wantJson }));
 }
 
 if (cmd === 'scenario') {
@@ -172,7 +179,7 @@ if (cmd === 'trace-on' || cmd === 'trace-off') {
   }
 }
 
-console.error(`[x-kb] 未知子命令: ${cmd}；可用: validate / flow / chains / chain / node / scenarios / scenario / run-node / attention / skills / plugins / enable / disable / trace-on / trace-off`);
+console.error(`[x-kb] 未知子命令: ${cmd}；可用: validate / flow / chains / chain / node / scenarios / scenario / run-node / attention / skills / plugins / enable / disable / trace-on / trace-off / injection-policy`);
 console.error(`提示：若为外部插件，请确认已安装名为 x-kb-${cmd} 的可执行体并在 PATH 中（Git 式外部子命令）。`);
 console.error('提示：知识召回请先运行 `x-kb scenario <id> --json`，再原样执行返回的 next_action（不要猜动词）。');
 process.exit(1);

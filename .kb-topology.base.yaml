@@ -2,7 +2,7 @@
 #
 # 本文件承载全部生产枚举内容：9 个 kb-* 成员（skill 配置 + 节点）+ 1 个非成员内联节点
 # （doc-authoring 文档编写规范）、链谱、6 短路场景、14 生产路由场景（id/label/category/route_to）、
-# 人批闸门。被 .kb-topology.example.yaml 与运行时
+# 人批闸门 + cli.hook.injection 注入策略块。被 .kb-topology.example.yaml 与运行时
 # .kb-topology.yaml 通过 `extends: .kb-topology.base.yaml` 继承。
 #
 # 两层 schema（权威规范见 docs/architecture/topology-schema.md）：
@@ -73,6 +73,43 @@ skills:
 cli:
   # 调度器节点 id（节点腿的编排器；不是成员、不是可路由目的地）
   router: kb-routing
+
+  # 注入策略配置块（hook 投递层的确定性旋钮；语义见 injection-contract，取值见此）。
+  # v1 只作 validate / injection-policy 投影 / policyVersion→trace 的真相源，adapter 尚未改读投影
+  # （adapter 迁移见后续 plan）。override 选择器语义见 docs/design/2026-07-20-overrides-target-selector.md。
+  # supported 是代码事实（extension/core/injection-capability.mjs），不进本块；validate 拦「给不支持点写 enabled」。
+  hook:
+    injection:
+      policyVersion: 2026-07-20.a
+      bootstrap:
+        enabled: true
+      menu:
+        enabled: true
+      staleness:
+        enabled: false            # Claude 默认 shadow（reducer 照算不推）
+        volumeUnit: turns         # v1 默认单位（每未同步回合 +1）
+        armThreshold: 6
+        hardThreshold: 15
+        cooldownTurns: 1
+        override:
+          - when: { host: claude }          # Claude 冻结现状：按字节
+            volumeUnit: bytes
+            armThreshold: 8192
+            hardThreshold: 24576
+            events: { inject: Stop, account: Stop }
+          - when: { host: claude, model: claude-haiku-4-5 }  # 弱模型：开路由再同步
+            enabled: true
+          - when: { host: pi }              # Pi 默认开、跨两事件
+            enabled: true
+            events: { inject: context, account: agent_end }
+      nudge:
+        enabled: true
+        stallTicks: 2
+        scope: session
+        events: { check: Stop }
+      flowGate:
+        enabled: true
+        events: { gate: PreToolUse }
 
   # 层②:节点注册表——kb-* 的「flow 参与形态」= 披露式 prompt 节点（召回读 SKILLS.md，免对端安装）。
   nodes:

@@ -1,0 +1,272 @@
+#!/usr/bin/env node
+/**
+ * @file injection-policy.test.mjs — 注入策略投影基建（能力矩阵 + 纯解析器 + 交叉校验 + CLI 动词）确定性测试
+ * @module tests/injection-policy
+ *
+ * 用法: node tests/injection-policy.test.mjs  （或 pnpm run test:injection-policy）
+ */
+
+import assert from 'node:assert/strict';
+import { dirname, resolve, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
+import {
+  INJECTION_CAPABILITY,
+  INJECTION_KINDS,
+  STATEFUL_KINDS,
+  INJECTION_HOSTS,
+} from '../extension/core/injection-capability.mjs';
+import { resolveInjectionPolicy, resolveKindConfig } from '../cli/lib/kb-injection-policy.mjs';
+import { validateTopologySchema, loadTopology, baseTopologyPath } from '../cli/lib/kb-topology.mjs';
+import { mergeTopology } from '../cli/lib/kb-topology-extends.mjs';
+import { validateTopologyExtended } from '../cli/domain/kb-topology-validate.mjs';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const kbRoot = resolve(__dirname, '..');
+const cli = join(kbRoot, 'cli', 'kb-cli.mjs');
+
+let pass = 0, fail = 0;
+const ok = (n) => { pass++; console.log(`OK   ${n}`); };
+const bad = (n, e) => { fail++; console.log(`FAIL ${n}: ${e.message}`); };
+
+// 1. 能力矩阵形状：三 host、五 kind；v1 已接线断言写死
+try {
+  assert.deepEqual(INJECTION_KINDS, ['bootstrap', 'menu', 'staleness', 'nudge', 'flowGate']);
+  assert.deepEqual(INJECTION_HOSTS, ['claude', 'pi', 'kimi']);
+  assert.equal(STATEFUL_KINDS.has('staleness'), true);
+  assert.equal(STATEFUL_KINDS.has('nudge'), true);
+  assert.equal(STATEFUL_KINDS.has('bootstrap'), false);
+  // v1 已接线真相（设计 §四 + D3）
+  assert.equal(INJECTION_CAPABILITY.claude.nudge.supported, true);
+  assert.deepEqual(INJECTION_CAPABILITY.claude.nudge.allowedScopes, ['session']);
+  assert.equal(INJECTION_CAPABILITY.pi.staleness.supported, true);
+  assert.equal(INJECTION_CAPABILITY.pi.nudge.supported, false);      // P1 未接
+  assert.equal(INJECTION_CAPABILITY.pi.flowGate.supported, false);   // P1 未接
+  assert.equal(INJECTION_CAPABILITY.kimi.staleness.supported, false); // P3 未接
+  assert.equal(INJECTION_CAPABILITY.kimi.flowGate.supported, true);
+  assert.deepEqual(INJECTION_CAPABILITY.pi.staleness.allowedEvents, { inject: ['context'], account: ['agent_end'] });
+  ok('能力矩阵形状与 v1 已接线真相');
+} catch (e) { bad('能力矩阵形状', e); }
+
+/** 构造一份最小含 cli.hook.injection 的拓扑对象（仅解析器所需字段）。 */
+function topoWith(injection) {
+  return { cli: { hook: { injection } } };
+}
+
+const BASE_INJECTION = {
+  policyVersion: '2026-07-20.a',
+  bootstrap: { enabled: true },
+  menu: { enabled: true },
+  staleness: {
+    enabled: false, volumeUnit: 'turns', armThreshold: 6, hardThreshold: 15, cooldownTurns: 1,
+    override: [
+      { when: { host: 'claude' }, volumeUnit: 'bytes', armThreshold: 8192, hardThreshold: 24576, events: { inject: 'Stop', account: 'Stop' } },
+      { when: { host: 'claude', model: 'claude-haiku-4-5' }, enabled: true },
+      { when: { host: 'pi' }, enabled: true, events: { inject: 'context', account: 'agent_end' } },
+    ],
+  },
+  nudge: { enabled: true, stallTicks: 2, scope: 'session', events: { check: 'Stop' } },
+  flowGate: { enabled: true, events: { gate: 'PreToolUse' } },
+};
+
+// 2. mode 三态：enabled×supported×有无状态
+try {
+  const p = resolveInjectionPolicy(topoWith(BASE_INJECTION), { host: 'claude' }, INJECTION_CAPABILITY);
+  assert.equal(p.policyVersion, '2026-07-20.a');
+  assert.equal(p.kinds.bootstrap.mode, 'emit');                 // enabled:true & supported
+  assert.equal(p.kinds.staleness.mode, 'shadow');               // enabled:false & 有状态 & supported
+  assert.equal(p.kinds.staleness.thresholds.volumeUnit, 'bytes'); // claude override 生效
+  assert.equal(p.kinds.staleness.thresholds.arm, 8192);
+  assert.equal(p.kinds.staleness.thresholds.hard, 24576);
+  assert.deepEqual(p.kinds.staleness.events, { inject: 'Stop', account: 'Stop' });
+  assert.equal(p.kinds.nudge.mode, 'emit');
+  assert.equal(p.kinds.nudge.scope, 'session');
+  ok('解析器 claude：mode 三态 + override 深合并');
+} catch (e) { bad('解析器 claude', e); }
+
+// 3. 能力求交：不支持点 → mode off（无论 enabled）
+try {
+  const pPi = resolveInjectionPolicy(topoWith(BASE_INJECTION), { host: 'pi' }, INJECTION_CAPABILITY);
+  assert.equal(pPi.kinds.staleness.mode, 'emit');               // pi override enabled:true & supported
+  assert.deepEqual(pPi.kinds.staleness.events, { inject: 'context', account: 'agent_end' });
+  assert.equal(pPi.kinds.nudge.mode, 'off');                    // pi nudge 未接 → off（虽 baseline enabled:true）
+  assert.equal(pPi.kinds.nudge.supported, false);
+  assert.equal(pPi.kinds.flowGate.mode, 'off');                 // pi flowGate 未接
+  const pKimi = resolveInjectionPolicy(topoWith(BASE_INJECTION), { host: 'kimi' }, INJECTION_CAPABILITY);
+  assert.equal(pKimi.kinds.staleness.mode, 'off');              // kimi staleness 未接（有状态但 unsupported → off）
+  assert.equal(pKimi.kinds.flowGate.mode, 'emit');              // kimi flowGate 已接
+  ok('解析器：能力求交，不支持点 → off');
+} catch (e) { bad('解析器能力求交', e); }
+
+// 4. 最具体者胜：model 维覆盖 host 维
+try {
+  const p = resolveInjectionPolicy(topoWith(BASE_INJECTION), { host: 'claude', model: 'claude-haiku-4-5' }, INJECTION_CAPABILITY);
+  assert.equal(p.kinds.staleness.mode, 'emit');                 // haiku override enabled:true（1 维 host + 2 维 host×model，后者更具体）
+  assert.equal(p.kinds.staleness.thresholds.volumeUnit, 'bytes'); // host:claude 的 volumeUnit 仍被继承（haiku 未覆盖）
+  ok('解析器：最具体者胜（model 维叠加 host 维）');
+} catch (e) { bad('解析器最具体者胜', e); }
+
+// 5. resolveKindConfig 纯合并单元：省略维=*、按 specificity 升序
+try {
+  const kc = {
+    enabled: false,
+    override: [
+      { when: {}, enabled: true },                       // 0 维：匹配任意
+      { when: { host: 'pi' }, stallTicks: 9 },           // 1 维
+    ],
+  };
+  const eff = resolveKindConfig(kc, { host: 'pi' });
+  assert.equal(eff.enabled, true);                       // 0 维 override 命中
+  assert.equal(eff.stallTicks, 9);                       // 1 维 override 命中
+  const effClaude = resolveKindConfig(kc, { host: 'claude' });
+  assert.equal(effClaude.enabled, true);
+  assert.equal(effClaude.stallTicks, undefined);         // host:pi 不命中 claude
+  ok('resolveKindConfig：省略维=*、specificity 升序合并');
+} catch (e) { bad('resolveKindConfig', e); }
+
+// ── Task 3: cli.hook.injection 结构 schema 校验 ─────────────────────────
+
+/** 断言 errors 里有含 substr 的条目。 */
+const hasErr = (errors, substr) => errors.some((e) => e.includes(substr));
+
+// 6. hook 段结构 schema：类型/未知 kind/override 形状
+try {
+  const good = validateTopologySchema({ version: 2, skills: {}, cli: { router: 'kb-routing', nodes: {}, flow: { machines: [] }, scenarios: [], hook: { injection: { policyVersion: 'v', staleness: { enabled: false, override: [{ when: { host: 'pi' } }] } } } } });
+  assert.equal(hasErr(good, 'hook.injection'), false, 'hook 段结构合法不应报 hook 错误');
+
+  const badType = validateTopologySchema({ version: 2, skills: {}, cli: { router: 'kb-routing', nodes: {}, flow: { machines: [] }, scenarios: [], hook: { injection: 'nope' } } });
+  assert.equal(hasErr(badType, 'cli.hook.injection 必须是对象'), true);
+
+  const badKind = validateTopologySchema({ version: 2, skills: {}, cli: { router: 'kb-routing', nodes: {}, flow: { machines: [] }, scenarios: [], hook: { injection: { frobnicate: {} } } } });
+  assert.equal(hasErr(badKind, '未知 kind: frobnicate'), true);
+
+  const badEnabled = validateTopologySchema({ version: 2, skills: {}, cli: { router: 'kb-routing', nodes: {}, flow: { machines: [] }, scenarios: [], hook: { injection: { staleness: { enabled: 'yes' } } } } });
+  assert.equal(hasErr(badEnabled, 'staleness.enabled 必须是布尔'), true);
+
+  const badOverride = validateTopologySchema({ version: 2, skills: {}, cli: { router: 'kb-routing', nodes: {}, flow: { machines: [] }, scenarios: [], hook: { injection: { nudge: { override: [{ stallTicks: 3 }] } } } } });
+  assert.equal(hasErr(badOverride, 'override 条目缺少 when'), true);
+  ok('hook.injection 结构 schema：类型/未知 kind/enabled/override 形状');
+} catch (e) { bad('hook 结构 schema', e); }
+
+// 7. extends 合并：cli.hook 经 mergeTopology 存活 + 深合并（派生只写 policyVersion 也保留 base 块）
+try {
+  const base = { version: 2, skills: {}, cli: { router: 'kb-routing', nodes: {}, scenarios: [], hook: { injection: { policyVersion: 'a', nudge: { enabled: true, stallTicks: 2 } } } } };
+  const derived = { version: 2, skills: {}, cli: { router: 'kb-routing', nodes: {}, scenarios: [], hook: { injection: { policyVersion: 'b' } } } };
+  const { data, errors } = mergeTopology(base, derived);
+  assert.deepEqual(errors, []);
+  assert.equal(data.cli.hook.injection.policyVersion, 'b', '派生覆盖 policyVersion');
+  assert.equal(data.cli.hook.injection.nudge.enabled, true, 'base 的 nudge 块深合并存活');
+  assert.equal(data.cli.hook.injection.nudge.stallTicks, 2);
+
+  // 两侧皆无 hook → 不平白加 hook 键（保护既有 deepEqual 断言）
+  const plain = mergeTopology(
+    { version: 2, skills: {}, cli: { router: 'kb-routing', nodes: {}, scenarios: [] } },
+    { version: 2, skills: {}, cli: { router: 'kb-routing', nodes: {}, scenarios: [] } },
+  );
+  assert.equal('hook' in plain.data.cli, false, '两侧无 hook 时不产出该键');
+  ok('extends：cli.hook 深合并存活 + 缺省不加键');
+} catch (e) { bad('extends cli.hook 合并', e); }
+
+// ── Task 5: validate 语义交叉校验接线 ────────────────────────────────
+
+/** 最小结构合法 topology + 给定 injection 块。 */
+function fullTopo(injection) {
+  return {
+    version: 2, skills: {},
+    cli: {
+      router: 'kb-routing', nodes: {}, flow: { machines: [] }, scenarios: [],
+      hook: { injection },
+    },
+  };
+}
+
+// 8. 交叉校验经 validateTopologyExtended 生效：R1 不支持点 enabled:true
+try {
+  const bad1 = validateTopologyExtended(fullTopo({ nudge: { enabled: true, override: [{ when: { host: 'pi' }, enabled: true }] } }));
+  assert.equal(hasErr(bad1, '不支持点 (pi, nudge)'), true, 'R1：pi nudge 未接却 override enabled:true');
+
+  // R2：已接点 events 越白名单
+  const bad2 = validateTopologyExtended(fullTopo({ flowGate: { enabled: true, override: [{ when: { host: 'kimi' }, events: { gate: 'Stop' } }] } }));
+  assert.equal(hasErr(bad2, 'events.gate=Stop 不在允许集'), true, 'R2：kimi flowGate 只允许 PreToolUse');
+
+  // R3：hard < arm
+  const bad3 = validateTopologyExtended(fullTopo({ staleness: { enabled: false, armThreshold: 20, hardThreshold: 5, override: [{ when: { host: 'claude' }, events: { inject: 'Stop', account: 'Stop' } }] } }));
+  assert.equal(hasErr(bad3, 'hardThreshold(5) < armThreshold(20)'), true, 'R3：hard<arm');
+
+  // R4：nudge scope 越 allowedScopes
+  const bad4 = validateTopologyExtended(fullTopo({ nudge: { enabled: true, scope: 'global', events: { check: 'Stop' } } }));
+  assert.equal(hasErr(bad4, 'scope=global 不在允许集'), true, 'R4：claude nudge 仅 session');
+
+  // 合法块不报 hook 错误
+  const good = validateTopologyExtended(fullTopo({ staleness: { enabled: false, override: [{ when: { host: 'claude' }, events: { inject: 'Stop', account: 'Stop' } }, { when: { host: 'pi' }, enabled: true, events: { inject: 'context', account: 'agent_end' } }] } }));
+  assert.equal(good.some((e) => e.includes('hook.injection')), false, '合法块无 hook 交叉校验错误');
+  ok('validate 交叉校验：R1/R2/R3/R4 + 合法放行');
+} catch (e) { bad('validate 交叉校验', e); }
+
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+
+/** 在临时目录写一份运行时拓扑（extends 仓库 base），spawn CLI 并回收。 */
+function runInjectionCli(cliArgs) {
+  const dir = mkdtempSync(join(tmpdir(), 'kb-inj-'));
+  // 直接写完整 example 的副本太重；改为 extends 仓库 base（base 自带 hook 块，Task 8 后成立）。
+  writeFileSync(join(dir, '.kb-topology.yaml'), `extends: ${join(kbRoot, '.kb-topology.base.yaml')}\n`);
+  const res = spawnSync(process.execPath, [cli, ...cliArgs], {
+    encoding: 'utf-8',
+    env: { ...process.env, X_KB_DIR: dir, X_KB_RUNTIME_TOPOLOGY_ONLY: '1' },
+  });
+  rmSync(dir, { recursive: true, force: true });
+  return res;
+}
+
+// 9. CLI 动词：--adapter 必填校验 + JSON 投影输出
+try {
+  const miss = spawnSync(process.execPath, [cli, 'injection-policy', '--json'], { encoding: 'utf-8' });
+  assert.equal(miss.status, 1, '缺 --adapter 退出 1');
+
+  const res = runInjectionCli(['injection-policy', '--adapter', 'pi', '--json']);
+  assert.equal(res.status, 0, res.stderr);
+  const out = JSON.parse(res.stdout);
+  assert.equal(out.adapter, 'pi');
+  assert.equal(out.policyVersion, '2026-07-20.a');       // 来自 base 块（Task 8）
+  assert.equal(out.kinds.staleness.mode, 'emit');        // pi override enabled:true
+  assert.equal(out.kinds.nudge.mode, 'off');             // pi nudge 未接
+  ok('CLI injection-policy：--adapter 校验 + JSON 投影');
+} catch (e) { bad('CLI injection-policy', e); }
+
+// —— 脚本收尾计数（本行放文件最末，替代此前无 summary 的临时约定）——
+// 10. base 拓扑自带 hook.injection 块且过 validateTopologyExtended（含交叉校验）
+try {
+  const loaded = loadTopology(baseTopologyPath);
+  assert.equal(loaded.ok, true, (loaded.errors || []).join('; '));
+  const inj = loaded.data.cli.hook.injection;
+  assert.equal(inj.policyVersion, '2026-07-20.a');
+  assert.equal(inj.staleness.override.length, 3);
+  const errs = validateTopologyExtended(loaded.data);
+  assert.equal(errs.some((e) => e.includes('hook.injection')), false, `base 块交叉校验须通过: ${errs.join('; ')}`);
+  ok('base .kb-topology.base.yaml 自带合法 hook.injection 块');
+} catch (e) { bad('base hook 块', e); }
+
+// 11. 交叉校验闭合 model 维盲区（I1）+ 未知 host 拒绝（M2）
+try {
+  // I1: 坏 event 藏在 model 维 override → 现在被抓，且错误串标注 model 维
+  const badModelEvt = validateTopologyExtended(fullTopo({ staleness: { enabled: false, armThreshold: 6, hardThreshold: 15, override: [{ when: { host: 'claude' }, events: { inject: 'Stop', account: 'Stop' } }, { when: { host: 'claude', model: 'claude-haiku-4-5' }, events: { inject: 'BOGUS' } }] } }));
+  assert.equal(hasErr(badModelEvt, 'events.inject=BOGUS 不在允许集'), true, 'I1：model 维坏 event 被抓');
+  assert.equal(hasErr(badModelEvt, 'claude/claude-haiku-4-5'), true, 'I1：错误串标注 model 维');
+
+  // I1: 坏阈值藏在 model 维 → 被抓
+  const badModelArm = validateTopologyExtended(fullTopo({ staleness: { enabled: false, override: [{ when: { host: 'claude' }, events: { inject: 'Stop', account: 'Stop' } }, { when: { host: 'claude', model: 'weak' }, armThreshold: 100, hardThreshold: 5 }] } }));
+  assert.equal(hasErr(badModelArm, 'hardThreshold(5) < armThreshold(100)'), true, 'I1：model 维坏阈值被抓');
+
+  // M2: 未知/拼错 host → 被拒（即便不带 enabled:true）
+  const badHost = validateTopologyExtended(fullTopo({ staleness: { enabled: false, override: [{ when: { host: 'cluade' }, armThreshold: -5 }] } }));
+  assert.equal(hasErr(badHost, 'when.host=cluade 不是已知 host'), true, 'M2：拼错 host 被拒');
+
+  // 合法 model 维 override 不误报
+  const goodModel = validateTopologyExtended(fullTopo({ staleness: { enabled: false, override: [{ when: { host: 'claude' }, events: { inject: 'Stop', account: 'Stop' } }, { when: { host: 'claude', model: 'claude-haiku-4-5' }, enabled: true }] } }));
+  assert.equal(goodModel.some((e) => e.includes('hook.injection')), false, '合法 model 维 override 不误报');
+  ok('validate 闭合 model 维盲区（I1）+ 未知 host 拒绝（M2）');
+} catch (e) { bad('validate model 维 + 未知 host', e); }
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail === 0 ? 0 : 1);
