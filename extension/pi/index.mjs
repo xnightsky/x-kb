@@ -46,11 +46,12 @@
  */
 
 import { tmpdir } from 'node:os';
-import { resolve, dirname } from 'node:path';
-import { appendFileSync, mkdirSync, existsSync } from 'node:fs';
+import { resolve, dirname, basename } from 'node:path';
+import { appendFileSync, mkdirSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { evaluateKbDebt, KB_MARKER_RE, isKbDoctorCommand, isKbSkillPath } from '../core/kb-debt-core.mjs';
+import { evaluateKbDebt, evaluateFlowStall, KB_MARKER_RE, isKbDoctorCommand, isKbSkillPath } from '../core/kb-debt-core.mjs';
 import { stalenessReducerConfig, stalenessVolume, isConfigDriveBroken } from '../core/kb-injection-consume.mjs';
+import { buildPreToolDecision } from '../core/kb-gate.mjs';
 import { wrapTag } from '../core/kb-tag.mjs';
 import { renderBootstrap, renderScenarioMenu } from '../core/kb-menu.mjs';
 
@@ -164,6 +165,71 @@ export default function kbRoutingHook(pi) {
       // push + return 双保险：emitContext 里 event.messages 别名被返回的 currentMessages，push 已生效；return 兼顾官方 ContextEventResult 契约。
       if (injected) return { messages: event.messages };
     } catch (e) { dbg('context ERR ' + (e && e.message)); }
+  });
+
+  // —— nudge：agent_settled（回合格彻底安定后）flow 催办 ——
+  // agent_settled 在 "no automatic retry, compaction, or queued continuation will run" 后 fire，
+  // 是发起 followUp 续跑的安全时机。
+  pi.on('agent_settled', (event) => {
+    try {
+      // 第二层防回环：上一轮刚发了 nudge，这次直接清位并跳过后续评估
+      if (state && state.nudgeInFlight) {
+        state.nudgeInFlight = false;
+        persist(pi, state);
+        dbg('agent_settled: nudgeInFlight cleared, skip');
+        return;
+      }
+
+      if (!shouldEmit('nudge')) { dbg('agent_settled: nudge off（投影关）'); return; }
+
+      const sessionKey = process.env.KB_FLOW_SESSION;
+      if (!sessionKey) { dbg('agent_settled: no KB_FLOW_SESSION'); return; }
+
+      const instances = readFlowInstances(sessionKey);
+      const stall = evaluateFlowStall(state && state.flowSeen, instances, readConfig());
+
+      state = state || {};
+      state.flowSeen = stall.nextSeen;
+
+      if (stall.stalled.length > 0) {
+        const names = stall.stalled.join(', ');
+        const nudgeText = `事实：KB 链路实例 ${names} 已连续停留在同一个节点未推进（可能断链）。可运行 x-kb flow status 查看当前状态，通过 flow next 推进链路，或 flow abort 清链。`;
+        const body = clip(nudgeText, 9000);
+        const wrapped = wrapTag({ cmd: 'pi', kind: 'nudge', v: '1', body });
+
+        state.nudgeInFlight = true;
+        persist(pi, state);
+
+        if (typeof pi.sendMessage === 'function') {
+          pi.sendMessage(
+            { customType: 'kb-nudge', content: wrapped, display: { title: 'KB Nudge' } },
+            { deliverAs: 'followUp' },
+          );
+        }
+        dbg(`agent_settled: nudge for ${names}`);
+      } else {
+        state.nudgeInFlight = false;
+        persist(pi, state);
+      }
+    } catch (e) {
+      dbg('agent_settled ERR ' + (e && e.message));
+    }
+  });
+
+  // —— flow 硬闸：tool_call 时拦未过闸的 x-kb flow next ——
+  pi.on('tool_call', (event) => {
+    try {
+      if (!shouldEmit('flowGate')) return;
+      // 只处理 Bash/Shel 工具调用
+      if (event.toolName !== 'bash') return;
+      // 适配 buildPreToolDecision 期望的 payload 形状
+      const payload = { tool_name: 'Bash', tool_input: { command: event.input.command } };
+      const attention = fetchKbJson(['attention', '--status', '--json'], 'KB_ATTENTION_JSON');
+      const decision = buildPreToolDecision(payload, attention);
+      if (decision) {
+        return { block: true, reason: decision.hookSpecificOutput.permissionDecisionReason };
+      }
+    } catch (e) { dbg('tool_call ERR ' + (e && e.message)); }
   });
 
 
@@ -297,13 +363,18 @@ function loadState(ctx) {
 
 // —— 观测 / 配置 / 工具 ——
 
-/** 读 env 阈值覆盖（demo/标定）；缺省走 core 默认。 @returns {{thresholds?: number[]}} */
+/** 读 env 阈值覆盖（demo/标定）；缺省走 core 默认。 @returns {{thresholds?: number[], stallTicks?: number}} */
 function readConfig() {
   const cfg = {};
   const t = process.env.KB_DEBT_THRESHOLDS;
   if (t) {
     const arr = String(t).split(',').map((x) => Number(x.trim())).filter((n) => Number.isFinite(n) && n > 0);
     if (arr.length) cfg.thresholds = arr;
+  }
+  const s = process.env.KB_DEBT_STALL_TICKS;
+  if (s) {
+    const n = Number(s);
+    if (Number.isFinite(n) && n > 0) cfg.stallTicks = n;
   }
   return cfg;
 }
@@ -321,6 +392,32 @@ function writeLog(line) {
   try { const f = logFile(); mkdirSync(dirname(f), { recursive: true }); appendFileSync(f, line + '\n'); }
   catch { /* ignore */ }
 }
+
+/**
+ * 读取当前会话的 flow 实例目录，返回每个 .json 文件的实例名和 mtimeMs。
+ * 坏文件 / 目录不存在 / 读失败均跳过（永不破环）。
+ * @param {string} sessionKey
+ * @returns {{name:string, mtimeMs:number}[]}
+ */
+function readFlowInstances(sessionKey) {
+  const instances = [];
+  const dir = resolve(process.env.KB_FLOW_DIR || resolve(tmpdir(), 'kb-flow'), sanitize(sessionKey));
+  try {
+    if (!existsSync(dir)) return instances;
+    for (const f of readdirSync(dir)) {
+      if (!f.endsWith('.json')) continue;
+      const p = resolve(dir, f);
+      try {
+        const st = statSync(p);
+        instances.push({ name: basename(f, '.json'), mtimeMs: st.mtimeMs });
+      } catch { /* 单个文件失败跳过 */ }
+    }
+  } catch { /* 目录读失败 → 返回空 */ }
+  return instances;
+}
+
+/** 会话键消毒（防路径穿越/非法文件名）。 @param {string} s @returns {string} */
+const sanitize = (s) => String(s).replace(/[^a-zA-Z0-9_.-]/g, '_') || 'default';
 
 /** 安全 JSON 序列化（防环）。 @param {unknown} v @returns {string} */
 function safeStringify(v) { try { return JSON.stringify(v); } catch { return String(v); } }

@@ -12,9 +12,9 @@
  */
 
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync, existsSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildContextOutput } from '../extension/claude/kb-hook-events.mjs';
 
@@ -38,12 +38,14 @@ const bad = (n, e) => { fail++; console.log(`FAIL ${n}: ${e.message}`); };
 /** 新建一套 mock pi（捕获处理器 + 内存持久化）与共享 entries。 */
 const makePi = (entries) => {
   const handlers = {};
+  const sentMessages = [];
   const pi = {
     on: (ev, h) => { handlers[ev] = h; },
     appendEntry: (customType, data) => { entries.push({ customType, data: JSON.parse(JSON.stringify(data)) }); },
+    sendMessage: (message, options) => { sentMessages.push({ message, options }); },
   };
   const ctx = { sessionManager: { getEntries: () => entries } };
-  return { pi, ctx, handlers };
+  return { pi, ctx, handlers, sentMessages };
 };
 /** 取最后一条持久化 state（=扩展当前状态快照）。 */
 const lastState = (entries) => { const e = [...entries].reverse().find((x) => x.customType === 'kb-debt'); return e ? e.data : null; };
@@ -364,6 +366,214 @@ try {
 } catch (e) {
   process.env.KB_CORE_JSON = 'null'; process.env.KB_MENU_SCENARIOS = '[]';
   bad('bootstrap/menu 无投影退回', e);
+}
+
+// ── flow gate（tool_call 硬闸）──
+
+// 16. 命中未过闸的 x-kb flow next → 返回 block:true 且 reason 含节点名
+try {
+  process.env.KB_ATTENTION_JSON = JSON.stringify({ mode: 'gate', passed: false, node: 'my-node', instance: 'main' });
+  const entries = [];
+  const { pi, ctx, handlers } = makePi(entries);
+  kbRoutingHook(pi);
+  handlers.session_start({ type: 'session_start', reason: 'startup' }, ctx);
+  const r = handlers.tool_call({ type: 'tool_call', toolCallId: 'tc1', toolName: 'bash', input: { command: 'x-kb flow next' } });
+  delete process.env.KB_ATTENTION_JSON;
+  assert.ok(r && r.block === true, 'block:true');
+  assert.match(String(r.reason), /my-node/, 'reason 含节点名');
+  ok('flowGate: x-kb flow next blocked');
+} catch (e) { delete process.env.KB_ATTENTION_JSON; bad('flowGate block', e); }
+
+// 17. 已过闸（attention.passed === true）→ 不阻断
+try {
+  process.env.KB_ATTENTION_JSON = JSON.stringify({ mode: 'gate', passed: true, node: 'my-node', instance: 'main' });
+  const entries = [];
+  const { pi, ctx, handlers } = makePi(entries);
+  kbRoutingHook(pi);
+  handlers.session_start({ type: 'session_start', reason: 'startup' }, ctx);
+  const r = handlers.tool_call({ type: 'tool_call', toolCallId: 'tc2', toolName: 'bash', input: { command: 'x-kb flow next' } });
+  delete process.env.KB_ATTENTION_JSON;
+  assert.equal(r, undefined, 'passed=true → 不阻断（undefined）');
+  ok('flowGate: passed gate → no block');
+} catch (e) { delete process.env.KB_ATTENTION_JSON; bad('flowGate passed', e); }
+
+// 18. 非 flow next 的普通 Bash 命令 → 不阻断
+try {
+  const entries = [];
+  const { pi, ctx, handlers } = makePi(entries);
+  kbRoutingHook(pi);
+  handlers.session_start({ type: 'session_start', reason: 'startup' }, ctx);
+  const r = handlers.tool_call({ type: 'tool_call', toolCallId: 'tc3', toolName: 'bash', input: { command: 'ls -la' } });
+  assert.equal(r, undefined, '非 flow next → 不阻断');
+  ok('flowGate: normal bash → no block');
+} catch (e) { bad('flowGate normal bash', e); }
+
+// 19. attention 取不到（stub 给 null）→ 不阻断、不抛
+try {
+  process.env.KB_ATTENTION_JSON = 'null';
+  const entries = [];
+  const { pi, ctx, handlers } = makePi(entries);
+  kbRoutingHook(pi);
+  handlers.session_start({ type: 'session_start', reason: 'startup' }, ctx);
+  const r = handlers.tool_call({ type: 'tool_call', toolCallId: 'tc4', toolName: 'bash', input: { command: 'x-kb flow next' } });
+  delete process.env.KB_ATTENTION_JSON;
+  assert.equal(r, undefined, 'attention null → 不阻断');
+  ok('flowGate: attention null → no block, no throw');
+} catch (e) { delete process.env.KB_ATTENTION_JSON; bad('flowGate attention null', e); }
+
+// —— nudge（agent_settled 催办）────────────────────────────────────────
+
+/** 在临时目录的会话子目录下创建 flow 实例文件（readFlowInstances 读 <KB_FLOW_DIR>/<sessionKey>/*.json）。 */
+const makeFlowInstance = (dir, sessionKey, name) => {
+  const sessionDir = join(dir, sessionKey);
+  mkdirSync(sessionDir, { recursive: true });
+  const p = join(sessionDir, `${name}.json`);
+  writeFileSync(p, JSON.stringify({ status: 'idle' }));
+  return p;
+};
+
+// 20. 实例 mtime 连续 stallTicks 次未变 → sendMessage({customType:'kb-nudge'}, {deliverAs:'followUp'})，content 含实例名
+try {
+  const flowDir = mkdtempSync(join(tmpdir(), 'kbflow-nudge20-'));
+  process.env.KB_FLOW_DIR = flowDir;
+  process.env.KB_FLOW_SESSION = 'test-session-20';
+  process.env.KB_DEBT_STALL_TICKS = '2';
+  makeFlowInstance(flowDir, 'test-session-20', 'my-flow');
+
+  const entries = [];
+  const { pi, ctx, handlers, sentMessages } = makePi(entries);
+  kbRoutingHook(pi);
+  handlers.session_start({ type: 'session_start', reason: 'startup' }, ctx);
+
+  handlers.agent_settled({ type: 'agent_settled' });  // staleTicks=0
+  assert.equal(sentMessages.length, 0, 'settled 1: not stalled');
+  handlers.agent_settled({ type: 'agent_settled' });  // staleTicks=1
+  assert.equal(sentMessages.length, 0, 'settled 2: not stalled');
+  handlers.agent_settled({ type: 'agent_settled' });  // staleTicks=2 = stallTicks → stalled
+
+  assert.equal(sentMessages.length, 1, 'settled 3: nudge sent');
+  assert.equal(sentMessages[0].message.customType, 'kb-nudge', 'customType is kb-nudge');
+  assert.match(sentMessages[0].message.content, /my-flow/, 'content contains instance name');
+  assert.equal(sentMessages[0].options.deliverAs, 'followUp', 'deliverAs is followUp');
+
+  delete process.env.KB_FLOW_DIR; delete process.env.KB_FLOW_SESSION; delete process.env.KB_DEBT_STALL_TICKS;
+  rmSync(flowDir, { recursive: true, force: true });
+  ok('nudge: stalled triggers sendMessage(followUp)');
+} catch (e) {
+  delete process.env.KB_FLOW_DIR; delete process.env.KB_FLOW_SESSION; delete process.env.KB_DEBT_STALL_TICKS;
+  bad('nudge stall', e);
+}
+
+// 21. 未达 stallTicks → 不发 nudge
+try {
+  const flowDir = mkdtempSync(join(tmpdir(), 'kbflow-nudge21-'));
+  process.env.KB_FLOW_DIR = flowDir;
+  process.env.KB_FLOW_SESSION = 'test-21';
+  process.env.KB_DEBT_STALL_TICKS = '5';
+  makeFlowInstance(flowDir, 'test-21', 'slow-flow');
+
+  const entries = [];
+  const { pi, ctx, handlers, sentMessages } = makePi(entries);
+  kbRoutingHook(pi);
+  handlers.session_start({ type: 'session_start', reason: 'startup' }, ctx);
+
+  handlers.agent_settled({ type: 'agent_settled' });  // 0
+  handlers.agent_settled({ type: 'agent_settled' });  // 1
+  handlers.agent_settled({ type: 'agent_settled' });  // 2 < 5
+
+  assert.equal(sentMessages.length, 0, 'below stallTicks: no nudge');
+
+  delete process.env.KB_FLOW_DIR; delete process.env.KB_FLOW_SESSION; delete process.env.KB_DEBT_STALL_TICKS;
+  rmSync(flowDir, { recursive: true, force: true });
+  ok('nudge: below stallTicks → no sendMessage');
+} catch (e) {
+  delete process.env.KB_FLOW_DIR; delete process.env.KB_FLOW_SESSION; delete process.env.KB_DEBT_STALL_TICKS;
+  bad('nudge below stallTicks', e);
+}
+
+// 22. 超过 stallTicks（staleTicks=3 > stallTicks=2）→ 不再发 nudge（防回环第一层）
+try {
+  const flowDir = mkdtempSync(join(tmpdir(), 'kbflow-nudge22-'));
+  process.env.KB_FLOW_DIR = flowDir;
+  process.env.KB_FLOW_SESSION = 'test-22';
+  process.env.KB_DEBT_STALL_TICKS = '2';
+  makeFlowInstance(flowDir, 'test-22', 'loop-flow');
+
+  const entries = [];
+  const { pi, ctx, handlers, sentMessages } = makePi(entries);
+  kbRoutingHook(pi);
+  handlers.session_start({ type: 'session_start', reason: 'startup' }, ctx);
+
+  handlers.agent_settled({ type: 'agent_settled' });  // staleTicks=0
+  handlers.agent_settled({ type: 'agent_settled' });  // staleTicks=1
+  handlers.agent_settled({ type: 'agent_settled' });  // staleTicks=2 → stalled, nudge sent
+  assert.equal(sentMessages.length, 1, 'staleTicks=2 → first nudge');
+
+  handlers.agent_settled({ type: 'agent_settled' });  // staleTicks=3 → 3 !== 2, no duplicate
+  assert.equal(sentMessages.length, 1, 'staleTicks=3 → no duplicate (layer 1)');
+
+  delete process.env.KB_FLOW_DIR; delete process.env.KB_FLOW_SESSION; delete process.env.KB_DEBT_STALL_TICKS;
+  rmSync(flowDir, { recursive: true, force: true });
+  ok('nudge: staleTicks > stallTicks → no duplicate (layer 1)');
+} catch (e) {
+  delete process.env.KB_FLOW_DIR; delete process.env.KB_FLOW_SESSION; delete process.env.KB_DEBT_STALL_TICKS;
+  bad('nudge anti-loop layer1', e);
+}
+
+// 23. nudgeInFlight=true 时的下一次 settled → 直接 return 不发（防回环第二层）
+try {
+  const flowDir = mkdtempSync(join(tmpdir(), 'kbflow-nudge23-'));
+  process.env.KB_FLOW_DIR = flowDir;
+  process.env.KB_FLOW_SESSION = 'test-23';
+  process.env.KB_DEBT_STALL_TICKS = '2';
+  makeFlowInstance(flowDir, 'test-23', 'inflight-flow');
+
+  const entries = [];
+  const { pi, ctx, handlers, sentMessages } = makePi(entries);
+  kbRoutingHook(pi);
+  handlers.session_start({ type: 'session_start', reason: 'startup' }, ctx);
+
+  handlers.agent_settled({ type: 'agent_settled' });  // staleTicks=0
+  handlers.agent_settled({ type: 'agent_settled' });  // staleTicks=1
+  handlers.agent_settled({ type: 'agent_settled' });  // staleTicks=2 → nudge, nudgeInFlight=true
+  assert.equal(sentMessages.length, 1, 'nudge sent');
+
+  // nudgeInFlight=true → 直接 return，不发、不评估
+  handlers.agent_settled({ type: 'agent_settled' });
+  assert.equal(sentMessages.length, 1, 'nudgeInFlight=true → no second nudge (layer 2)');
+
+  // 再来一次：nudgeInFlight 已清除，但 staleTicks=4 > 2，layer 1 兜住
+  handlers.agent_settled({ type: 'agent_settled' });
+  assert.equal(sentMessages.length, 1, 'still no re-nudge after layer 2 clear');
+
+  delete process.env.KB_FLOW_DIR; delete process.env.KB_FLOW_SESSION; delete process.env.KB_DEBT_STALL_TICKS;
+  rmSync(flowDir, { recursive: true, force: true });
+  ok('nudge: nudgeInFlight → direct return (layer 2)');
+} catch (e) {
+  delete process.env.KB_FLOW_DIR; delete process.env.KB_FLOW_SESSION; delete process.env.KB_DEBT_STALL_TICKS;
+  bad('nudge anti-loop layer2', e);
+}
+
+// 24. 无任何 flow 实例 / 目录不存在 → 不发 nudge、不抛
+try {
+  const entries = [];
+  const { pi, ctx, handlers, sentMessages } = makePi(entries);
+  process.env.KB_FLOW_SESSION = 'test-24-nonexistent';
+
+  kbRoutingHook(pi);
+  handlers.session_start({ type: 'session_start', reason: 'startup' }, ctx);
+
+  handlers.agent_settled({ type: 'agent_settled' });
+  handlers.agent_settled({ type: 'agent_settled' });
+  handlers.agent_settled({ type: 'agent_settled' });
+
+  assert.equal(sentMessages.length, 0, 'no flow dir → no nudge');
+
+  delete process.env.KB_FLOW_SESSION;
+  ok('nudge: no flow instances → no sendMessage, no throw');
+} catch (e) {
+  delete process.env.KB_FLOW_SESSION;
+  bad('nudge no instances', e);
 }
 
 rmSync(workDir, { recursive: true, force: true });
