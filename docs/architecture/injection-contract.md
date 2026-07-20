@@ -209,7 +209,17 @@ flow 状态按会话键存于 `tmpdir/kb-flow/<会话键>/`；`x-kb flow list --
 ## 已知分歧 & 演进
 
 - **staleness 默认开关不对称**：CC 侧 `Stop` staleness 受 `KB_DEBT_EMIT` 闸门、**默认关**；pi 侧 `context` staleness `evaluateKbDebt` 命中即注、**默认开**（arm 后越阈）。本次不动，记此差异。
-- **pi 无 `nudge` / flow-gate（指当前 adapter 未实现，非能力缺失）**：x-kb pi adapter 目前不发停滞催办、无硬闸。**能力上 pi 具备**：硬闸可挂 `tool_call`*（`ToolCallEventResult.block`）；停滞催办 / 强制续跑可从 `agent_end`（更准是 `agent_settled`，续跑后才 fire）命令式调 `ExtensionActions.sendMessage(deliverAs:"followUp")` → pi `agent.continue()` 起新一轮（S1：`dist/core/extensions/types.d.ts@0.80.7`；runtime `_handlePostAgentRun`→`agent.continue()` 经 deepwiki 佐证）。但两宿主都无法替模型发起 tool call，续跑仍是「续命+重注」非「保证 pump」——力度取舍见 [scenario-consume-form](../design/2026-07-15-scenario-consume-form.md)。均属后续增量。
+- **pi 无 `nudge` / flow-gate（指当前 adapter 未实现，非能力缺失）**：x-kb pi adapter 目前不发停滞催办、无硬闸。**所需三项宿主 API 已逐条核实可用**（实装 pi 0.80.6，读 `<nvm>/node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/types.d.ts`）：
+
+  | 能力 | 证据（0.80.6 行号） | 用途 |
+  | --- | --- | --- |
+  | `on(event:"agent_settled", …)` | `:858` | nudge 的**正确**触发点：`agent_end` 按每个 low-level run fire、followUp 会再触发它，挂错会回环 |
+  | `ToolCallEventResult.block` | `:766-769` | flow 硬闸 |
+  | `sendMessage(…, {deliverAs:"followUp"})` | `:290-292` | 强制续跑 → pi `agent.continue()` 起新一轮（runtime `_handlePostAgentRun` 经 deepwiki 佐证） |
+
+  故 **pi 的 nudge/flowGate 未接线纯属排期，不存在能力障碍**；接线时纯核心已现成且宿主无关（flowGate 用 `core/kb-gate.mjs` 的 `isFlowNextCommand`/`buildPreToolDecision`，nudge 用 `kb-debt-core.mjs` 的 `evaluateFlowStall`），只缺 I/O。但两宿主都无法替模型发起 tool call，续跑仍是「续命+重注」非「保证 pump」——力度取舍见 [scenario-consume-form](../design/2026-07-15-scenario-consume-form.md)。
+
+  > 核实方法与两个易踩的坑（多版本共存、DeepWiki 与本地不同代）见 [`../guide/cli/extension-dev.md`](../guide/cli/extension-dev.md) §核实宿主 API。
 - **Kimi 只有 bootstrap + flow-gate**：`Stop` 不下发 transcript/messages，当前不实现 volume debt；flow 状态默认落 `default` 桶，不能安全实现跨会话扫描式 nudge。`sessionStart.skill` 可承载静态纪律，但不能替动态 CLI bootstrap。
 - **Codex adapter 有额外的激活前置**：plugin 是用户级安装，但每个事件都要先确认当前 Git 仓维护着有效且启用的**仓内**运行时 topology，否则在读取 flow/债务状态、写日志与委托之前静默退出。因此「已安装」不等于「处处生效」，且它依赖命令行 `x-kb` 与 plugin 同代（旧 CLI 会 fail-closed 使其在所有仓静默）。hook trust 仍由用户在 `/hooks` 中完成，安装器不能代劳。
 - **Pi skill 发现已核实，不是根治点**：0.80.6 的 package manager 会同时自动发现 `~/.pi/agent/skills` 与用户级 `~/.agents/skills`，resource loader 还会按真实路径去重。x-kb 入口已安装到 `~/.agents/skills` 时，再用 `resources_discover` 返回同一路径没有新增语义；行为回放也证明“skill 已可见”不等于弱模型会加载。根治切口应放在 `scenario --json` 的确定性 `next_action` 与 flow dispatch，而不是复制或重复挂载 skill。

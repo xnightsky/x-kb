@@ -46,21 +46,13 @@
 - 真机：A 组正常注入零告警；B 组改 yaml 关 bootstrap → `injected 计数 0`（投影 `mode=off`），已还原。
 - **守卫首次真抓到东西**：翻格后 `断链不误报` 用例红——其 stub 只给一个 kind，守卫如实报另两格断链。**守卫对、fixture 不真实**（真实投影总是全给），修的是 fixture。
 
-### ⏸ P-Pi 接线轨（`nudge` / `flowGate`）—— 按决策押后，但**前置已清、勿再调研**
+### ⏸ P-Pi 接线轨（`nudge` / `flowGate`）—— 按决策押后，**非能力障碍**
 
-2026-07-20 核实：**三项 API 在实装 pi 0.80.6 全部可用**，接线无技术障碍，押后纯属优先级：
+2026-07-20 已逐条核实所需宿主 API 在实装 pi 0.80.6 全部可用，接线无技术障碍，押后纯属优先级。
+**能力证据与核实方法已归档进文档，勿再重跑调研**：
 
-| 能力 | 证据（实装 0.80.6） | 用途 |
-| --- | --- | --- |
-| `agent_settled` | `dist/core/extensions/types.d.ts:858` 可 `pi.on()` 订阅 | nudge 正确触发点（`agent_end` 会被 followUp 反复触发→回环） |
-| `ToolCallEventResult.block` | 同文件 `:766-769` | flowGate 硬闸 |
-| `sendMessage` `deliverAs:"followUp"` | 同文件 `:290-292` | nudge 续跑 |
-
-> **两个踩过的坑，别重蹈**：
-> ① 机器上存在**多份** `@earendil-works/pi-coding-agent`——`@capyup/pi-goal` 等包各自嵌套 **0.74.0**，实装的 0.80.6 在 `<nvm>/node_modules/` 顶层。查 API 前先按 version 排序定位，否则会误判「新 API 不存在」（本轮就误判过一次）。
-> ② **DeepWiki 在此题上答错**（称 `agent_settled` 未经 `pi.on` 暴露）——它索引仓库 main，与本地实装版本可能不同代。涉及「这台机器上能不能用」时，**本地类型定义是更高权威**。
->
-> 接线时纯核心已现成、宿主无关：flowGate 用 `core/kb-gate.mjs` 的 `isFlowNextCommand`/`buildPreToolDecision`（claude/kimi 在用）；nudge 用 `kb-debt-core.mjs` 的 `evaluateFlowStall`（claude 在用）。pi 只缺 I/O 接线。
+- 三项 API 的行号证据 → `docs/architecture/injection-contract.md` §已知分歧「pi 无 nudge / flow-gate」条
+- 核实方法与两个坑（同名包多版本、DeepWiki 与本机不同代）→ `docs/guide/cli/extension-dev.md` §核实宿主 API
 
 ### ✅ 配置驱动断链告警（承上：把静默失效变可观测）— 提交 `2c2669e`
 

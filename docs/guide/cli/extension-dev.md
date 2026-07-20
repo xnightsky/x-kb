@@ -150,6 +150,31 @@ CODEX_HOME="$CODEX_DEV_HOME" codex plugin remove kb@x-kb
 
 随后仅删除你明确创建的隔离 home；不要让脚本猜测或清理真实 `CODEX_HOME`。无 token 的 CLI 安装闭环用 `pnpm run ittest:codex-plugin`，真模型回放用 `pnpm run ittest:token:codex-hooks`，后者还需要人工信任证据，缺失时应报告 SKIP。
 
+## 核实宿主 API（改 adapter 前的第一步，两个坑）
+
+要判断「某宿主能不能挂这个事件 / 拦这个工具」时，**以本机实装包的类型定义为准**。两个坑各坑过一次：
+
+**坑一：同名包多版本共存，别读错那份。** 机器上常有多份 `@earendil-works/pi-coding-agent`——
+若干工具包各自嵌套旧版（如 `@capyup/pi-goal` 下的 `0.74.0`），实装版在 `<nvm>/node_modules/` 顶层。
+随手 `find` 到的第一份很可能是旧的，据此会误判「新 API 不存在」。先按版本排序定位：
+
+```bash
+find <nvm-root> -type d -name "pi-coding-agent" 2>/dev/null | while read d; do
+  echo "$(grep -m1 '\"version\"' "$d/package.json" | tr -d ' \",' | cut -d: -f2)|$d"
+done | sort -rV | head -3     # 取第一行 = 实装版
+```
+
+**坑二：DeepWiki 索引仓库 main，与本机实装可能不同代。** 它答「某 API 不存在」时不等于本机没有。
+实测案例：DeepWiki 称 `agent_settled` 未经 `pi.on()` 暴露、只是 AgentHarness 内部事件，
+而实装 0.80.6 的 `dist/core/extensions/types.d.ts` 明写 `on(event: "agent_settled", …)`。
+**结论：DeepWiki 适合问「设计意图 / runtime 怎么串」，「这台机器上能不能用」以本地类型定义为准。**
+
+判可订阅事件的全集，直接读实装包：
+
+```bash
+grep -n 'on(event: "' "$PKG/dist/core/extensions/types.d.ts"
+```
+
 ## 两条 loop 怎么选
 
 | 你在干嘛 | 用 |
