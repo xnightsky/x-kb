@@ -290,6 +290,9 @@ export function validateTopologySchema(data) {
             if (!o.when || typeof o.when !== 'object' || Array.isArray(o.when)) {
               errors.push(`cli.hook.injection.${k}.override 条目缺少 when 对象`);
             }
+            if ('then' in o && (!o.then || typeof o.then !== 'object' || Array.isArray(o.then))) {
+              errors.push(`cli.hook.injection.${k}.override 条目的 then 必须是对象`);
+            }
           }
         }
       }

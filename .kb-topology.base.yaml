@@ -93,15 +93,18 @@ cli:
         cooldownTurns: 1
         override:
           - when: { host: claude }          # Claude 冻结现状：按字节
-            volumeUnit: bytes
-            armThreshold: 8192
-            hardThreshold: 24576
-            events: { inject: Stop, account: Stop }
+            then:
+              volumeUnit: bytes
+              armThreshold: 8192
+              hardThreshold: 24576
+              events: { inject: Stop, account: Stop }
           - when: { host: claude, model: claude-haiku-4-5 }  # 弱模型：开路由再同步
-            enabled: true
+            then:
+              enabled: true
           - when: { host: pi }              # Pi 默认开、跨两事件
-            enabled: true
-            events: { inject: context, account: agent_end }
+            then:
+              enabled: true
+              events: { inject: context, account: agent_end }
       nudge:
         enabled: true
         stallTicks: 2

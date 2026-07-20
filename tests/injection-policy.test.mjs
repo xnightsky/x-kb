@@ -60,9 +60,9 @@ const BASE_INJECTION = {
   staleness: {
     enabled: false, volumeUnit: 'turns', armThreshold: 6, hardThreshold: 15, cooldownTurns: 1,
     override: [
-      { when: { host: 'claude' }, volumeUnit: 'bytes', armThreshold: 8192, hardThreshold: 24576, events: { inject: 'Stop', account: 'Stop' } },
-      { when: { host: 'claude', model: 'claude-haiku-4-5' }, enabled: true },
-      { when: { host: 'pi' }, enabled: true, events: { inject: 'context', account: 'agent_end' } },
+      { when: { host: 'claude' }, then: { volumeUnit: 'bytes', armThreshold: 8192, hardThreshold: 24576, events: { inject: 'Stop', account: 'Stop' } } },
+      { when: { host: 'claude', model: 'claude-haiku-4-5' }, then: { enabled: true } },
+      { when: { host: 'pi' }, then: { enabled: true, events: { inject: 'context', account: 'agent_end' } } },
     ],
   },
   nudge: { enabled: true, stallTicks: 2, scope: 'session', events: { check: 'Stop' } },
@@ -111,8 +111,8 @@ try {
   const kc = {
     enabled: false,
     override: [
-      { when: {}, enabled: true },                       // 0 维：匹配任意
-      { when: { host: 'pi' }, stallTicks: 9 },           // 1 维
+      { when: {}, then: { enabled: true } },                       // 0 维：匹配任意
+      { when: { host: 'pi' }, then: { stallTicks: 9 } },           // 1 维
     ],
   };
   const eff = resolveKindConfig(kc, { host: 'pi' });
@@ -182,15 +182,15 @@ function fullTopo(injection) {
 
 // 8. 交叉校验经 validateTopologyExtended 生效：R1 不支持点 enabled:true
 try {
-  const bad1 = validateTopologyExtended(fullTopo({ nudge: { enabled: true, override: [{ when: { host: 'pi' }, enabled: true }] } }));
+  const bad1 = validateTopologyExtended(fullTopo({ nudge: { enabled: true, override: [{ when: { host: 'pi' }, then: { enabled: true } }] } }));
   assert.equal(hasErr(bad1, '不支持点 (pi, nudge)'), true, 'R1：pi nudge 未接却 override enabled:true');
 
   // R2：已接点 events 越白名单
-  const bad2 = validateTopologyExtended(fullTopo({ flowGate: { enabled: true, override: [{ when: { host: 'kimi' }, events: { gate: 'Stop' } }] } }));
+  const bad2 = validateTopologyExtended(fullTopo({ flowGate: { enabled: true, override: [{ when: { host: 'kimi' }, then: { events: { gate: 'Stop' } } }] } }));
   assert.equal(hasErr(bad2, 'events.gate=Stop 不在允许集'), true, 'R2：kimi flowGate 只允许 PreToolUse');
 
   // R3：hard < arm
-  const bad3 = validateTopologyExtended(fullTopo({ staleness: { enabled: false, armThreshold: 20, hardThreshold: 5, override: [{ when: { host: 'claude' }, events: { inject: 'Stop', account: 'Stop' } }] } }));
+  const bad3 = validateTopologyExtended(fullTopo({ staleness: { enabled: false, armThreshold: 20, hardThreshold: 5, override: [{ when: { host: 'claude' }, then: { events: { inject: 'Stop', account: 'Stop' } } }] } }));
   assert.equal(hasErr(bad3, 'hardThreshold(5) < armThreshold(20)'), true, 'R3：hard<arm');
 
   // R4：nudge scope 越 allowedScopes
@@ -198,7 +198,7 @@ try {
   assert.equal(hasErr(bad4, 'scope=global 不在允许集'), true, 'R4：claude nudge 仅 session');
 
   // 合法块不报 hook 错误
-  const good = validateTopologyExtended(fullTopo({ staleness: { enabled: false, override: [{ when: { host: 'claude' }, events: { inject: 'Stop', account: 'Stop' } }, { when: { host: 'pi' }, enabled: true, events: { inject: 'context', account: 'agent_end' } }] } }));
+  const good = validateTopologyExtended(fullTopo({ staleness: { enabled: false, override: [{ when: { host: 'claude' }, then: { events: { inject: 'Stop', account: 'Stop' } } }, { when: { host: 'pi' }, then: { enabled: true, events: { inject: 'context', account: 'agent_end' } } }] } }));
   assert.equal(good.some((e) => e.includes('hook.injection')), false, '合法块无 hook 交叉校验错误');
   ok('validate 交叉校验：R1/R2/R3/R4 + 合法放行');
 } catch (e) { bad('validate 交叉校验', e); }
@@ -250,20 +250,20 @@ try {
 // 11. 交叉校验闭合 model 维盲区（I1）+ 未知 host 拒绝（M2）
 try {
   // I1: 坏 event 藏在 model 维 override → 现在被抓，且错误串标注 model 维
-  const badModelEvt = validateTopologyExtended(fullTopo({ staleness: { enabled: false, armThreshold: 6, hardThreshold: 15, override: [{ when: { host: 'claude' }, events: { inject: 'Stop', account: 'Stop' } }, { when: { host: 'claude', model: 'claude-haiku-4-5' }, events: { inject: 'BOGUS' } }] } }));
+  const badModelEvt = validateTopologyExtended(fullTopo({ staleness: { enabled: false, armThreshold: 6, hardThreshold: 15, override: [{ when: { host: 'claude' }, then: { events: { inject: 'Stop', account: 'Stop' } } }, { when: { host: 'claude', model: 'claude-haiku-4-5' }, then: { events: { inject: 'BOGUS' } } }] } }));
   assert.equal(hasErr(badModelEvt, 'events.inject=BOGUS 不在允许集'), true, 'I1：model 维坏 event 被抓');
   assert.equal(hasErr(badModelEvt, 'claude/claude-haiku-4-5'), true, 'I1：错误串标注 model 维');
 
   // I1: 坏阈值藏在 model 维 → 被抓
-  const badModelArm = validateTopologyExtended(fullTopo({ staleness: { enabled: false, override: [{ when: { host: 'claude' }, events: { inject: 'Stop', account: 'Stop' } }, { when: { host: 'claude', model: 'weak' }, armThreshold: 100, hardThreshold: 5 }] } }));
+  const badModelArm = validateTopologyExtended(fullTopo({ staleness: { enabled: false, override: [{ when: { host: 'claude' }, then: { events: { inject: 'Stop', account: 'Stop' } } }, { when: { host: 'claude', model: 'weak' }, then: { armThreshold: 100, hardThreshold: 5 } }] } }));
   assert.equal(hasErr(badModelArm, 'hardThreshold(5) < armThreshold(100)'), true, 'I1：model 维坏阈值被抓');
 
   // M2: 未知/拼错 host → 被拒（即便不带 enabled:true）
-  const badHost = validateTopologyExtended(fullTopo({ staleness: { enabled: false, override: [{ when: { host: 'cluade' }, armThreshold: -5 }] } }));
+  const badHost = validateTopologyExtended(fullTopo({ staleness: { enabled: false, override: [{ when: { host: 'cluade' }, then: { armThreshold: -5 } }] } }));
   assert.equal(hasErr(badHost, 'when.host=cluade 不是已知 host'), true, 'M2：拼错 host 被拒');
 
   // 合法 model 维 override 不误报
-  const goodModel = validateTopologyExtended(fullTopo({ staleness: { enabled: false, override: [{ when: { host: 'claude' }, events: { inject: 'Stop', account: 'Stop' } }, { when: { host: 'claude', model: 'claude-haiku-4-5' }, enabled: true }] } }));
+  const goodModel = validateTopologyExtended(fullTopo({ staleness: { enabled: false, override: [{ when: { host: 'claude' }, then: { events: { inject: 'Stop', account: 'Stop' } } }, { when: { host: 'claude', model: 'claude-haiku-4-5' }, then: { enabled: true } }] } }));
   assert.equal(goodModel.some((e) => e.includes('hook.injection')), false, '合法 model 维 override 不误报');
   ok('validate 闭合 model 维盲区（I1）+ 未知 host 拒绝（M2）');
 } catch (e) { bad('validate model 维 + 未知 host', e); }

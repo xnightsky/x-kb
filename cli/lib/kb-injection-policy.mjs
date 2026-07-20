@@ -63,8 +63,7 @@ export function resolveKindConfig(kindCfg = {}, target = {}) {
   hits.sort((a, b) => (a.spec - b.spec) || (a.i - b.i));
   let eff = baseline;
   for (const { o } of hits) {
-    const { when, ...fields } = o;
-    eff = deepMerge(eff, fields);
+    eff = deepMerge(eff, o?.then ?? {});
   }
   return eff;
 }
@@ -161,7 +160,7 @@ export function validateInjectionPolicy(topology, capability = INJECTION_CAPABIL
       const h = o?.when?.host;
       if (h === undefined || h === '*') continue;
       const cap = capability[h]?.[kind];
-      if ((!cap || cap.supported !== true) && o?.enabled === true) {
+      if ((!cap || cap.supported !== true) && o?.then?.enabled === true) {
         errors.push(`hook.injection.${kind}.override when.host=${h} 试图 enabled:true 一个不支持点 (${h}, ${kind})`);
       }
     }
