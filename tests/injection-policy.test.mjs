@@ -40,8 +40,8 @@ try {
   assert.equal(INJECTION_CAPABILITY.claude.nudge.supported, true);
   assert.deepEqual(INJECTION_CAPABILITY.claude.nudge.allowedScopes, ['session']);
   assert.equal(INJECTION_CAPABILITY.pi.staleness.supported, true);
-  assert.equal(INJECTION_CAPABILITY.pi.nudge.supported, false);      // P1 未接
-  assert.equal(INJECTION_CAPABILITY.pi.flowGate.supported, false);   // P1 未接
+  assert.equal(INJECTION_CAPABILITY.pi.nudge.supported, true);       // ⚙ 已迁配置驱动
+  assert.equal(INJECTION_CAPABILITY.pi.flowGate.supported, true);    // ⚙ 已迁配置驱动
   assert.equal(INJECTION_CAPABILITY.kimi.staleness.supported, false); // P3 未接
   assert.equal(INJECTION_CAPABILITY.kimi.flowGate.supported, true);
   assert.deepEqual(INJECTION_CAPABILITY.pi.staleness.allowedEvents, { inject: ['context'], account: ['agent_end'] });
@@ -90,9 +90,9 @@ try {
   const pPi = resolveInjectionPolicy(topoWith(BASE_INJECTION), { host: 'pi' }, INJECTION_CAPABILITY);
   assert.equal(pPi.kinds.staleness.mode, 'emit');               // pi override enabled:true & supported
   assert.deepEqual(pPi.kinds.staleness.events, { inject: 'context', account: 'agent_end' });
-  assert.equal(pPi.kinds.nudge.mode, 'off');                    // pi nudge 未接 → off（虽 baseline enabled:true）
-  assert.equal(pPi.kinds.nudge.supported, false);
-  assert.equal(pPi.kinds.flowGate.mode, 'off');                 // pi flowGate 未接
+  assert.equal(pPi.kinds.nudge.mode, 'emit');                   // pi nudge 已接
+  assert.equal(pPi.kinds.nudge.supported, true);
+  assert.equal(pPi.kinds.flowGate.mode, 'emit');                // pi flowGate 已接
   const pKimi = resolveInjectionPolicy(topoWith(BASE_INJECTION), { host: 'kimi' }, INJECTION_CAPABILITY);
   assert.equal(pKimi.kinds.staleness.mode, 'off');              // kimi staleness 未接（有状态但 unsupported → off）
   assert.equal(pKimi.kinds.flowGate.mode, 'emit');              // kimi flowGate 已接
@@ -192,8 +192,8 @@ function fullTopo(injection) {
 
 // 8. 交叉校验经 validateTopologyExtended 生效：R1 不支持点 enabled:true
 try {
-  const bad1 = validateTopologyExtended(fullTopo({ nudge: { enabled: true, override: [{ when: { host: 'pi' }, then: { enabled: true } }] } }));
-  assert.equal(hasErr(bad1, '不支持点 (pi, nudge)'), true, 'R1：pi nudge 未接却 override enabled:true');
+  const bad1 = validateTopologyExtended(fullTopo({ nudge: { enabled: true, override: [{ when: { host: 'kimi' }, then: { enabled: true } }] } }));
+  assert.equal(hasErr(bad1, '不支持点 (kimi, nudge)'), true, 'R1：kimi nudge 未接却 override enabled:true');
 
   // R2：已接点 events 越白名单
   const bad2 = validateTopologyExtended(fullTopo({ flowGate: { enabled: true, override: [{ when: { host: 'kimi' }, then: { events: { gate: 'Stop' } } }] } }));
@@ -243,7 +243,8 @@ try {
   assert.equal(out.kinds.staleness.thresholds.volumeUnit, 'bytes', 'pi override 镜像 adapter 现状：bytes');
   assert.equal(out.kinds.staleness.thresholds.arm, 8192, 'pi 镜像 DEFAULT_CONFIG L1=8192');
   assert.equal(out.kinds.staleness.thresholds.hard, 24576, 'pi 镜像 DEFAULT_CONFIG L2=24576');
-  assert.equal(out.kinds.nudge.mode, 'off');             // pi nudge 未接
+  assert.equal(out.kinds.nudge.mode, 'emit');            // pi nudge 已接 ⚙
+  assert.equal(out.kinds.flowGate.mode, 'emit');         // pi flowGate 已接 ⚙
   ok('CLI injection-policy：--adapter 校验 + JSON 投影');
 } catch (e) { bad('CLI injection-policy', e); }
 
@@ -326,8 +327,9 @@ try {
   assert.equal(st.kimi.bootstrap, 'config-driven', 'kimi bootstrap = ⚙（P-Kimi-mig 已迁）');
   assert.equal(st.kimi.menu, 'config-driven', 'kimi menu = ⚙');
   assert.equal(st.kimi.flowGate, 'config-driven', 'kimi flowGate = ⚙');
-  assert.equal(cells.filter((c) => c === 'config-driven').length, 6, 'pi/kimi 已接线各三格全 ⚙，claude 列尚无');
-  assert.equal(st.pi.nudge, 'todo', 'pi nudge = 🚧 TODO（能力有未接）');
+  assert.equal(cells.filter((c) => c === 'config-driven').length, 8, 'pi/kimi 已接线各格全 ⚙，claude 列尚无');
+  assert.equal(st.pi.nudge, 'config-driven', 'pi nudge = ⚙（已迁配置驱动）');
+  assert.equal(st.pi.flowGate, 'config-driven', 'pi flowGate = ⚙（已迁配置驱动）');
   assert.equal(st.kimi.staleness, 'unverified', 'kimi staleness = 🚧° 待核');
   assert.equal(st.kimi.nudge, 'degraded', 'kimi nudge = 🚧° 降级');
   assert.equal(st.claude.flowGate, 'hardcoded', 'claude flowGate = 🔒');

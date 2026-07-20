@@ -42,7 +42,7 @@ try {
 // 5. 非 ⚙ 格（硬编码/未接/未知）投影缺失是常态，不得误报
 try {
   assert.equal(isConfigDriveBroken('claude', 'staleness', null), false, 'claude.staleness 仍 🔒 → 无投影是常态');
-  assert.equal(isConfigDriveBroken('pi', 'nudge', null), false, 'pi.nudge 未接 → 不误报');
+  assert.equal(isConfigDriveBroken('kimi', 'nudge', null), false, 'kimi.nudge 未接 → 不误报');
   assert.equal(isConfigDriveBroken('nosuchhost', 'staleness', null), false, '未知 host → 不炸不误报');
   assert.equal(isConfigDriveBroken('pi', 'nosuchkind', null), false, '未知 kind → 不炸不误报');
   ok('isConfigDriveBroken：非 ⚙ 格不误报');

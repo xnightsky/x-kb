@@ -114,9 +114,17 @@ cli:
         stallTicks: 2
         scope: session
         events: { check: Stop }
+        override:
+          - when: { host: pi }
+            then:
+              events: { check: agent_settled }
       flowGate:
         enabled: true
         events: { gate: PreToolUse }
+        override:
+          - when: { host: pi }
+            then:
+              events: { gate: tool_call }
 
   # 层②:节点注册表——kb-* 的「flow 参与形态」= 披露式 prompt 节点（召回读 SKILLS.md，免对端安装）。
   nodes:

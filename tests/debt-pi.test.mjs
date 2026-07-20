@@ -282,6 +282,8 @@ try {
     bootstrap: { mode: 'emit' },
     menu: { mode: 'emit' },
     staleness: { mode: 'emit', thresholds: { volumeUnit: 'bytes', arm: 500, hard: 1500, cooldown: 1 } },
+    nudge: { mode: 'emit' },
+    flowGate: { mode: 'emit' },
   } });
   kbRoutingHook(pi);
   handlers.session_start({ type: 'session_start', reason: 'startup' }, ctx);

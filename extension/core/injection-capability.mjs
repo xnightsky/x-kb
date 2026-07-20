@@ -40,8 +40,8 @@ export const INJECTION_CAPABILITY = Object.freeze({
     bootstrap: { supported: true, configDriven: true, allowedEvents: { emit: ['context'] } },  // ⚙ 已迁配置驱动
     menu: { supported: true, configDriven: true, allowedEvents: { emit: ['context'] } },       // ⚙ 同上（core 失败降级支路）
     staleness: { supported: true, configDriven: true, allowedEvents: { inject: ['context'], account: ['agent_end'] } }, // ⚙ pilot 已迁配置驱动
-    nudge: { supported: false, roadmap: 'todo', allowedEvents: {} },     // 🚧 能力已核实（agent_settled→sendMessage），adapter 未接（P1）
-    flowGate: { supported: false, roadmap: 'todo', allowedEvents: {} },  // 🚧 能力已核实（tool_call→block），adapter 未接（P1）
+    nudge: { supported: true, configDriven: true, allowedEvents: { check: ['agent_settled'] }, allowedScopes: ['session'] },     // ⚙ 已迁配置驱动
+    flowGate: { supported: true, configDriven: true, allowedEvents: { gate: ['tool_call'] } },                                       // ⚙ 已迁配置驱动
   },
   kimi: {
     bootstrap: { supported: true, configDriven: true, allowedEvents: { emit: ['UserPromptSubmit'] } },  // ⚙ 本次迁配置驱动

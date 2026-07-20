@@ -50,14 +50,14 @@ import { resolve, dirname, basename } from 'node:path';
 import { appendFileSync, mkdirSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { evaluateKbDebt, evaluateFlowStall, KB_MARKER_RE, isKbDoctorCommand, isKbSkillPath } from '../core/kb-debt-core.mjs';
-import { stalenessReducerConfig, stalenessVolume, isConfigDriveBroken } from '../core/kb-injection-consume.mjs';
+import { stalenessReducerConfig, stalenessVolume, nudgeConfig, isConfigDriveBroken } from '../core/kb-injection-consume.mjs';
 import { buildPreToolDecision } from '../core/kb-gate.mjs';
 import { wrapTag } from '../core/kb-tag.mjs';
 import { renderBootstrap, renderScenarioMenu } from '../core/kb-menu.mjs';
 
 const MAX_INJECT_CHARS = 9000;       // 与 CC 侧对齐的注入体量上限
-/** pi adapter 已接线、需查配置驱动断链的 kind（nudge/flowGate 未接，不在此列）。 */
-const PI_INJECTION_KINDS = Object.freeze(['bootstrap', 'menu', 'staleness']);
+/** pi adapter 已接线、需查配置驱动断链的 kind。 */
+const PI_INJECTION_KINDS = Object.freeze(['bootstrap', 'menu', 'staleness', 'nudge', 'flowGate']);
 const STATE_ENTRY_TYPE = 'kb-debt';  // appendEntry 的 customType（持久化键）
 
 /**
@@ -185,8 +185,9 @@ export default function kbRoutingHook(pi) {
       const sessionKey = process.env.KB_FLOW_SESSION;
       if (!sessionKey) { dbg('agent_settled: no KB_FLOW_SESSION'); return; }
 
+      const nudgePolicy = kindPolicy('nudge');
       const instances = readFlowInstances(sessionKey);
-      const stall = evaluateFlowStall(state && state.flowSeen, instances, readConfig());
+      const stall = evaluateFlowStall(state && state.flowSeen, instances, nudgePolicy ? { ...nudgeConfig(nudgePolicy), ...readConfig() } : readConfig());
 
       state = state || {};
       state.flowSeen = stall.nextSeen;

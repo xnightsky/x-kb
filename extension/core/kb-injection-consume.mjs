@@ -36,6 +36,18 @@ export function stalenessVolume(staleness, byteVolume) {
 }
 
 /**
+ * 投影 nudge → stall 配置：提取 stallTicks，仅在有限正数时设入，
+ * 否则留空用 evaluateFlowStall 的 DEFAULT_CONFIG 兜底。
+ * @param {object|null|undefined} nudge - 投影的 kinds.nudge（含 stallTicks, scope）。
+ * @returns {{ stallTicks?: number }}
+ */
+export function nudgeConfig(nudge) {
+  const cfg = {};
+  if (nudge && typeof nudge.stallTicks === 'number' && nudge.stallTicks > 0) cfg.stallTicks = nudge.stallTicks;
+  return cfg;
+}
+
+/**
  * 配置驱动断链检测：能力矩阵声称 `<host>.<kind>` 已配置驱动（⚙），adapter 却没载到投影
  * → 该点正**静默**退回硬编码，矩阵在撒谎。
  *

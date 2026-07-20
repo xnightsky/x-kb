@@ -42,8 +42,8 @@ status: draft（架构定义 + 当前状态；code-backing 已落地；剩 valid
 ```js
 pi: {
   staleness: { supported: true,  configDriven: true,  allowedEvents: {…} },     // ⚙ 已迁
-  nudge:     { supported: false, roadmap: 'todo',      allowedEvents: {} },       // 🚧 能力已核实、未接
-  flowGate:  { supported: false, roadmap: 'todo',      allowedEvents: {} },       // 🚧
+  nudge:     { supported: true,  configDriven: true,  allowedEvents: {…} },     // ⚙ 已迁
+  flowGate:  { supported: true,  configDriven: true,  allowedEvents: {…} },     // ⚙ 已迁
 },
 kimi: {
   staleness: { supported: false, roadmap: 'unverified', allowedEvents: {} },      // 🚧° turns 待核
@@ -52,7 +52,7 @@ kimi: {
 ```
 
 - `roadmap ∈ { 'todo'（能力已核实、未接） | 'unverified'（待核） | 'degraded'（仅降级可行） | 'infeasible'（不可行） }`，**仅 `supported:false` 时有意义**。
-- `configDriven: bool`，**仅 `supported:true` 时有意义**；现 pi 三格与 kimi 三格为 `true`，claude 已接线格仍 `false`。
+- `configDriven: bool`，**仅 `supported:true` 时有意义**；现 pi 五格与 kimi 三格为 `true`，claude 已接线格仍 `false`。
 - 不变量（测试钉死）：`configDriven===true ⟹ supported===true`；`supported===true ⟹ roadmap 缺省`（已接线不谈 roadmap）；`supported===false ⟹ roadmap` 必填。
 - 进阶（让 flag 不撒谎）：`configDriven[<host>][*]===true` 当且仅当该 adapter 真读了投影（grep `loadInjectionKinds` / `kindPolicy`：pi 在 `extension/pi/index.mjs`、kimi 在 `extension/kimi/kb-kimi-hook.mjs`）。断链时对应文件会写 `WARN config-drive-broken <host>.<kind>`，使「声称 ⚙ 却没读到投影」不再静默。两者的告警都走无条件写日志、**不受 DEBUG 门控**（走 DEBUG 等于生产静默）。
 
@@ -67,16 +67,16 @@ kimi: {
 | `bootstrap` | 🔒 | ⚙ | ⚙ |
 | `menu` | 🔒 | ⚙ | ⚙ |
 | `staleness` | 🔒 | ⚙ | 🚧° ¹ |
-| `nudge` | 🔒 | 🚧 ² | 🚧° ³ |
-| `flowGate` | 🔒 | 🚧 ² | ⚙ |
+| `nudge` | 🔒 | ⚙ | 🚧° ² |
+| `flowGate` | 🔒 | ⚙ | ⚙ |
 
 `🚧°` = 待核/降级（非直接可接）。脚注（依注入设计 §七路线图）：
 
 1. **kimi staleness**：`bytes` 靠 Stop transcript（拿不到）；`turns` 路径待核（P3）。
-2. **pi nudge / flowGate**：能力已核实（`agent_settled`→`sendMessage(followUp)` / `tool_call`→`block`），adapter 未接（P1，弱模型优先）。
-3. **kimi nudge**：`default` 桶无法隔离，`global` 降级待接、默认关须显式 opt-in（P3）。
+2. **kimi nudge**：`default` 桶无法隔离，`global` 降级待接、默认关须显式 opt-in（P3）。
 
-**现状：pi 已接线三格（`bootstrap`/`menu`/`staleness`）与 kimi 已接线三格（`bootstrap`/`menu`/`flowGate`）全 ⚙——两列的迁移轨都已走完；仅 claude 列的已接线格仍 🔒（P-CC 待迁）。** 且有 4 格是 `🚧/🚧°`（能力有/待核、未实装），不是「不可行」。
+**现状：pi 已接线五格（`bootstrap`/`menu`/`staleness`/`nudge`/`flowGate`）全 ⚙——pi 列的迁移轨已走完；kimi 已接线三格（`bootstrap`/`menu`/`flowGate`）全 ⚙。仅 claude 列的已接线格仍 🔒（P-CC 待迁）。** 且有 2 格是 `🚧°`（kimi 待核/降级），不是「不可行」。
+
 （`codex` 未进 `INJECTION_HOSTS`，接线后加一列，现视作整列 `🚧°`。）
 
 ## 四、反烂机制（照本仓「代码=真相 / 校验兜底 / 文档渲染」范式）
