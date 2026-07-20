@@ -37,7 +37,7 @@
 | `package.json` | 注册 `test:injection-consume` 进 check 链 | Task 1 |
 | 文档 ×2-3 | 注入设计 §七/§十二 记 pi 迁移；base.yaml 注释 | Task 4 |
 
-序：Task 1（纯映射）→ Task 2（镜像修正，**必须在 3 之前**否则 pi 行为漂移）→ Task 3（接线）→ Task 4（文档）。
+序：Task 1（纯映射）→ Task 2（镜像修正，**必须在 3 之前**否则 pi 行为漂移）→ Task 3（接线）→ Task 4（翻配置驱动格 🔒→⚙，**依赖 3**）→ Task 5（文档）。
 
 ---
 
@@ -379,7 +379,83 @@ git commit -m "feat(pi): staleness 改读 injection-policy 投影驱动（mode/v
 
 ---
 
-## Task 4: 文档对齐（纯文档，不走 TDD）
+## Task 4: 翻 pi.staleness 配置驱动格（🔒→⚙）+ 同步矩阵/文档/测试
+
+> **依赖 Task 3**（pi 真读投影后，`pi.staleness` 才事实上配置驱动）。本 Task 把这事实翻进能力矩阵常量、状态文档表、基建 Test 12——否则矩阵撒谎（说 🔒 实为 ⚙），或 Test 12 / 镜像 Test 13 红。本 Task **只翻声明，不碰 adapter 运行时**（pi 接线在 Task 3 已提交）。
+
+**Files:**
+- Modify: `tests/injection-policy.test.mjs`（基建 Test 12 的 pi.staleness 断言）
+- Modify: `extension/core/injection-capability.mjs`（pi.staleness `configDriven` false→true）
+- Modify: `docs/architecture/injection-config-driven-status.md`（§三 表 pi staleness 🔒→⚙）
+
+- [ ] **Step 1: 改基建 Test 12 断言（先红）**
+
+`tests/injection-policy.test.mjs`（约 L320-321，`configDriven/roadmap 不变量` 那块内）：
+
+FIND:
+
+```js
+  assert.equal(cells.includes('config-driven'), false, '现状：一格 ⚙ 都没有');
+  assert.equal(st.pi.staleness, 'hardcoded', 'pi staleness = 🔒');
+```
+
+REPLACE:
+
+```js
+  assert.equal(st.pi.staleness, 'config-driven', 'pi staleness = ⚙（pilot 已迁配置驱动）');
+  assert.equal(cells.filter((c) => c === 'config-driven').length, 1, '仅 pi staleness 一格 ⚙');
+```
+
+- [ ] **Step 2: 跑测试确认失败**
+
+Run: `X_KB_DIR= node tests/injection-policy.test.mjs`
+Expected: FAIL —— 常量 `pi.staleness.configDriven` 仍 false → `deriveInjectionStatus` 得 'hardcoded'，新断言 `st.pi.staleness==='config-driven'` 不符。
+
+- [ ] **Step 3: 翻常量 configDriven**
+
+`extension/core/injection-capability.mjs` pi 块的 staleness 那行：
+
+FIND:
+
+```js
+    staleness: { supported: true, configDriven: false, allowedEvents: { inject: ['context'], account: ['agent_end'] } },
+```
+
+REPLACE:
+
+```js
+    staleness: { supported: true, configDriven: true, allowedEvents: { inject: ['context'], account: ['agent_end'] } }, // ⚙ pilot 已迁配置驱动
+```
+
+- [ ] **Step 4: 更新状态文档表 pi staleness 格**
+
+`docs/architecture/injection-config-driven-status.md` §三 表：
+
+FIND: `| \`staleness\` | 🔒 | 🔒 | 🚧° ¹ |`
+REPLACE: `| \`staleness\` | 🔒 | ⚙ | 🚧° ¹ |`
+
+并把 §三 末尾这句：
+
+FIND: `**现状：所有已接线格全 🔒，一格 ⚙ 都没有——配置块目前对所有 adapter 零驱动。**`
+REPLACE: `**现状：pi \`staleness\` 已翻 ⚙（首个配置驱动格，pilot）；其余已接线格仍 🔒。**`
+
+- [ ] **Step 5: 跑测试确认全绿**
+
+Run: `X_KB_DIR= node tests/injection-policy.test.mjs`
+Expected: PASS —— Test 12（pi.staleness='config-driven'、仅一格 ⚙）+ Test 13（镜像：文档 ⚙ == 常量派生 'config-driven'→⚙）绿。
+
+- [ ] **Step 6: 全量 + 提交**
+
+Run: `X_KB_DIR= pnpm run check`（EXIT=0）；`git diff --stat`（仅 `injection-capability.mjs`、`injection-policy.test.mjs`、状态文档；**无 adapter 运行时**）
+
+```bash
+git add extension/core/injection-capability.mjs tests/injection-policy.test.mjs docs/architecture/injection-config-driven-status.md
+git commit -m "feat(injection): pi.staleness 翻配置驱动格 🔒→⚙（pilot 迁移完成）"
+```
+
+---
+
+## Task 5: 文档对齐（纯文档，不走 TDD）
 
 > 依 `AGENTS.ai.md`：只改 Markdown，不造契约测试。
 
