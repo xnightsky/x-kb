@@ -50,6 +50,7 @@ import { resolve, dirname } from 'node:path';
 import { appendFileSync, mkdirSync, existsSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { evaluateKbDebt, KB_MARKER_RE, isKbDoctorCommand, isKbSkillPath } from '../core/kb-debt-core.mjs';
+import { stalenessReducerConfig, stalenessVolume } from '../core/kb-injection-consume.mjs';
 import { wrapTag } from '../core/kb-tag.mjs';
 import { renderBootstrap, renderScenarioMenu } from '../core/kb-menu.mjs';
 
@@ -66,6 +67,8 @@ export default function kbRoutingHook(pi) {
   let state = null;
   /** 本会话（extension 实例）是否已尝试 bootstrap：首个 context 一次；新进程/resume 重开随之重试。 @type {boolean} */
   let bootstrapInjected = false;
+  /** 本会话缓存的 staleness 有效策略（undefined=未载；null=载过但不可用→退回现状）。 @type {object|null|undefined} */
+  let stalenessPolicy;
 
   // pi 不给子进程注 session id（无 CLAUDE_CODE_SESSION_ID）→ flow 状态会全塌进 'default' 桶（多 pi 会话互相看到）。
   // 工厂加载时捕获外部已设值：非空则一律尊重（用户显式指定优先），否则 session_start 用 pi 稳定 sessionId 注入。
@@ -87,14 +90,21 @@ export default function kbRoutingHook(pi) {
   // —— 检查点（粗粒度）：每次用户回应末，扫新 messages 做一次判定 ——
   pi.on('agent_end', (event, ctx) => {
     try {
+      if (stalenessPolicy === undefined) stalenessPolicy = loadStalenessPolicy(); // 会话内载一次并缓存（含 null）
+      // 投影关（off）→ 整段跳过，不评估、不累债、不持久化
+      if (stalenessPolicy && stalenessPolicy.mode === 'off') { dbg('agent_end: staleness off（投影关）'); return; }
       // 实证：agent_end.messages 是**本次回应**的 messages（per-loop，非累积全史）→ 直接扫全部，不做 delta
       const msgs = Array.isArray(event && event.messages) ? event.messages : [];
-      const { volume, kbSync } = scanResponse(msgs);
-      const r = evaluateKbDebt(state, { volume, kbSync }, readConfig());
+      const { volume: byteVolume, kbSync } = scanResponse(msgs);
+      // 投影可用→按其 volumeUnit/阈值；否则退回现状（字节 + env/DEFAULT）。env(KB_DEBT_THRESHOLDS) 过渡期仍压过投影。
+      const volume = stalenessPolicy ? stalenessVolume(stalenessPolicy, byteVolume) : byteVolume;
+      const cfg = stalenessPolicy ? { ...stalenessReducerConfig(stalenessPolicy), ...readConfig() } : readConfig();
+      const r = evaluateKbDebt(state, { volume, kbSync }, cfg);
       state = r.nextState;
-      if (r.injection) { state.pending = { level: r.injection.level }; logInjection(r.injection); } // pending 进 state 一起持久化
+      const emit = !stalenessPolicy || stalenessPolicy.mode === 'emit'; // 无投影=现状(恒 emit)；有投影=按 mode（shadow 照算不推）
+      if (r.injection && emit) { state.pending = { level: r.injection.level }; logInjection(r.injection); } // pending 进 state 一起持久化
       persist(pi, state);                     // appendEntry 持久化（armed/debt/level/pending），供下次 --continue/resume 重建
-      dbg(`agent_end msgs=${msgs.length} roles=${msgs.map((m) => m && m.role).join('/')} volume=${volume} kbSync=${kbSync} armed=${state.armed} debt=${state.kbDebt} level=${state.reminderLevel} inject=${r.injection ? 'L' + r.injection.level : 'no'}`);
+      dbg(`agent_end msgs=${msgs.length} volume=${volume} kbSync=${kbSync} mode=${stalenessPolicy ? stalenessPolicy.mode : 'fallback'} armed=${state.armed} debt=${state.kbDebt} level=${state.reminderLevel} inject=${r.injection && emit ? 'L' + r.injection.level : 'no'}`);
     } catch (e) { dbg('agent_end ERR ' + (e && e.message)); }
   });
 
@@ -224,6 +234,17 @@ function fetchKbJson(args, stubEnv) {
     if (r.status !== 0 || !r.stdout || !r.stdout.trim()) return null;
     return JSON.parse(r.stdout);
   } catch { return null; }
+}
+
+/**
+ * 载注入投影的 staleness 有效策略：KB_INJECTION_POLICY_JSON stub 优先（测试 seam），
+ * 否则 spawn `injection-policy --adapter pi --json`。返回 kinds.staleness 或 null
+ * （null → 调用方退回现状硬编码；spawn 失败/无拓扑同样 null，永不破环）。
+ * @returns {object|null}
+ */
+function loadStalenessPolicy() {
+  const proj = fetchKbJson(['injection-policy', '--adapter', 'pi', '--json'], 'KB_INJECTION_POLICY_JSON');
+  return proj && proj.kinds && proj.kinds.staleness ? proj.kinds.staleness : null;
 }
 
 // —— 持久化（appendEntry / getEntries）——

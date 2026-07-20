@@ -25,6 +25,7 @@ process.env.KB_DEBT_LOG = join(workDir, 'pi-inject.log');
 delete process.env.KB_DEBT_DEBUG;
 process.env.KB_MENU_SCENARIOS = '[]'; // 默认关菜单注入（空场景→null）：staleness 测试不受菜单干扰；菜单测试内临时置真实场景
 process.env.KB_CORE_JSON = 'null';      // 默认关 core 注入；bootstrap 测试内临时置真实 core
+process.env.KB_INJECTION_POLICY_JSON = 'null'; // 默认无投影 → pi 退回现状硬编码（既有 6 例行为不变、零 spawn）
 
 const { default: kbRoutingHook } = await import('../extension/pi/index.mjs');
 
@@ -200,6 +201,55 @@ try {
   assert.equal(allFailedEvent.messages.length, 1, 'core/scenarios 双失败时静默');
   ok('首轮 bootstrap（每会话一次）+ adapter 正文一致 + Pi 降级矩阵');
 } catch (e) { bad('bootstrap inject', e); }
+
+// 7. 投影 mode=shadow：reducer 照算记账（level 照升），但不设 pending（不推模型）
+try {
+  const entries = [];
+  const { pi, ctx, handlers } = makePi(entries);
+  process.env.KB_INJECTION_POLICY_JSON = JSON.stringify({ kinds: { staleness: { mode: 'shadow', thresholds: { volumeUnit: 'bytes', arm: 500, hard: 1500, cooldown: 1 } } } });
+  kbRoutingHook(pi);
+  handlers.session_start({ type: 'session_start', reason: 'startup' }, ctx);
+  handlers.agent_end(agentEnd([userMsg('读 kb'), asstToolCall('read', { file_path: 'skills-def/kb-recall/SKILLS.md' }), toolResult('x'), asstText('done')]), ctx);
+  handlers.agent_end(agentEnd([userMsg('读大文件'), asstToolCall('read', { file_path: 'pnpm-lock.yaml' }), toolResult(big(3000)), asstText('done')]), ctx);
+  process.env.KB_INJECTION_POLICY_JSON = 'null';
+  const s = lastState(entries);
+  assert.equal(s.reminderLevel, 1, 'shadow：reducer 照算（level 照升）');
+  assert.equal(s.pending == null, true, 'shadow：不设 pending（不推）');
+  ok('投影 mode=shadow：照算记账、不推');
+} catch (e) { process.env.KB_INJECTION_POLICY_JSON = 'null'; bad('shadow mode', e); }
+
+// 8. 投影 mode=off：agent_end 早退，不评估、无任何持久化
+try {
+  const entries = [];
+  const { pi, ctx, handlers } = makePi(entries);
+  process.env.KB_INJECTION_POLICY_JSON = JSON.stringify({ kinds: { staleness: { mode: 'off', thresholds: { volumeUnit: 'bytes', arm: 500, hard: 1500, cooldown: 1 } } } });
+  kbRoutingHook(pi);
+  handlers.session_start({ type: 'session_start', reason: 'startup' }, ctx);
+  handlers.agent_end(agentEnd([userMsg('读 kb'), asstToolCall('read', { file_path: 'skills-def/kb-recall/SKILLS.md' }), toolResult('x'), asstText('done')]), ctx);
+  handlers.agent_end(agentEnd([userMsg('读大文件'), asstToolCall('read', { file_path: 'pnpm-lock.yaml' }), toolResult(big(3000)), asstText('done')]), ctx);
+  process.env.KB_INJECTION_POLICY_JSON = 'null';
+  assert.equal(lastState(entries), null, 'off：agent_end 早退，无持久化（entries 空）');
+  ok('投影 mode=off：整段跳过');
+} catch (e) { process.env.KB_INJECTION_POLICY_JSON = 'null'; bad('off mode', e); }
+
+// 9. 投影 volumeUnit=turns：每回合体量恒 1，两漂移回合越 arm=2 → L1（与字节无关）
+//    ★须临时撤 KB_DEBT_THRESHOLDS：按 D-M-env，env 阈值压过投影 → 不撤则投影 arm:2 被 env 500 盖掉，本例测不到投影驱动。
+try {
+  const entries = [];
+  const { pi, ctx, handlers } = makePi(entries);
+  delete process.env.KB_DEBT_THRESHOLDS;
+  process.env.KB_INJECTION_POLICY_JSON = JSON.stringify({ kinds: { staleness: { mode: 'emit', thresholds: { volumeUnit: 'turns', arm: 2, hard: 5, cooldown: 1 } } } });
+  kbRoutingHook(pi);
+  handlers.session_start({ type: 'session_start', reason: 'startup' }, ctx);
+  handlers.agent_end(agentEnd([userMsg('读 kb'), asstToolCall('read', { file_path: 'skills-def/kb-recall/SKILLS.md' }), toolResult('x'), asstText('done')]), ctx); // arm
+  handlers.agent_end(agentEnd([userMsg('a'), asstText('小回合无 KB')]), ctx);   // +1
+  handlers.agent_end(agentEnd([userMsg('b'), asstText('又一小回合')]), ctx);     // +1 → debt=2≥arm
+  process.env.KB_INJECTION_POLICY_JSON = 'null';
+  process.env.KB_DEBT_THRESHOLDS = '500,1500';
+  const s = lastState(entries);
+  assert.equal(s.reminderLevel, 1, 'turns：两漂移回合各 +1 越 arm=2 → L1（与字节无关）');
+  ok('投影 volumeUnit=turns：按回合计量驱动 + 投影阈值生效');
+} catch (e) { process.env.KB_INJECTION_POLICY_JSON = 'null'; process.env.KB_DEBT_THRESHOLDS = '500,1500'; bad('turns volumeUnit', e); }
 
 rmSync(workDir, { recursive: true, force: true });
 console.log(`\ndebt-pi test: ${pass} ok, ${fail} failed`);
