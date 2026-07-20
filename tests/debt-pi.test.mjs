@@ -12,7 +12,7 @@
  */
 
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -250,6 +250,40 @@ try {
   assert.equal(s.reminderLevel, 1, 'turns：两漂移回合各 +1 越 arm=2 → L1（与字节无关）');
   ok('投影 volumeUnit=turns：按回合计量驱动 + 投影阈值生效');
 } catch (e) { process.env.KB_INJECTION_POLICY_JSON = 'null'; process.env.KB_DEBT_THRESHOLDS = '500,1500'; bad('turns volumeUnit', e); }
+
+// 10. 配置驱动断链告警：矩阵说 pi.staleness 是 ⚙、投影却载不到 → 必须留痕。
+//     ★不得走 dbg()：dbg 由 KB_DEBT_DEBUG 门控，生产默认关 → 那样仍是静默失效（本例 KB_DEBT_DEBUG 已 delete）。
+try {
+  const logPath = process.env.KB_DEBT_LOG;
+  rmSync(logPath, { force: true });
+  const entries = [];
+  const { pi, ctx, handlers } = makePi(entries);
+  process.env.KB_INJECTION_POLICY_JSON = 'null';       // 载不到投影（spawn 失败/无拓扑的等价物）
+  kbRoutingHook(pi);
+  handlers.session_start({ type: 'session_start', reason: 'startup' }, ctx);
+  handlers.agent_end(agentEnd([userMsg('hi'), asstText('done')]), ctx);
+  assert.equal(existsSync(logPath), true, '断链时必须写日志（非 dbg 门控）');
+  const log = readFileSync(logPath, 'utf-8');
+  assert.match(log, /config-drive-broken/, '日志含机器可 grep 的断链标记');
+  assert.match(log, /pi\.staleness/, '标明是哪个格断链');
+  ok('配置驱动断链 → 无条件留痕（不被 KB_DEBT_DEBUG 门控）');
+} catch (e) { bad('config-drive-broken 告警', e); }
+
+// 11. 投影正常时不得误报（避免告警疲劳把真信号淹掉）
+try {
+  const logPath = process.env.KB_DEBT_LOG;
+  rmSync(logPath, { force: true });
+  const entries = [];
+  const { pi, ctx, handlers } = makePi(entries);
+  process.env.KB_INJECTION_POLICY_JSON = JSON.stringify({ kinds: { staleness: { mode: 'emit', thresholds: { volumeUnit: 'bytes', arm: 500, hard: 1500, cooldown: 1 } } } });
+  kbRoutingHook(pi);
+  handlers.session_start({ type: 'session_start', reason: 'startup' }, ctx);
+  handlers.agent_end(agentEnd([userMsg('hi'), asstText('done')]), ctx);
+  process.env.KB_INJECTION_POLICY_JSON = 'null';
+  const log = existsSync(logPath) ? readFileSync(logPath, 'utf-8') : '';
+  assert.doesNotMatch(log, /config-drive-broken/, '投影正常 → 零告警');
+  ok('投影正常 → 不误报断链');
+} catch (e) { process.env.KB_INJECTION_POLICY_JSON = 'null'; bad('断链不误报', e); }
 
 rmSync(workDir, { recursive: true, force: true });
 console.log(`\ndebt-pi test: ${pass} ok, ${fail} failed`);

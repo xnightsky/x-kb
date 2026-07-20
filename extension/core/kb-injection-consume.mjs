@@ -7,6 +7,8 @@
  * 见 docs/design/2026-07-20-injection-policy-topologization-design.md §五。
  */
 
+import { INJECTION_CAPABILITY } from './injection-capability.mjs';
+
 /**
  * 投影 staleness → reducer config：仅在 arm/hard/cooldown 为有限数时设入，
  * 否则留空让 evaluateKbDebt 用 DEFAULT_CONFIG 兜底（避免用 undefined 覆盖默认）。
@@ -31,4 +33,26 @@ export function stalenessReducerConfig(staleness) {
 export function stalenessVolume(staleness, byteVolume) {
   const unit = staleness && staleness.thresholds && staleness.thresholds.volumeUnit;
   return unit === 'turns' ? 1 : byteVolume;
+}
+
+/**
+ * 配置驱动断链检测：能力矩阵声称 `<host>.<kind>` 已配置驱动（⚙），adapter 却没载到投影
+ * → 该点正**静默**退回硬编码，矩阵在撒谎。
+ *
+ * 为什么需要它：adapter 载投影失败一律吞错退回硬编码（永不破环），于是「配置驱动在生产里
+ * 彻底失效」与「一切正常」在可观测面上**不可区分**——单测因 stub 了 spawn 而全绿、
+ * `injection-policy --status` 照样显示 ⚙、adapter 行为看似正常。本谓词把这条静默失效
+ * 变成可判定事实，供各 adapter 自行喊（日志/警告通道；本函数零 I/O）。
+ * 真机佐证见 TODO「P-Pi pilot 真机验证」。
+ *
+ * @param {string} host - 宿主 id（INJECTION_CAPABILITY 的键，如 'pi'）。
+ * @param {string} kind - 注入 kind（如 'staleness'）。
+ * @param {object|null|undefined} policy - adapter 实际载到的该 kind 有效策略（null=没载到）。
+ * @returns {boolean} true=矩阵声称 ⚙ 但投影缺失（断链）；未知 host/kind 一律 false（不炸不误报）。
+ */
+export function isConfigDriveBroken(host, kind, policy) {
+  if (policy) return false;
+  const byHost = INJECTION_CAPABILITY[host];
+  const cap = byHost && byHost[kind];
+  return !!(cap && cap.configDriven === true);
 }

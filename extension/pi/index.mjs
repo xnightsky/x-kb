@@ -50,7 +50,7 @@ import { resolve, dirname } from 'node:path';
 import { appendFileSync, mkdirSync, existsSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { evaluateKbDebt, KB_MARKER_RE, isKbDoctorCommand, isKbSkillPath } from '../core/kb-debt-core.mjs';
-import { stalenessReducerConfig, stalenessVolume } from '../core/kb-injection-consume.mjs';
+import { stalenessReducerConfig, stalenessVolume, isConfigDriveBroken } from '../core/kb-injection-consume.mjs';
 import { wrapTag } from '../core/kb-tag.mjs';
 import { renderBootstrap, renderScenarioMenu } from '../core/kb-menu.mjs';
 
@@ -244,7 +244,13 @@ function fetchKbJson(args, stubEnv) {
  */
 function loadStalenessPolicy() {
   const proj = fetchKbJson(['injection-policy', '--adapter', 'pi', '--json'], 'KB_INJECTION_POLICY_JSON');
-  return proj && proj.kinds && proj.kinds.staleness ? proj.kinds.staleness : null;
+  const staleness = proj && proj.kinds && proj.kinds.staleness ? proj.kinds.staleness : null;
+  // 断链留痕：矩阵声称 pi.staleness 是 ⚙ 却没载到投影 → 正静默退回硬编码。
+  // 走 writeLog 而非 dbg：dbg 由 KB_DEBT_DEBUG 门控（生产默认关），那样等于没喊。
+  if (isConfigDriveBroken('pi', 'staleness', staleness)) {
+    writeLog(`${new Date().toISOString()} [pi] WARN config-drive-broken pi.staleness — 能力矩阵声称配置驱动(⚙)，但 injection-policy 投影不可用，本会话退回硬编码默认（改 .kb-topology.yaml 不会生效）。查：x-kb injection-policy --adapter pi --json`);
+  }
+  return staleness;
 }
 
 // —— 持久化（appendEntry / getEntries）——

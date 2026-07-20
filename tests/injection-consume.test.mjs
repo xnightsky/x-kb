@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* injection-consume.test.mjs — 投影 staleness → reducer 输入的纯映射单测 */
 import assert from 'node:assert/strict';
-import { stalenessReducerConfig, stalenessVolume } from '../extension/core/kb-injection-consume.mjs';
+import { stalenessReducerConfig, stalenessVolume, isConfigDriveBroken } from '../extension/core/kb-injection-consume.mjs';
 
 let pass = 0, fail = 0;
 const ok = (n) => { pass++; console.log(`OK   ${n}`); };
@@ -31,6 +31,22 @@ try {
   assert.equal(stalenessVolume(null, 42), 42);
   ok('stalenessVolume：turns→1 / bytes→原量');
 } catch (e) { bad('stalenessVolume', e); }
+
+// 4. 配置驱动断链检测：矩阵声称 ⚙ 却没载到投影 = adapter 正静默退回硬编码（矩阵撒谎）
+try {
+  assert.equal(isConfigDriveBroken('pi', 'staleness', null), true, 'pi.staleness 是 ⚙，投影 null → 断链');
+  assert.equal(isConfigDriveBroken('pi', 'staleness', { mode: 'emit' }), false, '投影在手 → 不算断链');
+  ok('isConfigDriveBroken：⚙ 格投影缺失即断链');
+} catch (e) { bad('isConfigDriveBroken 断链', e); }
+
+// 5. 非 ⚙ 格（硬编码/未接/未知）投影缺失是常态，不得误报
+try {
+  assert.equal(isConfigDriveBroken('claude', 'staleness', null), false, 'claude.staleness 仍 🔒 → 无投影是常态');
+  assert.equal(isConfigDriveBroken('pi', 'nudge', null), false, 'pi.nudge 未接 → 不误报');
+  assert.equal(isConfigDriveBroken('nosuchhost', 'staleness', null), false, '未知 host → 不炸不误报');
+  assert.equal(isConfigDriveBroken('pi', 'nosuchkind', null), false, '未知 kind → 不炸不误报');
+  ok('isConfigDriveBroken：非 ⚙ 格不误报');
+} catch (e) { bad('isConfigDriveBroken 不误报', e); }
 
 console.log(`\ninjection-consume test: ${pass} ok, ${fail} failed`);
 process.exit(fail > 0 ? 1 : 0);
