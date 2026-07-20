@@ -253,5 +253,31 @@ try {
   ok('version 冲突报错');
 } catch (e) { bad('version conflict', e); }
 
+// override 按 when 键合并：同 when 整项替换、新 when 追加、base 独有保留、base 不被污染
+try {
+  const mkTopo = (staleness) => ({ version: 2, skills: {}, cli: { router: 'kb-routing', nodes: {}, scenarios: [], hook: { injection: { staleness } } } });
+  const base = mkTopo({ enabled: false, override: [
+    { when: { host: 'claude' }, then: { volumeUnit: 'bytes' } },
+    { when: { host: 'claude', model: 'claude-haiku-4-5' }, then: { enabled: true } },
+    { when: { host: 'pi' }, then: { enabled: true } },
+  ] });
+  const derived = mkTopo({ override: [ { when: { host: 'pi' }, then: { armThreshold: 10 } } ] });
+  const { data, errors } = mergeTopology(base, derived);
+  assert.deepEqual(errors, []);
+  const ov = data.cli.hook.injection.staleness.override;
+  assert.equal(ov.length, 3, '同 when 替换、其余存活 → 仍三条');
+  assert.deepEqual(ov[0].when, { host: 'claude' }, 'claude 存活原位');
+  assert.deepEqual(ov[2], { when: { host: 'pi' }, then: { armThreshold: 10 } }, 'pi 整条被派生替换');
+  assert.equal(base.cli.hook.injection.staleness.override.length, 3, 'base 未被就地改写');
+  assert.deepEqual(base.cli.hook.injection.staleness.override[2], { when: { host: 'pi' }, then: { enabled: true } }, 'base pi 条未被篡改');
+
+  // 新 when 追加末尾
+  const d2 = mkTopo({ override: [ { when: { host: 'kimi' }, then: { enabled: false } } ] });
+  const ov2 = mergeTopology(base, d2).data.cli.hook.injection.staleness.override;
+  assert.equal(ov2.length, 4, '新 when 追加末尾');
+  assert.deepEqual(ov2[3].when, { host: 'kimi' });
+  ok('extends：override 按 when 键合并（替换/追加/base 不污染）');
+} catch (e) { bad('override by-when 合并', e); }
+
 console.log(`\ntopology-extends test: ${pass} ok, ${fail} failed`);
 process.exit(fail ? 1 : 0);

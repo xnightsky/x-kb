@@ -148,6 +148,46 @@ function mergeScenarios(base = [], derived = []) {
   return out;
 }
 
+/** 规范化 when 指纹为合并键：维序固定、省略维即 '*'（与 overrides「省略=*」自洽）。 */
+function whenKey(when = {}) {
+  return ['host', 'model', 'situation'].map((d) => when?.[d] ?? '*').join('|');
+}
+
+/** injection.<kind>.override 按 when 键合并：同 when 整项替换（原位）、新 when 追加、base 独有保留。 */
+function mergeInjectionOverrides(base = [], derived = []) {
+  const out = [...base];
+  const idx = new Map(base.map((o, i) => [whenKey(o?.when), i]));
+  for (const d of derived) {
+    const k = whenKey(d?.when);
+    if (idx.has(k)) out[idx.get(k)] = d;
+    else { idx.set(k, out.length); out.push(d); }
+  }
+  return out;
+}
+
+/**
+ * cli.hook 结构感知合并：先通用深合并（policyVersion/各 kind 基线标量等），
+ * 再把 injection.<kind>.override 数组改用按-when 键合并（覆盖 deepMergePlain 的整列表替换）。
+ * 浅拷贝 injection map 与被改 kind 对象，避免就地改写输入（deepMergePlain 对单侧键返回原引用）。
+ */
+function mergeHook(base, derived) {
+  if (derived === undefined) return base;
+  if (base === undefined) return derived;
+  const merged = deepMergePlain(base, derived);
+  const bInj = base.injection, dInj = derived.injection;
+  if (bInj || dInj) {
+    const injOut = { ...merged.injection };
+    for (const kind of Object.keys(injOut)) {
+      const bOv = bInj?.[kind]?.override, dOv = dInj?.[kind]?.override;
+      if (Array.isArray(bOv) || Array.isArray(dOv)) {
+        injOut[kind] = { ...injOut[kind], override: mergeInjectionOverrides(bOv ?? [], dOv ?? []) };
+      }
+    }
+    merged.injection = injOut;
+  }
+  return merged;
+}
+
 /**
  * `cli` 桶合并：禁止整体 spread 覆盖，逐子段分别合并——
  * `enable` 标量派生覆盖（总闸经 extends 展开须存活，否则运行时文件的 cli.enable 被丢）；
@@ -184,10 +224,11 @@ function mergeCli(base = {}, derived = {}) {
   if (base.trace !== undefined || derived.trace !== undefined) {
     merged.trace = { ...base.trace, ...derived.trace };
   }
-  // cli.hook（注入策略等 hook 域配置）经 extends 存活：深合并子段（injection 块含 kind/override/policyVersion）；
-  // 两侧皆无则省略该键（保持既有 deepEqual 断言不被平白加键破坏）。数组（如 override 列表）整体替换。
+  // cli.hook（注入策略等 hook 域配置）经 extends 存活：结构感知合并——
+  // injection.<kind>.override 数组按 when 键合并（同 when 整项替换、新 when 追加、base 独有保留，
+  // 对齐 mergeScenarios），其余子段深合并；两侧皆无则省略该键。
   if (base.hook !== undefined || derived.hook !== undefined) {
-    merged.hook = deepMergePlain(base.hook, derived.hook);
+    merged.hook = mergeHook(base.hook, derived.hook);
   }
   return { cli: merged, errors };
 }
