@@ -81,8 +81,8 @@ const EMIT_STALENESS = process.env.KB_DEBT_EMIT === '1';
 // 模块级而非层层传参：两个 spawn 助手（runKbCliJson / runChainsStatus）都要读，且只在 main 内一次性置值。
 let HOOK_EVENT = null;
 
-/** claude adapter 已接、需查配置驱动断链的 kind（本批只 bootstrap 和 menu）。 */
-const CLAUDE_INJECTION_KINDS = Object.freeze(['bootstrap', 'menu']);
+/** claude adapter 已接、需查配置驱动断链的 kind（本批 bootstrap/menu/flowGate）。 */
+const CLAUDE_INJECTION_KINDS = Object.freeze(['bootstrap', 'menu', 'flowGate']);
 /** 投影 kinds 进程内缓存：undefined=未载；null=载过但不可用→全 kind 退回现状（恒发）。 */
 let injectionKinds;
 
@@ -106,6 +106,7 @@ function main() {
 
     if (eventName === 'PreToolUse') {
       if (payload.tool_name === 'Bash' && isFlowNextCommand(payload.tool_input?.command)) {
+        if (!shouldEmit(payload.cwd, 'flowGate', payload.session_id)) return done();
         const attention = runKbCliJson(payload.cwd, ['attention', '--status', '--json'], payload.session_id);
         const decision = buildPreToolDecision(payload, attention);
         if (decision) process.stdout.write(JSON.stringify(decision));

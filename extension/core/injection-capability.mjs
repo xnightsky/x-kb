@@ -34,7 +34,7 @@ export const INJECTION_CAPABILITY = Object.freeze({
     menu: { supported: true, configDriven: true, allowedEvents: { emit: ['SessionStart'] } },       // ⚙ 同上（core 失败降级支路）
     staleness: { supported: true, configDriven: false, allowedEvents: { inject: ['Stop'], account: ['Stop'] } },
     nudge: { supported: true, configDriven: false, allowedEvents: { check: ['Stop'] }, allowedScopes: ['session'] },
-    flowGate: { supported: true, configDriven: false, allowedEvents: { gate: ['PreToolUse'] } },
+    flowGate: { supported: true, configDriven: true, allowedEvents: { gate: ['PreToolUse'] } },  // ⚙ 本次迁配置驱动
   },
   pi: {
     bootstrap: { supported: true, configDriven: true, allowedEvents: { emit: ['context'] } },  // ⚙ 已迁配置驱动

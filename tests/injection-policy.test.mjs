@@ -327,12 +327,12 @@ try {
   assert.equal(st.kimi.bootstrap, 'config-driven', 'kimi bootstrap = ⚙（P-Kimi-mig 已迁）');
   assert.equal(st.kimi.menu, 'config-driven', 'kimi menu = ⚙');
   assert.equal(st.kimi.flowGate, 'config-driven', 'kimi flowGate = ⚙');
-  assert.equal(cells.filter((c) => c === 'config-driven').length, 10, 'pi/kimi/claude(bootstrap/menu) 已接线各格全 ⚙');
+  assert.equal(cells.filter((c) => c === 'config-driven').length, 11, 'pi/kimi/claude(bootstrap/menu/flowGate) 已接线各格全 ⚙');
   assert.equal(st.pi.nudge, 'config-driven', 'pi nudge = ⚙（已迁配置驱动）');
   assert.equal(st.pi.flowGate, 'config-driven', 'pi flowGate = ⚙（已迁配置驱动）');
   assert.equal(st.kimi.staleness, 'unverified', 'kimi staleness = 🚧° 待核');
   assert.equal(st.kimi.nudge, 'degraded', 'kimi nudge = 🚧° 降级');
-  assert.equal(st.claude.flowGate, 'hardcoded', 'claude flowGate = 🔒');
+  assert.equal(st.claude.flowGate, 'config-driven', 'claude flowGate = ⚙');
   assert.equal(INJECTION_STATUS_GLYPH.hardcoded, '🔒');
   assert.equal(INJECTION_STATUS_GLYPH.todo, '🚧');
   assert.equal(INJECTION_STATUS_GLYPH.unverified, '🚧°');

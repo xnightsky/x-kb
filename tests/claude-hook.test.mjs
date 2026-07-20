@@ -43,7 +43,7 @@ const logFile = join(workDir, 'claude-inject.log');
 // ── fake CLI ─────────────────────────────────────────────────────
 const fakeCli = join(workDir, 'fake-kb-cli.mjs');
 writeFileSync(fakeCli, `
-import { writeFileSync as _wf } from 'node:fs';
+import { writeFileSync as _wf, appendFileSync as _af } from 'node:fs';
 const command = process.argv[2];
 if (command === 'scenarios') {
   if (process.env.FAKE_SCENARIOS_FAIL === '1') process.exit(1);
@@ -55,6 +55,7 @@ if (command === 'scenarios') {
   if (process.env.FAKE_CORE_FAIL === '1') process.exit(1);
   console.log(JSON.stringify({ id: 'core', description: 'CLI usage', body: '# 怎么用 x-kb\\n\\nCLI 当前权威协议。' }));
 } else if (command === 'injection-policy' && process.argv[3] === '--adapter' && process.argv[4] === 'claude') {
+  if (process.env.FAKE_POLICY_SENTINEL) _af(process.env.FAKE_POLICY_SENTINEL, 'injection-policy-called' + String.fromCharCode(10));
   const proj = {
     adapter: 'claude',
     model: null,
@@ -71,9 +72,14 @@ if (command === 'scenarios') {
   if (process.env.FAKE_POLICY_FAIL === '1') process.exit(1);
   if (process.env.FAKE_POLICY_BOOTSTRAP_OFF === '1') proj.kinds.bootstrap.mode = 'off';
   if (process.env.FAKE_POLICY_MENU_OFF === '1') proj.kinds.menu.mode = 'off';
+  if (process.env.FAKE_POLICY_FLOWGATE_OFF === '1') proj.kinds.flowGate.mode = 'off';
   console.log(JSON.stringify(proj));
 } else if (command === 'attention') {
-  console.log(JSON.stringify({ mode: 'menu', menu: [] }));
+  if (process.env.FAKE_ATTENTION_GATE === '1') {
+    console.log(JSON.stringify({ mode: 'gate', passed: false, instance: 'main', node: 'health-check' }));
+  } else {
+    console.log(JSON.stringify({ mode: 'menu', menu: [] }));
+  }
 } else if (command === 'chains' && process.argv[3] === '--status') {
   console.log('[fake-chains] active: main@health-check');
 } else {
@@ -99,6 +105,30 @@ const sessionStart = (extraEnv = {}) => execFileSync(process.execPath, [hook], {
     session_id: 'test-session',
     cwd: repoRoot,
     source: 'startup',
+  }),
+  encoding: 'utf-8',
+  env: {
+    ...process.env,
+    KB_CLI_PATH: fakeCli,
+    KB_DEBT_STATE: stateFile,
+    ...extraEnv,
+  },
+}).trim();
+
+/**
+ * 驱动 Claude adapter 的 PreToolUse hook。
+ * 喂一条 Bash 命令，收 stdout raw。
+ * @param {string} toolCommand - Bash tool 的 command 文本
+ * @param {object} extraEnv
+ * @returns {string} stdout raw（trim）
+ */
+const preToolUse = (toolCommand, extraEnv = {}) => execFileSync(process.execPath, [hook], {
+  input: JSON.stringify({
+    hook_event_name: 'PreToolUse',
+    session_id: 'test-session',
+    cwd: repoRoot,
+    tool_name: 'Bash',
+    tool_input: { command: toolCommand },
   }),
   encoding: 'utf-8',
   env: {
@@ -249,6 +279,64 @@ try {
 
   ok('配置驱动 parity 断言（topology ↔ DEFAULT_CONFIG 忠实镜像）');
 } catch (e) { bad('6 parity check', e); }
+
+// ══════════════════════════════════════════════════════════════════
+//  flowGate 用例：PreToolUse 硬闸配置驱动迁移
+//  复用已有 fakeCli、workDir 和 runner（ok/bad）。
+// ══════════════════════════════════════════════════════════════════
+
+// ══════════════════════════════════════════════════════════════════
+//  行为 7：flowGate 默认开 + 命中未过闸 → deny
+//  投影 flowGate.mode=emit，attention 为 gate 模式且 passed=false
+//  → buildPreToolDecision 产出 permissionDecision=deny。
+//  [当前即绿：回归守卫——当前实现无条件走硬闸]
+// ══════════════════════════════════════════════════════════════════
+try {
+  const out = preToolUse('x-kb flow next --on main', { FAKE_ATTENTION_GATE: '1' });
+  const parsed = JSON.parse(out);
+  assert.equal(parsed.hookSpecificOutput.permissionDecision, 'deny', 'flowGate 开 + 未过闸 → deny');
+  ok('flowGate 默认开命中 deny');
+} catch (e) { bad('7 flowGate on deny', e); }
+
+// ══════════════════════════════════════════════════════════════════
+//  行为 8：flowGate 关 + 命中未过闸 → 无 deny
+//  投影 flowGate.mode=off，即使 attention 为 gate 且未过闸也不拦截。
+//  [预期失败：当前 hook 不读 injection-policy，flowGate 照常走硬闸]
+// ══════════════════════════════════════════════════════════════════
+try {
+  const out = preToolUse('x-kb flow next --on main', { FAKE_ATTENTION_GATE: '1', FAKE_POLICY_FLOWGATE_OFF: '1' });
+  assert.equal(out, '', 'flowGate 关 + 命中未过闸 → stdout 空');
+  ok('flowGate 关不 deny');
+} catch (e) { bad('8 flowGate off no deny', e); }
+
+// ══════════════════════════════════════════════════════════════════
+//  行为 9：普通 Bash 不触发 injection-policy 加载
+//  非 flow-next 命令（ls -la）→ stdout 空，且 injection-policy 未被调用。
+//  验证：sentinel 文件不存在或不含记录。
+//  [当前即绿：回归守卫——防止投影检查前置到 isFlowNextCommand 之前]
+// ══════════════════════════════════════════════════════════════════
+try {
+  const sentinel = join(workDir, 'injection-policy-sentinel.log');
+  const out = preToolUse('ls -la', { FAKE_POLICY_SENTINEL: sentinel });
+  assert.equal(out, '', '普通 Bash → stdout 空');
+  const log = existsSync(sentinel) ? readFileSync(sentinel, 'utf-8') : '';
+  assert.doesNotMatch(log, /injection-policy-called/, '普通 Bash 不应触发 injection-policy');
+  ok('普通 Bash 不触发 injection-policy 加载');
+} catch (e) { bad('9 plain bash no injection-policy', e); }
+
+// ══════════════════════════════════════════════════════════════════
+//  行为 10：断链留痕覆盖 flowGate
+//  injection-policy 加载失败时，日志除 claude.bootstrap 和 claude.menu
+//  外还应出现 claude.flowGate 一条 WARN（能力矩阵扩展后）。
+//  [预期失败：当前 CLAUDE_INJECTION_KINDS 不含 flowGate]
+// ══════════════════════════════════════════════════════════════════
+try {
+  const flowGateLogFile = join(workDir, 'claude-flowgate-broken.log');
+  sessionStart({ FAKE_POLICY_FAIL: '1', KB_DEBT_LOG: flowGateLogFile, KB_DEBT_DEBUG: '' });
+  const log = existsSync(flowGateLogFile) ? readFileSync(flowGateLogFile, 'utf-8') : '';
+  assert.match(log, /claude\.flowGate/, '投影失败 → 日志应有 claude.flowGate WARN');
+  ok('配置驱动断链留痕覆盖 flowGate');
+} catch (e) { bad('10 broken chain flowGate', e); }
 
 // ── 汇总 ────────────────────────────────────────────────────────
 console.log(`\nclaude-hook test: ${pass} ok, ${fail} failed`);
