@@ -60,13 +60,16 @@ hook:                                  # hook 域总键（实际挂 cli 下）�
       cooldownTurns: 1                 # 冷却：两次注入至少隔几个 Stop 检查点
       override:                        # 本地条件覆盖（兄弟于上面基线，只改 staleness 自己）
         - when: { host: claude }       # Claude v1 冻结现状
-          volumeUnit: bytes            #   当前实现按字节（迁移后再随默认切 turns）
-          events: { inject: Stop }     #   Stop 单事件完成扫描+评估+注入+记账
+          then:
+            volumeUnit: bytes          #   当前实现按字节（迁移后再随默认切 turns）
+            events: { inject: Stop }   #   Stop 单事件完成扫描+评估+注入+记账
         - when: { host: pi }           # Pi 默认开、跨两事件
-          enabled: true
-          events: { inject: context, account: agent_end }
+          then:
+            enabled: true
+            events: { inject: context, account: agent_end }
         - when: { host: claude, model: claude-haiku-4-5 }
-          enabled: true                #   弱模型：开路由再同步
+          then:
+            enabled: true              #   弱模型：开路由再同步
       # Kimi staleness 暂不支持（Stop 无 transcript）；见 §四 能力矩阵 / §七 P3
     nudge:                             # flow 实例停滞催办（挂着未推进）
       enabled: true                    # true=发；false=shadow（照测、记日志、不推），见 §3.1
@@ -75,8 +78,9 @@ hook:                                  # hook 域总键（实际挂 cli 下）�
       events: { check: Stop }          # 停滞检查落点
       override:
         - when: { host: kimi }         # Kimi 降级
-          enabled: false               #   默认关，须显式 opt-in
-          scope: global                #   default 桶无法隔离 → dump 全局 + caveat 交 AI 过滤
+          then:
+            enabled: false             #   默认关，须显式 opt-in
+            scope: global              #   default 桶无法隔离 → dump 全局 + caveat 交 AI 过滤
       # Pi nudge 暂不支持（能力有、adapter 未接），见 §四 / §七 P1
     flowGate:                          # 未过闸的标准 flow next 硬闸
       enabled: true                    # true=拦；false=不拦、退回软约束（无状态，无 shadow）
