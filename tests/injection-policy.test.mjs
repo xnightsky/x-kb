@@ -148,6 +148,15 @@ try {
   ok('hook.injection 结构 schema：类型/未知 kind/enabled/override 形状');
 } catch (e) { bad('hook 结构 schema', e); }
 
+// schema 拒绝平铺 override 条目（旧形态残留护栏）
+try {
+  const flatOverride = validateTopologySchema({ version: 2, skills: {}, cli: { router: 'kb-routing', nodes: {}, flow: { machines: [] }, scenarios: [], hook: { injection: { staleness: { enabled: false, override: [{ when: { host: 'pi' }, enabled: true }] } } } } });
+  assert.equal(hasErr(flatOverride, '顶层键 "enabled"'), true, '平铺 override 被拒');
+  const flatDouble = validateTopologySchema({ version: 2, skills: {}, cli: { router: 'kb-routing', nodes: {}, flow: { machines: [] }, scenarios: [], hook: { injection: { staleness: { enabled: false, override: [{ when: { host: 'pi' }, then: { enabled: true }, note: 'x' }] } } } } });
+  assert.equal(hasErr(flatDouble, '顶层键 "note"'), true, '额外键 note 也被拒');
+  ok('schema 拒绝平铺 override 条目（护栏生效）');
+} catch (e) { bad('schema 平铺护栏', e); }
+
 // 7. extends 合并：cli.hook 经 mergeTopology 存活 + 深合并（派生只写 policyVersion 也保留 base 块）
 try {
   const base = { version: 2, skills: {}, cli: { router: 'kb-routing', nodes: {}, scenarios: [], hook: { injection: { policyVersion: 'a', nudge: { enabled: true, stallTicks: 2 } } } } };

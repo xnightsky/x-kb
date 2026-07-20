@@ -293,6 +293,12 @@ export function validateTopologySchema(data) {
             if ('then' in o && (!o.then || typeof o.then !== 'object' || Array.isArray(o.then))) {
               errors.push(`cli.hook.injection.${k}.override 条目的 then 必须是对象`);
             }
+            const allowedOverrideKeys = ['when', 'then'];
+            for (const key of Object.keys(o)) {
+              if (!allowedOverrideKeys.includes(key)) {
+                errors.push(`cli.hook.injection.${k}.override 条目不明的顶层键 "${key}"（疑似平铺残留；应将字段移入 then）`);
+              }
+            }
           }
         }
       }
