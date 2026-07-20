@@ -98,5 +98,20 @@ try {
   ok('trace 落盘失败（EISDIR）best-effort 吞错、绝不抛');
 } catch (e) { bad('trace best-effort no throw', e); }
 
+// N. policyVersion：记录体盖上 cli.hook.injection.policyVersion；缺则 null
+try {
+  const dir = mkdtempSync(join(tmpdir(), 'kbtrace-pv-'));
+  const file = join(dir, 't.jsonl');
+  const topoWithPv = { cli: { trace: { enable: true, path: file }, hook: { injection: { policyVersion: '2026-07-20.a' } } } };
+  traceRecall(topoWithPv, { verb: 'scenarios', count: 1 });
+  const topoNoPv = { cli: { trace: { enable: true, path: file } } };
+  traceRecall(topoNoPv, { verb: 'scenarios', count: 2 });
+  const lines = readLines(file);
+  assert.equal(lines[0].policyVersion, '2026-07-20.a', '有块 → 盖 policyVersion');
+  assert.equal(lines[1].policyVersion, null, '无块 → null');
+  rmSync(dir, { recursive: true, force: true });
+  ok('trace 盖 policyVersion（有块盖值、无块 null）');
+} catch (e) { bad('trace policyVersion', e); }
+
 console.log(`\ntrace test: ${pass} ok, ${fail} failed`);
 process.exit(fail > 0 ? 1 : 0);

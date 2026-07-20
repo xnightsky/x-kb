@@ -54,6 +54,7 @@ export function traceRecall(topology, entry) {
       event: process.env.X_KB_EVENT || null,             // hook 事件名（SessionStart/UserPromptSubmit/PreToolUse/Stop）；manual 为 null
       session: process.env.KB_FLOW_SESSION || process.env.CLAUDE_CODE_SESSION_ID || null,
       repo: process.cwd(),
+      policyVersion: topology?.cli?.hook?.injection?.policyVersion ?? null, // 实验臂锚点：按 version 分桶归因
       ...entry,
     };
     const file = resolveTracePath(topology);

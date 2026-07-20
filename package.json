@@ -34,6 +34,7 @@
     "test:plugin-graph-server": "node tests/plugin-graph-server.test.mjs",
     "test:plugin-sync": "node tests/plugin-sync.test.mjs",
     "test:trace": "node tests/trace.test.mjs",
+    "test:injection-policy": "node tests/injection-policy.test.mjs",
     "test:skills": "node tests/skills.test.mjs",
     "test:format": "node tests/format.test.mjs",
     "test:calibration": "node tests/calibration.test.mjs",
@@ -52,7 +53,7 @@
     "check:boundary": "node cli/kb-check-boundary.mjs",
     "test:boundary": "node tests/boundary.test.mjs",
     "scan:drift": "node cli/kb-scan-drift.mjs",
-    "check": "pnpm run check:consistency && pnpm run check:routing && pnpm run test:topology && pnpm run test:topology-extends && pnpm run test:topology-vars && pnpm run test:cli && pnpm run test:cli-redirect && pnpm run test:cli-subcmd && pnpm run test:plugin-version && pnpm run test:inspect && pnpm run test:plugin-graph && pnpm run test:plugin-graph-server && pnpm run test:plugin-sync && pnpm run test:trace && pnpm run test:skills && pnpm run test:format && pnpm run test:paths && pnpm run test:flow && pnpm run test:debt && pnpm run test:hook-events && pnpm run test:debt-hook && pnpm run test:codex-events && pnpm run test:codex-hook && pnpm run test:debt-pi && pnpm run test:hook-tag && pnpm run test:kimi-events && pnpm run test:kimi-hook && pnpm run test:calibration && pnpm run test:setup-skills && pnpm run test:setup-extension && pnpm run check:boundary && pnpm run test:boundary"
+    "check": "pnpm run check:consistency && pnpm run check:routing && pnpm run test:topology && pnpm run test:topology-extends && pnpm run test:topology-vars && pnpm run test:cli && pnpm run test:cli-redirect && pnpm run test:cli-subcmd && pnpm run test:plugin-version && pnpm run test:inspect && pnpm run test:plugin-graph && pnpm run test:plugin-graph-server && pnpm run test:plugin-sync && pnpm run test:trace && pnpm run test:injection-policy && pnpm run test:skills && pnpm run test:format && pnpm run test:paths && pnpm run test:flow && pnpm run test:debt && pnpm run test:hook-events && pnpm run test:debt-hook && pnpm run test:codex-events && pnpm run test:codex-hook && pnpm run test:debt-pi && pnpm run test:hook-tag && pnpm run test:kimi-events && pnpm run test:kimi-hook && pnpm run test:calibration && pnpm run test:setup-skills && pnpm run test:setup-extension && pnpm run check:boundary && pnpm run test:boundary"
   },
   "dependencies": {
     "yaml": "^2.8.3"

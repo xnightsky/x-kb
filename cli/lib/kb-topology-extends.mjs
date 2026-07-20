@@ -23,6 +23,17 @@ function dedupe(a = [], b = []) {
   return out;
 }
 
+/** 递归合并 plain object（右覆盖左）；数组与标量整体替换。供 cli.hook 等自由嵌套配置经 extends 存活。 */
+function deepMergePlain(base, over) {
+  if (over === undefined) return base;
+  if (base === undefined) return over;
+  const isPlain = (v) => v && typeof v === 'object' && !Array.isArray(v);
+  if (!isPlain(base) || !isPlain(over)) return over;
+  const out = { ...base };
+  for (const k of Object.keys(over)) out[k] = deepMergePlain(base[k], over[k]);
+  return out;
+}
+
 const SKILL_ARRAY_FIELDS = ['entry_signals', 'sub_modes'];
 
 /** 逐字段判定两个 gate 是否内容完全相同（sub_mode + enforce + note 全等）。 */
@@ -172,6 +183,11 @@ function mergeCli(base = {}, derived = {}) {
   // 消费方运行时文件只写 trace.enable:true 也能继承 base 的 trace.path；两侧皆无则省略该键（默认关）。
   if (base.trace !== undefined || derived.trace !== undefined) {
     merged.trace = { ...base.trace, ...derived.trace };
+  }
+  // cli.hook（注入策略等 hook 域配置）经 extends 存活：深合并子段（injection 块含 kind/override/policyVersion）；
+  // 两侧皆无则省略该键（保持既有 deepEqual 断言不被平白加键破坏）。数组（如 override 列表）整体替换。
+  if (base.hook !== undefined || derived.hook !== undefined) {
+    merged.hook = deepMergePlain(base.hook, derived.hook);
   }
   return { cli: merged, errors };
 }

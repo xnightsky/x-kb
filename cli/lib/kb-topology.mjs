@@ -256,6 +256,45 @@ export function validateTopologySchema(data) {
       if ('path' in trace && typeof trace.path !== 'string') errors.push('cli.trace.path 必须是字符串');
     }
   }
+  if ('hook' in cli) {
+    const hook = cli.hook;
+    if (!hook || typeof hook !== 'object' || Array.isArray(hook)) {
+      errors.push('cli.hook 必须是对象');
+    } else if ('injection' in hook) {
+      const inj = hook.injection;
+      if (!inj || typeof inj !== 'object' || Array.isArray(inj)) {
+        errors.push('cli.hook.injection 必须是对象');
+      } else {
+        // policyVersion 为兄弟标量；其余键须是已知 kind。
+        if ('policyVersion' in inj && typeof inj.policyVersion !== 'string') {
+          errors.push('cli.hook.injection.policyVersion 必须是字符串');
+        }
+        const KNOWN_KINDS = ['bootstrap', 'menu', 'staleness', 'nudge', 'flowGate'];
+        for (const k of Object.keys(inj)) {
+          if (k === 'policyVersion') continue;
+          if (!KNOWN_KINDS.includes(k)) { errors.push(`cli.hook.injection 未知 kind: ${k}`); continue; }
+          const kc = inj[k];
+          if (!kc || typeof kc !== 'object' || Array.isArray(kc)) {
+            errors.push(`cli.hook.injection.${k} 必须是对象`); continue;
+          }
+          if ('enabled' in kc && typeof kc.enabled !== 'boolean') {
+            errors.push(`cli.hook.injection.${k}.enabled 必须是布尔`);
+          }
+          if ('override' in kc && !Array.isArray(kc.override)) {
+            errors.push(`cli.hook.injection.${k}.override 必须是数组`);
+          }
+          for (const o of (Array.isArray(kc.override) ? kc.override : [])) {
+            if (!o || typeof o !== 'object' || Array.isArray(o)) {
+              errors.push(`cli.hook.injection.${k}.override 条目必须是对象`); continue;
+            }
+            if (!o.when || typeof o.when !== 'object' || Array.isArray(o.when)) {
+              errors.push(`cli.hook.injection.${k}.override 条目缺少 when 对象`);
+            }
+          }
+        }
+      }
+    }
+  }
   if (!cli.router) errors.push('cli.router 必填');
   if (!cli.flow || !Array.isArray(cli.flow.machines)) {
     errors.push('cli.flow.machines 必填且须为数组');
