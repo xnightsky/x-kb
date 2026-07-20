@@ -6,13 +6,13 @@
 
 ## 工作记录 — 注入策略拓扑化（override 形态 + 配置驱动状态 + P-Pi pilot）
 
-> 状态截至 2026-07-20（收工存档）。分支 `main`。全量校验 `X_KB_DIR= pnpm run check`（**漏 `X_KB_DIR=` 前缀会 topology 假红**）。
+> 状态截至 2026-07-21。分支 `main`。全量校验 **`pnpm run check`**（自 `db5b6bd` 起测试不再依赖调用方环境，**旧口诀 `X_KB_DIR=` 前缀已不需要**，且该前缀在 Windows cmd 下本就不可用）。
 
 ### 已完成（均已提交、全量 check 绿、零 adapter 运行时改动）
 
 - **override `{when, then}` 形态 + 按-when 合并**：条目收敛 `{when, then}`；extends 按 when 键合并（同 when 整项替换 / 新 when 追加 / base 独有保留）；`injection-policy --explain`；schema 拒平铺残留护栏。设计 `docs/design/2026-07-20-override-when-then-merge.md`。
 - **注入配置驱动状态基建**：能力矩阵加 `configDriven`（supported 格）/`roadmap`（unsupported 格）字段；`deriveInjectionStatus()`；投影输出 `configDriven`；`injection-policy --explain`/`--status` 显阶梯（`— / 🚧 / 🔒 / ⚙`）；状态文档 + 表镜像测试。架构 `docs/architecture/injection-config-driven-status.md`；计划 `docs/plans/2026-07-20-injection-config-driven-status-infra.md`。
-  - **当前矩阵：`pi.staleness` 已翻 ⚙（首个配置驱动格，P-Pi pilot）**，其余已接线格仍 🔒；4 格 `🚧/🚧°`（能力有/待核、未实装）。`node cli/kb-cli.mjs injection-policy --status` 可看。
+  - **当前矩阵：pi 列三格全 ⚙**（`bootstrap`/`menu`/`staleness`，迁移轨走完）；claude/kimi 已接线格仍 🔒；4 格 `🚧/🚧°`（能力有/待核、未实装）。`node cli/kb-cli.mjs injection-policy --status` 可看。
 
 ### ✅ 已完成：P-Pi pilot —— `pi.staleness` 真配置驱动（首个翻 ⚙）
 
