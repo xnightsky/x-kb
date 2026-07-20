@@ -81,7 +81,7 @@ pi 列已收干净，切 Kimi。该列现状 `bootstrap 🔒 · menu 🔒 · sta
 - ~~**迁移轨（🔒→⚙）P-Kimi-mig**~~ → 已走完（三格已翻 ⚙，见 `injection-policy --status`）。遗留两项转下方「待办」。
 - **待核轨（🚧°）**：`staleness`(turns 路径能否解锁) / `nudge`(global 降级)，需先核实载体，非纯接线。
 
-另有两项 Kimi 真机欠账（见下方「待办」）：path 节点消费行为、flow 硬闸端到端 live。
+两项 Kimi 真机欠账已于 2026-07-21 验完（flow 硬闸端到端 live、path 节点消费行为）；剩余只是把 path 节点场景补进 evals 种子库，见下方「待办」。
 
 ### Backlog（未排期）
 
@@ -156,16 +156,10 @@ pi 列已收干净，切 Kimi。该列现状 `bootstrap 🔒 · menu 🔒 · sta
 - [ ] 设计取舍：path 节点是否 resolve 成内联以抗挑食（token 权衡）
 - [ ] **P-Kimi-mig 遗留**：`tests/kimi-hook.test.mjs` 假投影的 `configDriven` 仍写 `false`，与翻格后真实投影不一致（功能无影响——`isConfigDriveBroken` 读代码常量不读投影字段；纯 fixture 保真度）。
 - [ ] **P-Kimi-mig 未验证**：配置驱动三格未经真 Kimi 宿主端到端。已验的是直喂 hook 的真实 spawn 路径（A/B/C/D 四组，含「只改 yaml 即改行为」）；「Kimi 真把 hook stdout 追加进上下文」沿用既有结论，未随本轮重测。
-- [ ] **Kimi 宿主：`kind:prompt`+`path` 节点（resolved_path）消费幂等性验证**（补 pi/cc path 节点矩阵的缺失宿主）
-  - 机制已证**构造上幂等·宿主无关**：`scenario --json` 的 `consume_node.node.resolved_path` 是**绝对路径**（实测 kb-plan → `/path/to/x-kb/skills-def/skills/kb-plan/SKILLS.md`），消费=模型读该文件（纯 read、无副作用→幂等；任何带 Read 工具的宿主皆可）。kb-recall/kb-plan 等 kb-* 领域 skill 均此形，**不装宿主 skill**（`skills-def/skills/INSTALL.md`：就地披露消费；且 Kimi 恰扫 `~/.agents/skills` / `.agents/skills`，入口 skill 用现有 `setup-skills -a agents` 即覆盖）。
-  - 待验（**行为**，非机制）：Kimi 模型是否**真照 resolved_path 去 read 并消费**——落在 pi 档（挑食·只拿路径不 read，见上文 §pi N=1）还是 cc/sonnet 档（完整 read，见 §cc N=1）。Kimi adapter 已合 main（`docs/design/2026-07-17-kimi-code-extension-adapter.md`），bootstrap 真机验过，但 path 节点消费行为**尚无 Kimi 数据点**。
-  - **evals**：external-evals 加 **kimi host target**（现只有 pi/ds N=5），跑 consume / path-node-read / auditLine 打分，把 Kimi 补进 pi/cc 矩阵；与上一条「path→内联」取舍联动决策。
-  - ✅ **harness 已建 + 首个数据点（2026-07-17）**：external-evals `feat/kimi-host` 加 `DRIVERS.kimi`（解析 `-p --output-format stream-json` 的 stdout；kimi 无 session-dir）；注入靠全局 managed 插件。种子 `routing/frontend-unit-test`（**内联 payload**，非 path 节点）Kimi k3 **N=5 → pass 3/5**：routingHit **5/5** · auditLine **5/5** · !verbFumble **5/5** · flowClear 5/5 · **consume 3/5（瓶颈）**。与 pi/ds（2/5；consume 5/5、audit 2/5）**呈反相**：Kimi 路由/审计铁稳、**内联 payload 消费复述丢 marker**。report：`external-evals/reports/2026-07-17T07-31-35-069Z.json`。
-  - ⚠ **仍缺**：`resolved_path` **path 节点专用场景**（种子库无，`README` 标"待补 path-挑食"）——(d) 的 path 挑食问题要新场景才有 Kimi 数据；本次测的是内联 payload。
-- [ ] **Kimi 宿主：flow 硬闸端到端 live（gate 真 deny）** —— at evals（挂同一 kimi host target），承接桶对齐修复 `508fa5e`
-  - 已验：**桶对齐**（真 `attention`：buggy `kimi-<sid>`→menu、fixed `default`→nudge，见 `docs/design/…kimi-code-extension-adapter.md` §五-补）+ **deny 逻辑单测**（`tests/kimi-hook.test.mjs`）。**缺**：端到端——模型真跳一个未过闸 `gate:true`+`enforce:hook` 节点 → hook 真 `permissionDecision:deny`。
-  - fixture：base 拓扑无 gate 节点 → external-evals 需备一个含 gate 节点的最小拓扑 + 起一个 default 桶 gate 实例，再经 Kimi 跑 `x-kb flow next` 观察是否被拦。
-  - 注：Kimi flow **只落 `default` 桶、无隔离**（设计 §五-补）——evals fixture 须单会话/单仓，或手动 `KB_FLOW_SESSION=<唯一> kimi` 隔离，避免跨 case 串桶。
+- [ ] **evals 种子库补 `resolved_path` path 节点专用场景**（`README` 标「待补 path-挑食」，现有种子全是内联 payload）。
+  - 已知（2026-07-21 临时 fixture，**N=1**）：Kimi k3 对 path 节点**落 cc 档·完整 read**，非 pi 档挑食——探针文件埋校验码 + 标题计数，模型两项都答对。但那是 scratchpad 一次性 fixture，未进种子库、无 N=5 打分。
+  - 与「path 节点是否 resolve 成内联以抗挑食」取舍联动决策。
+- [ ] **注入配置缺失 = 全 kind `off`（语义待定）**：拓扑无 `cli.hook.injection` 块时，投影把所有 kind 算 `off` → adapter 不注入、硬闸不拦，且**断链守卫不报**（投影加载成功、只是说 off，与「刻意关掉」不可区分）。生产消费方 extends base.yaml 故无恙；手写拓扑会静默失去注入+硬闸。待定：缺配置应否回落 baseline（`enabled:true`）而非 off。2026-07-21 做 Kimi 硬闸 live 时撞见。
 - [ ] N1 `tracked` carrier / 渐进批量（宿主探测 + `kb_ref` + tracked+flow 共存）
 - [ ] 定义「x-kb → x-basalt chat」明确触发流程：拓扑加召回节点（`script`/`run-node` 跑 `x-basalt chat --quiet`），让 `xbasalt-recall` 从「只看不做」变确定性执行，不靠模型猜动词
 - [ ] 端到端验证 AI-call `x-basalt chat --quiet` / `--json` 只回摘要、隐藏 plan→act→observe 过程：x-basalt 层已确定性证实（`--quiet` → 0 过程行、stderr 空、纯答案，保留 no-recall/exhausted 限定）；缺 pi/agent 经 x-kb 触发这条链路的 e2e，确认吞进模型上下文的 tool 结果纯净（pi bash 合并 stdout+stderr，故必须靠 `--quiet` 而非 stderr 分流）
