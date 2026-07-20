@@ -220,7 +220,7 @@ flow 状态按会话键存于 `tmpdir/kb-flow/<会话键>/`；`x-kb flow list --
 
   纯核心宿主无关、零拷贝复用：flowGate 用 `core/kb-gate.mjs` 的 `buildPreToolDecision`（与 claude/kimi 同一份判定），nudge 用 `kb-debt-core.mjs` 的 `evaluateFlowStall`（与 claude 同源）。adapter 只做 payload 形状适配与 I/O。
 
-  **仍在 🔒 而非 ⚙**：`PI_INJECTION_KINDS` 未含这两个 kind，`injection-capability.mjs` 的 `pi.nudge`/`pi.flowGate` 仍 `supported:false`；即改 `.kb-topology.yaml` 尚不能驱动它们。
+  **已到 ⚙（配置驱动）**：`PI_INJECTION_KINDS` 已含这两个 kind（断链守卫覆盖），能力矩阵翻 `supported:true, configDriven:true`；nudge 的 `stallTicks` 经 `nudgeConfig()` 从投影读取，事件由 `base.yaml` 的 `host:pi` override 钉成 `agent_settled` / `tool_call`。改 `.kb-topology.yaml` 即改行为，无需动代码。
 
   ### pi nudge 为何必须挂 `agent_settled`，以及防回环
 
