@@ -321,7 +321,9 @@ try {
   const st = deriveInjectionStatus();
   const cells = INJECTION_HOSTS.flatMap((h) => INJECTION_KINDS.map((k) => st[h][k]));
   assert.equal(st.pi.staleness, 'config-driven', 'pi staleness = ⚙（pilot 已迁配置驱动）');
-  assert.equal(cells.filter((c) => c === 'config-driven').length, 1, '仅 pi staleness 一格 ⚙');
+  assert.equal(st.pi.bootstrap, 'config-driven', 'pi bootstrap = ⚙');
+  assert.equal(st.pi.menu, 'config-driven', 'pi menu = ⚙');
+  assert.equal(cells.filter((c) => c === 'config-driven').length, 3, 'pi 已接线三格全 ⚙，其余 host 尚无');
   assert.equal(st.pi.nudge, 'todo', 'pi nudge = 🚧 TODO（能力有未接）');
   assert.equal(st.kimi.staleness, 'unverified', 'kimi staleness = 🚧° 待核');
   assert.equal(st.kimi.nudge, 'degraded', 'kimi nudge = 🚧° 降级');

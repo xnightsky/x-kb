@@ -55,6 +55,8 @@ import { wrapTag } from '../core/kb-tag.mjs';
 import { renderBootstrap, renderScenarioMenu } from '../core/kb-menu.mjs';
 
 const MAX_INJECT_CHARS = 9000;       // 与 CC 侧对齐的注入体量上限
+/** pi adapter 已接线、需查配置驱动断链的 kind（nudge/flowGate 未接，不在此列）。 */
+const PI_INJECTION_KINDS = Object.freeze(['bootstrap', 'menu', 'staleness']);
 const STATE_ENTRY_TYPE = 'kb-debt';  // appendEntry 的 customType（持久化键）
 
 /**
@@ -67,8 +69,19 @@ export default function kbRoutingHook(pi) {
   let state = null;
   /** 本会话（extension 实例）是否已尝试 bootstrap：首个 context 一次；新进程/resume 重开随之重试。 @type {boolean} */
   let bootstrapInjected = false;
-  /** 本会话缓存的 staleness 有效策略（undefined=未载；null=载过但不可用→退回现状）。 @type {object|null|undefined} */
-  let stalenessPolicy;
+  /** 本会话缓存的注入投影 kinds（undefined=未载；null=载过但不可用→全 kind 退回现状）。 @type {object|null|undefined} */
+  let injectionKinds;
+  /**
+   * 取某 kind 的有效策略；会话内只 spawn 一次并缓存（含 null）。
+   * @param {string} kind - bootstrap | menu | staleness
+   * @returns {object|null} 该 kind 的有效策略；null=投影不可用或未含该 kind（调用方退回现状）
+   */
+  const kindPolicy = (kind) => {
+    if (injectionKinds === undefined) injectionKinds = loadInjectionKinds();
+    return (injectionKinds && injectionKinds[kind]) || null;
+  };
+  /** 该 kind 是否应真发：无投影=现状（恒发）；有投影=仅 mode==='emit'。 */
+  const shouldEmit = (kind) => { const p = kindPolicy(kind); return !p || p.mode === 'emit'; };
 
   // pi 不给子进程注 session id（无 CLAUDE_CODE_SESSION_ID）→ flow 状态会全塌进 'default' 桶（多 pi 会话互相看到）。
   // 工厂加载时捕获外部已设值：非空则一律尊重（用户显式指定优先），否则 session_start 用 pi 稳定 sessionId 注入。
@@ -90,7 +103,7 @@ export default function kbRoutingHook(pi) {
   // —— 检查点（粗粒度）：每次用户回应末，扫新 messages 做一次判定 ——
   pi.on('agent_end', (event, ctx) => {
     try {
-      if (stalenessPolicy === undefined) stalenessPolicy = loadStalenessPolicy(); // 会话内载一次并缓存（含 null）
+      const stalenessPolicy = kindPolicy('staleness');   // 会话内载一次并缓存（含 null）
       // 投影关（off）→ 整段跳过，不评估、不累债、不持久化
       if (stalenessPolicy && stalenessPolicy.mode === 'off') { dbg('agent_end: staleness off（投影关）'); return; }
       // 实证：agent_end.messages 是**本次回应**的 messages（per-loop，非累积全史）→ 直接扫全部，不做 delta
@@ -116,13 +129,17 @@ export default function kbRoutingHook(pi) {
       let injected = false;
 
       // ① 首轮 bootstrap：成败都置标志，完整路径交付 CLI 当前 core + scenarios；core 失败时退到 menu-only
-      if (!bootstrapInjected) {
+      // 配置驱动：bootstrap/menu 各有独立开关，且**语义不对称**——bootstrap 是主路，menu 只是「core 失败」时的
+      // 降级支路（契约 injection-contract 不变量 4）。故关 menu 只掐降级、不影响主路；关 bootstrap 则整段不注。
+      // 二者无「记账」语义，故不存在 shadow 态：非 emit 即不发。
+      if (!bootstrapInjected && shouldEmit('bootstrap')) {
         bootstrapInjected = true;
         const core = fetchKbJson(['skills', 'get', 'core', '--json'], 'KB_CORE_JSON');
         const scenarios = fetchKbJson(['scenarios', '--json'], 'KB_MENU_SCENARIOS');
         const body = renderBootstrap({ core, menu: scenarios });
         const hasMenu = Array.isArray(scenarios) && scenarios.some((item) =>
-          item && typeof item.id === 'string' && typeof item.label === 'string');
+          item && typeof item.id === 'string' && typeof item.label === 'string')
+          && shouldEmit('menu');                    // 降级支路单独受控；关掉则 core 失败时静默
         if (body || hasMenu) {
           const kind = body ? 'bootstrap' : 'menu';
           const inner = wrapTag({ cmd: 'pi', kind, body: body || renderScenarioMenu(scenarios) });
@@ -242,15 +259,17 @@ function fetchKbJson(args, stubEnv) {
  * （null → 调用方退回现状硬编码；spawn 失败/无拓扑同样 null，永不破环）。
  * @returns {object|null}
  */
-function loadStalenessPolicy() {
+function loadInjectionKinds() {
   const proj = fetchKbJson(['injection-policy', '--adapter', 'pi', '--json'], 'KB_INJECTION_POLICY_JSON');
-  const staleness = proj && proj.kinds && proj.kinds.staleness ? proj.kinds.staleness : null;
-  // 断链留痕：矩阵声称 pi.staleness 是 ⚙ 却没载到投影 → 正静默退回硬编码。
+  const kinds = (proj && proj.kinds) || null;
+  // 断链留痕：矩阵声称某格是 ⚙ 却没载到该 kind 的投影 → 正静默退回硬编码。
   // 走 writeLog 而非 dbg：dbg 由 KB_DEBT_DEBUG 门控（生产默认关），那样等于没喊。
-  if (isConfigDriveBroken('pi', 'staleness', staleness)) {
-    writeLog(`${new Date().toISOString()} [pi] WARN config-drive-broken pi.staleness — 能力矩阵声称配置驱动(⚙)，但 injection-policy 投影不可用，本会话退回硬编码默认（改 .kb-topology.yaml 不会生效）。查：x-kb injection-policy --adapter pi --json`);
+  for (const kind of PI_INJECTION_KINDS) {
+    if (isConfigDriveBroken('pi', kind, kinds && kinds[kind])) {
+      writeLog(`${new Date().toISOString()} [pi] WARN config-drive-broken pi.${kind} — 能力矩阵声称配置驱动(⚙)，但 injection-policy 投影不可用，本会话退回硬编码默认（改 .kb-topology.yaml 不会生效）。查：x-kb injection-policy --adapter pi --json`);
+    }
   }
-  return staleness;
+  return kinds;
 }
 
 // —— 持久化（appendEntry / getEntries）——

@@ -275,7 +275,12 @@ try {
   rmSync(logPath, { force: true });
   const entries = [];
   const { pi, ctx, handlers } = makePi(entries);
-  process.env.KB_INJECTION_POLICY_JSON = JSON.stringify({ kinds: { staleness: { mode: 'emit', thresholds: { volumeUnit: 'bytes', arm: 500, hard: 1500, cooldown: 1 } } } });
+  // fixture 须含**全部已接线 kind**：真实投影总是全给；只给一个 kind 会让守卫如实报另两格断链（那是对的）。
+  process.env.KB_INJECTION_POLICY_JSON = JSON.stringify({ kinds: {
+    bootstrap: { mode: 'emit' },
+    menu: { mode: 'emit' },
+    staleness: { mode: 'emit', thresholds: { volumeUnit: 'bytes', arm: 500, hard: 1500, cooldown: 1 } },
+  } });
   kbRoutingHook(pi);
   handlers.session_start({ type: 'session_start', reason: 'startup' }, ctx);
   handlers.agent_end(agentEnd([userMsg('hi'), asstText('done')]), ctx);
@@ -284,6 +289,82 @@ try {
   assert.doesNotMatch(log, /config-drive-broken/, '投影正常 → 零告警');
   ok('投影正常 → 不误报断链');
 } catch (e) { process.env.KB_INJECTION_POLICY_JSON = 'null'; bad('断链不误报', e); }
+
+// —— bootstrap / menu 配置驱动（契约：bootstrap 会话级一次；menu 是 core 失败的降级支路，非独立注入）——
+/** 起一个装好扩展、已 session_start 的 pi，返回首个 context 事件的注入结果。 */
+const firstContextText = (handlers, ctx) => {
+  const ev = { type: 'context', messages: [userMsg('hi')] };
+  handlers.context(ev, ctx);
+  return ev.messages.length > 1 ? ev.messages[1].content[0].text : null;
+};
+
+// 12. 投影 bootstrap.mode=off → 首个 context 不注 bootstrap（core/scenarios 都健在也不注）
+try {
+  const { pi, ctx, handlers } = makePi([]);
+  process.env.KB_INJECTION_POLICY_JSON = JSON.stringify({ kinds: { bootstrap: { mode: 'off' }, menu: { mode: 'emit' } } });
+  process.env.KB_CORE_JSON = JSON.stringify({ id: 'core', body: 'core 正文' });
+  process.env.KB_MENU_SCENARIOS = JSON.stringify([{ id: 'fix-bug', label: '修 Bug' }]);
+  kbRoutingHook(pi);
+  handlers.session_start({ type: 'session_start', reason: 'startup' }, ctx);
+  const text = firstContextText(handlers, ctx);
+  process.env.KB_INJECTION_POLICY_JSON = 'null'; process.env.KB_CORE_JSON = 'null'; process.env.KB_MENU_SCENARIOS = '[]';
+  assert.equal(text, null, 'bootstrap off → 首个 context 零注入');
+  ok('投影 bootstrap.mode=off：首个 context 不注');
+} catch (e) {
+  process.env.KB_INJECTION_POLICY_JSON = 'null'; process.env.KB_CORE_JSON = 'null'; process.env.KB_MENU_SCENARIOS = '[]';
+  bad('bootstrap off', e);
+}
+
+// 13. 投影 menu.mode=off + core 失败 → 静默（不退 menu-only）；★menu 是降级支路，关它只该掐降级、不该掐 bootstrap
+try {
+  const { pi, ctx, handlers } = makePi([]);
+  process.env.KB_INJECTION_POLICY_JSON = JSON.stringify({ kinds: { bootstrap: { mode: 'emit' }, menu: { mode: 'off' } } });
+  process.env.KB_CORE_JSON = 'null';                                    // core 失败 → 本会走 menu-only 降级
+  process.env.KB_MENU_SCENARIOS = JSON.stringify([{ id: 'fix-bug', label: '修 Bug' }]);
+  kbRoutingHook(pi);
+  handlers.session_start({ type: 'session_start', reason: 'startup' }, ctx);
+  const text = firstContextText(handlers, ctx);
+  process.env.KB_INJECTION_POLICY_JSON = 'null'; process.env.KB_MENU_SCENARIOS = '[]';
+  assert.equal(text, null, 'menu off + core 失败 → 静默，不发菜单');
+  ok('投影 menu.mode=off：core 失败时静默（非照发菜单）');
+} catch (e) {
+  process.env.KB_INJECTION_POLICY_JSON = 'null'; process.env.KB_CORE_JSON = 'null'; process.env.KB_MENU_SCENARIOS = '[]';
+  bad('menu off', e);
+}
+
+// 14. menu.mode=off 但 core 健在 → bootstrap 照发（关降级支路不得误伤主路）
+try {
+  const { pi, ctx, handlers } = makePi([]);
+  process.env.KB_INJECTION_POLICY_JSON = JSON.stringify({ kinds: { bootstrap: { mode: 'emit' }, menu: { mode: 'off' } } });
+  process.env.KB_CORE_JSON = JSON.stringify({ id: 'core', body: 'core 正文' });
+  process.env.KB_MENU_SCENARIOS = JSON.stringify([{ id: 'fix-bug', label: '修 Bug' }]);
+  kbRoutingHook(pi);
+  handlers.session_start({ type: 'session_start', reason: 'startup' }, ctx);
+  const text = firstContextText(handlers, ctx);
+  process.env.KB_INJECTION_POLICY_JSON = 'null'; process.env.KB_CORE_JSON = 'null'; process.env.KB_MENU_SCENARIOS = '[]';
+  assert.match(String(text), /kind="bootstrap"/, 'menu off 不影响 bootstrap 主路');
+  ok('menu.mode=off 不误伤 bootstrap 主路');
+} catch (e) {
+  process.env.KB_INJECTION_POLICY_JSON = 'null'; process.env.KB_CORE_JSON = 'null'; process.env.KB_MENU_SCENARIOS = '[]';
+  bad('menu off 不误伤 bootstrap', e);
+}
+
+// 15. 投影不可用（null）→ bootstrap/menu 全退回现状（恒注），既有部署零突变
+try {
+  const { pi, ctx, handlers } = makePi([]);
+  process.env.KB_INJECTION_POLICY_JSON = 'null';
+  process.env.KB_CORE_JSON = JSON.stringify({ id: 'core', body: 'core 正文' });
+  process.env.KB_MENU_SCENARIOS = JSON.stringify([{ id: 'fix-bug', label: '修 Bug' }]);
+  kbRoutingHook(pi);
+  handlers.session_start({ type: 'session_start', reason: 'startup' }, ctx);
+  const text = firstContextText(handlers, ctx);
+  process.env.KB_CORE_JSON = 'null'; process.env.KB_MENU_SCENARIOS = '[]';
+  assert.match(String(text), /kind="bootstrap"/, '无投影 → 退回现状恒注 bootstrap');
+  ok('投影不可用 → bootstrap/menu 退回现状');
+} catch (e) {
+  process.env.KB_CORE_JSON = 'null'; process.env.KB_MENU_SCENARIOS = '[]';
+  bad('bootstrap/menu 无投影退回', e);
+}
 
 rmSync(workDir, { recursive: true, force: true });
 console.log(`\ndebt-pi test: ${pass} ok, ${fail} failed`);
