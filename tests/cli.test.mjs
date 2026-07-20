@@ -4,7 +4,14 @@
  * @module skills-def/kb/tests/cli
  *
  * 用法: node tests/cli.test.mjs  （或 pnpm run test:cli）
+ *
+ * ★清掉 ambient X_KB_DIR（同 topology.test.mjs，理由见该文件头）：本套多数断言要的是**仓库默认拓扑**
+ *   （example/base，含 doc-health-check 等场景），调用环境若指向某个运行时配置目录会假红。
+ *   spawnSync 默认继承 process.env，故此处一删即对**子进程 CLI** 一并生效。
+ *   刻意验证 env 覆盖的用例（`runCliEnv(..., { X_KB_DIR: dir })`）显式传值，不受影响。
  */
+
+delete process.env.X_KB_DIR;
 
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';

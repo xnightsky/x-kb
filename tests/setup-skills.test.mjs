@@ -136,7 +136,10 @@ test('project 真装：<temp>/.claude/skills/x-kb/SKILL.md 存在且无 SKILLS.m
 test('global 真装（HOME 重定向）：<HOME>/.agents/skills/x-kb/SKILL.md', () => {
   const home = mkdtempSync(join(tmpdir(), 'kb-skills-home-'));
   try {
-    const r = spawnSync(process.execPath, [script, '-g', '-a', 'agents'], { encoding: 'utf-8', env: { ...cleanEnv, HOME: home } });
+    // ★家目录重定向必须同时改 USERPROFILE：Node 的 os.homedir() 在 win32 读 USERPROFILE、**不认 HOME**，
+    //   只设 HOME 时重定向在 Windows 上静默失效 —— 断言查空的临时目录而红，且安装器会真写进**真实家目录**，
+    //   与本例「验证零真实 HOME 污染」的立意正好相反。两个都设，POSIX 用 HOME、win32 用 USERPROFILE。
+    const r = spawnSync(process.execPath, [script, '-g', '-a', 'agents'], { encoding: 'utf-8', env: { ...cleanEnv, HOME: home, USERPROFILE: home } });
     assert.equal(r.status, 0, r.stderr);
     assert.ok(existsSync(join(home, '.agents', 'skills', 'x-kb', 'SKILL.md')), '应装到重定向 HOME 的 .agents/skills');
   } finally {

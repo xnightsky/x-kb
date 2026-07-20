@@ -4,7 +4,19 @@
  * @module skills-def/kb/tests/topology
  *
  * 用法: node tests/topology.test.mjs  （或 pnpm run test:topology）
+ *
+ * ★本文件断言的是**仓库源拓扑**（example/base）与默认回退行为，与「调用方指向哪个运行时拓扑」无关。
+ *   故下方清掉 X_KB_DIR：该 env 会让 loadTopology() 覆盖到调用方指定的运行时配置目录，
+ *   把「默认回退」类断言劫持成假红。清掉后无论调用环境有没有它，本套结果恒定——
+ *   `pnpm run check` 不再需要调用方记得补 `X_KB_DIR=` 前缀（该前缀在 Windows cmd 下本就不可用）。
+ *
+ *   生效原理（别照搬到别处）：ESM import 被 hoist，故此 delete 跑在所有 import **求值之后**；
+ *   它仍生效，是因为 `loadTopology()` 经 `resolveTopologyPath()` 在**调用时**读 env。
+ *   反例：`kb-topology.mjs` 的模块级 `export const topologyPath = envTopologyOverride() ?? …`
+ *   在 import 时就已固化，不受此 delete 影响——依赖那个常量的断言不能靠本手法修。
  */
+
+delete process.env.X_KB_DIR;
 
 import assert from 'node:assert/strict';
 import { writeFileSync, mkdtempSync, rmSync, readdirSync, statSync, existsSync } from 'node:fs';
