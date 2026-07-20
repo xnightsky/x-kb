@@ -22,6 +22,7 @@ status: active
 - `cli.nodes` 按 id：`kind` 跨继承不可变（冲突报错），`args` 浅合并，其余标量覆盖。
 - `cli.flow.machines` 按 id upsert。
 - `cli.scenarios` 同 id 整项替换。
+- `cli.hook.injection.<kind>.override` 按 when 键合并（同 when 整项替换、新 when 追加、base 独有保留）。
 
 ---
 
@@ -61,7 +62,7 @@ status: active
 |---|---|---|
 | `override[]` | 条件覆盖规则数组 | array |
 | `override[].when` | 命中条件（复用 when） | selector |
-| `override[*].<key>` | 被覆盖字段及覆盖值 | 按字段类型 |
+| `override[].then.<key>` | 被覆盖字段（收于 `then` 子对象）及覆盖值 | 按字段类型 |
 
 **场景**：默认的停滞检测参数（阈值、事件、单位）对某些宿主不合理，不改 base 文件、不提 PR，写覆盖让本机生效。
 

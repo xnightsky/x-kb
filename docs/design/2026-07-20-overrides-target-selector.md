@@ -123,7 +123,8 @@ cli:
         enabled: false
         override:                          # 兄弟于 enabled；只改本 kind 自己
           - when: { host: claude, model: claude-haiku-4-5 }
-            enabled: true                  # 弱模型：开路由再同步
+            then:
+              enabled: true                # 弱模型：开路由再同步
 
 # 未来消费者：某 skill 自己声明「子代理下不载入我」
 skills:
@@ -131,14 +132,16 @@ skills:
     disable: false                         # 无条件开关（现有字段，已用在很多地方）
     override:                              # 条件版 disable，兄弟节点，只改自己
       - when: { host: claude, situation: subagent }
-        disable: true                      # 子代理下不载入「我自己」
+        then:
+          disable: true                    # 子代理下不载入「我自己」
 
 # 未来消费者：某场景自己声明「写文档场景/子代理下不进菜单」
 scenarios:
   tech-selection:
     override:
       - when: { host: claude, situation: subagent }
-        disable: true                      # 只隐藏「我自己」
+        then:
+          disable: true                    # 只隐藏「我自己」
 ```
 
 `validate` 规则汇总：`when` 各维取值合法性；`situation` 在对应 host 的可检测性（§八）；`override` 只能改**本对象**的字段（不得跨对象）；同具体度歧义告警。

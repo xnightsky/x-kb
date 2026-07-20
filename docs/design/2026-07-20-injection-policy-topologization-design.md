@@ -99,6 +99,8 @@ hook:                                  # hook 域总键（实际挂 cli 下）�
 
 **合并语义**：某 kind 有效策略 = 该 kind 基线 深合并 命中的 `override`（`when` 最具体者胜），再与能力矩阵求交。`override` 是**本地字段**（兄弟于基线、只改本 kind），不是中央表；`host/model/situation` 与解析规则见 [overrides 标准](2026-07-20-overrides-target-selector.md)。
 
+> **2026-07-20 修订（已实现）**：`override` 条目形态从平铺 `{when, ...字段}` 收敛为 `{when, then}`（`then` 为载荷收敛键），避免 `when` 与载荷字段命名碰撞并让选择器/载荷边界显式——见 [`2026-07-20-override-when-then-merge.md`](2026-07-20-override-when-then-merge.md)。`override` 列表经 `extends` 继承时按 when 键合并（同 when 整项替换、新 when 追加、base 独有保留），对齐 `scenarios` 的同 id 合并策略，补齐之前缺失的列表合并策略。
+
 ## 3.1 字段的运行时语义（触发机制）
 
 > 本节把每个 kind「什么条件下才真的发出来」钉死，对齐真实现 [`extension/core/kb-debt-core.mjs`](../../extension/core/kb-debt-core.mjs)（纯 reducer）与 [`extension/claude/kb-debt-hook.mjs`](../../extension/claude/kb-debt-hook.mjs)（CC 编排）。配置字段只有落到这些谓词上才有意义。以下以 CC adapter 为准，Pi/Kimi 事件面不同但状态机同源。
@@ -332,6 +334,8 @@ v1 CLI 基建切片（`docs/plans/2026-07-20-injection-policy-cli-infra.md`）�
 | 2 | trace 每条理想再带 `knobsHash`（§六/§十一） | 只盖 `policyVersion` 字符串 | 本就是 §十一**开放问题**（"倾向…"），非既定需求；`knobsHash` 留 **v2**。 |
 | 3 | Kimi nudge 经 `scope:global` 降级可支持（P3，§三示例/§四） | 能力矩阵 `kimi.nudge` 扁平 `supported:false`；base 不含该 override | **D3**：v1 只写实各 adapter **当前已接线**能力（kimi nudge 未接）。降级-scope 的 `allowedScopes` 精细模型随 kimi nudge 接线（P3）再落。与「`supported` 不进配置」自洽。 |
 | 4 | `override` 三维含 `situation`（§三/overrides 标准） | `situation` 结构上被接受、参与合并，但**可检测性不强校验** | **D5**：overrides 通用标准的 situation 可检测性矩阵本 plan 不含；v1 base 也不用 situation。 |
+| 5 | `override` 条目平铺 `{when, ...字段}` | 已收敛为 `{when, then}`（2026-07-20 修订） | 本设计撰写时未定型；独立设计 [`2026-07-20-override-when-then-merge.md`](2026-07-20-override-when-then-merge.md) P1 实现。`then` 使选择器/载荷边界显式，消除命名碰撞、合并单元原子化。 |
+| 6 | `override` 经 extends 被 `deepMergePlain` 整列表替换 | 已改为按 when 键合并（同 when 整项替换） | 本设计撰写时未覆盖 extends 合并策略；独立设计 P2 实现。补齐拓扑列表合并一致性缺口，对齐 `mergeScenarios`/`mergeKeyedList`。 |
 
 范围边界：v1 **只做 CLI 侧**（能力矩阵 / 投影解析器 / schema+语义校验 / `injection-policy` 动词 / `policyVersion`→trace）。**adapter 改读投影去硬编码**是后续独立 plan——在此之前，adapter 仍走各自硬编码默认，本设计的运行时语义（§3.1）尚未由投影驱动。
 
