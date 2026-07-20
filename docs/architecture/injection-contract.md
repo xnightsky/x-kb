@@ -1,7 +1,7 @@
 ---
 title: 注入契约 —— 投递层「何事件注入何物」跨 adapter 校准
 date: 2026-07-13
-updated: 2026-07-19
+updated: 2026-07-21
 status: active
 ---
 
@@ -93,11 +93,12 @@ x-kb 对接的是 AI coding **宿主事件契约**：会话何时开始、何时
 | | `after_provider_response` | 收到响应后 | ✗ | — |
 | agent 循环 | `before_agent_start`* | loop 起步前 | ✓ | — |
 | | `agent_start` | loop 开始 | ✗ | — |
-| | **`agent_end`** | **一次用户回应末（每 loop 一次）** | ✗ | 记账检查点 |
+| | **`agent_end`** | **一次用户回应末（每 loop 一次）** | ✗ | staleness 记账检查点 |
+| | **`agent_settled`** | **agent run 彻底安定后**（官方：no automatic retry, compaction, or queued continuation will run） | ✗（无 Result；可命令式调 `sendMessage`） | **nudge 触发点**（见下「pi nudge 为何必须挂 `agent_settled`」） |
 | | `turn_start`·`turn_end` | 每 LLM 往返（细粒度） | ✗ | ✗（弃用：太细，每工具轮都触发） |
 | 消息流 | `message_start`·`message_update`·`message_end`* | 助手消息流 | end 带 Result | — |
 | 工具 | `tool_execution_start`·`_update`·`_end` | 工具执行 | ✗ | — |
-| | `tool_call`*·`tool_result`* | 工具调用/结果 | ✓ 可改 | — |
+| | **`tool_call`***·`tool_result`* | 工具调用/结果 | ✓ 可改；`ToolCallEventResult.block` 可拦 | **flow-gate 硬闸**（`tool_call`）；`tool_result` — |
 | 输入 | `model_select`·`thinking_level_select` | 选型 | ✗ | — |
 | | `user_bash`*·`input`* | 用户 bash/输入 | ✓ | — |
 
@@ -190,8 +191,8 @@ flow 状态按会话键存于 `tmpdir/kb-flow/<会话键>/`；`x-kb flow list --
 | `bootstrap` | `SessionStart` | 首个 `context` 一次 | 首个 `UserPromptSubmit` 一次 | 未实现；宿主可用 `SessionStart` |
 | `menu`（降级） | `SessionStart` core 失败 | 首个 `context` core 失败 | 首个 `UserPromptSubmit` core 失败 | 未实现 |
 | `staleness` | `Stop`（EMIT 默认关） | `context`（arm 后越阈；`agent_end` 记账） | 无 | 未实现；宿主有 `Stop`，但 transcript 非稳定接口 |
-| `nudge` | `Stop` ✅ | 无（已知分歧） | 无 | 未实现 |
-| flow-gate | `PreToolUse` ✅ | 无（已知分歧） | `PreToolUse(Bash)` ✅ | 未实现；宿主有 `PreToolUse` |
+| `nudge` | `Stop` ✅ | `agent_settled` ✅（`sendMessage` deliverAs:`followUp`） | 无 | 未实现 |
+| flow-gate | `PreToolUse` ✅ | `tool_call` ✅（`block`） | `PreToolUse(Bash)` ✅ | 未实现；宿主有 `PreToolUse` |
 
 ## 已移除：slash command
 
@@ -209,15 +210,30 @@ flow 状态按会话键存于 `tmpdir/kb-flow/<会话键>/`；`x-kb flow list --
 ## 已知分歧 & 演进
 
 - **staleness 默认开关不对称**：CC 侧 `Stop` staleness 受 `KB_DEBT_EMIT` 闸门、**默认关**；pi 侧 `context` staleness `evaluateKbDebt` 命中即注、**默认开**（arm 后越阈）。本次不动，记此差异。
-- **pi 无 `nudge` / flow-gate（指当前 adapter 未实现，非能力缺失）**：x-kb pi adapter 目前不发停滞催办、无硬闸。**所需三项宿主 API 已逐条核实可用**（实装 pi 0.80.6，读 `<nvm>/node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/types.d.ts`）：
+- **pi `nudge` / flow-gate 已接线（🔒），尚未配置驱动（⚙）**：2026-07-21 接线完成。所依据的三项宿主 API（实装 pi 0.80.6，读 `<nvm>/node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/types.d.ts`）：
 
-  | 能力 | 证据（0.80.6 行号） | 用途 |
+  | 能力 | 证据（0.80.6 行号） | 落点 |
   | --- | --- | --- |
-  | `on(event:"agent_settled", …)` | `:858` | nudge 的**正确**触发点：`agent_end` 按每个 low-level run fire、followUp 会再触发它，挂错会回环 |
-  | `ToolCallEventResult.block` | `:766-769` | flow 硬闸 |
-  | `sendMessage(…, {deliverAs:"followUp"})` | `:290-292` | 强制续跑 → pi `agent.continue()` 起新一轮（runtime `_handlePostAgentRun` 经 deepwiki 佐证） |
+  | `on(event:"agent_settled", …)` | `:858` | nudge 触发点（**不是** `agent_end`，理由见下） |
+  | `ToolCallEventResult.block` | `:766-769` | flow 硬闸；`BashToolCallEvent.toolName === "bash"` `:643`、`input.command` 见 `dist/core/tools/bash.js:29-32` |
+  | `sendMessage(…, {deliverAs:"followUp"})` | `:895-898` | 强制续跑 → pi 起新一轮 |
 
-  故 **pi 的 nudge/flowGate 未接线纯属排期，不存在能力障碍**；接线时纯核心已现成且宿主无关（flowGate 用 `core/kb-gate.mjs` 的 `isFlowNextCommand`/`buildPreToolDecision`，nudge 用 `kb-debt-core.mjs` 的 `evaluateFlowStall`），只缺 I/O。但两宿主都无法替模型发起 tool call，续跑仍是「续命+重注」非「保证 pump」——力度取舍见 [scenario-consume-form](../design/2026-07-15-scenario-consume-form.md)。
+  纯核心宿主无关、零拷贝复用：flowGate 用 `core/kb-gate.mjs` 的 `buildPreToolDecision`（与 claude/kimi 同一份判定），nudge 用 `kb-debt-core.mjs` 的 `evaluateFlowStall`（与 claude 同源）。adapter 只做 payload 形状适配与 I/O。
+
+  **仍在 🔒 而非 ⚙**：`PI_INJECTION_KINDS` 未含这两个 kind，`injection-capability.mjs` 的 `pi.nudge`/`pi.flowGate` 仍 `supported:false`；即改 `.kb-topology.yaml` 尚不能驱动它们。
+
+  ### pi nudge 为何必须挂 `agent_settled`，以及防回环
+
+  `agent_end` 按**每个 low-level run** fire，而 `sendMessage(deliverAs:"followUp")` 会再起一轮 run → **挂 `agent_end` 必然自激回环**。`agent_settled` 的官方语义是「no automatic retry, compaction, or queued continuation will run」之后才 fire，是发起 followUp 的唯一安全时机。
+
+  但挂对事件**不等于**免疫回环：followUp 起的那一轮结束后仍会再产生一次 settled。防回环由两层承担：
+
+  1. **纯函数层（已存在，非本次新增）**——`evaluateFlowStall` 用 `staleTicks === stallTicks` **严格相等**（`kb-debt-core.mjs:121`），不是 `>=`。同一次停滞在整条时间线上只命中一次：followUp 引发的下一次 settled 让 `staleTicks` 变 3 ≠ 2，自然不再 fire；若模型真推进了 flow，实例 mtime 变化使 `staleTicks` 归零、重新计数。**改成 `>=` 即引入回环**，任何重构须守住这点。
+  2. **adapter 显式兜底**——`state.nudgeInFlight`：发 followUp 前置 true，下一次 `agent_settled` 见到即清位并**直接 return、不做任何评估**。理由：`persist()` 是 best-effort 吞错的，`flowSeen` 落盘失败会让 `staleTicks` 从头重算，届时第一层失效。
+
+  与 CC 侧 `stop_hook_active` 的关系：CC 的 `Stop` 用 `decision:block` 强制续跑，没有严格相等这层保护，故必须靠 `stop_hook_active` 标志位；pi 侧第 1 层已承担该职责，第 2 层是冗余兜底而非等价移植——**两者机制不同，不要互相照搬**。
+
+  力度边界不变：两宿主都无法替模型发起 tool call，续跑仍是「续命+重注」非「保证 pump」——取舍见 [scenario-consume-form](../design/2026-07-15-scenario-consume-form.md)。
 
   > 核实方法与两个易踩的坑（多版本共存、DeepWiki 与本地不同代）见 [`../guide/cli/extension-dev.md`](../guide/cli/extension-dev.md) §核实宿主 API。
 - **Kimi 只有 bootstrap + flow-gate**：`Stop` 不下发 transcript/messages，当前不实现 volume debt；flow 状态默认落 `default` 桶，不能安全实现跨会话扫描式 nudge。`sessionStart.skill` 可承载静态纪律，但不能替动态 CLI bootstrap。
