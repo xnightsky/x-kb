@@ -116,7 +116,7 @@ export function resolveInjectionPolicy(topology, target, capability = INJECTION_
     const eff = resolveKindConfig(cfg[kind], target);
     const cap = hostCap[kind] ?? { supported: false, allowedEvents: {} };
     const supported = cap.supported === true;
-    const out = { supported, mode: deriveMode(kind, eff.enabled === true, supported) };
+    const out = { supported, configDriven: cap.configDriven === true, mode: deriveMode(kind, eff.enabled === true, supported) };
     if (eff.events !== undefined) out.events = eff.events;
     if (kind === 'staleness') {
       out.thresholds = {

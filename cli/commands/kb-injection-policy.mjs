@@ -7,7 +7,7 @@
  * 确定性：同拓扑 + 同能力矩阵 → 同输出（见设计 §五）。薄 IO 包装：解析 args → loadTopology → 纯解析器。
  */
 import { loadTopology } from '../lib/kb-topology.mjs';
-import { resolveInjectionPolicy, resolveKindConfigTraced, getInjectionConfig } from '../lib/kb-injection-policy.mjs';
+import { resolveInjectionPolicy, resolveKindConfigTraced, getInjectionConfig, deriveInjectionStatus, INJECTION_STATUS_GLYPH } from '../lib/kb-injection-policy.mjs';
 import { INJECTION_CAPABILITY, INJECTION_HOSTS, INJECTION_KINDS } from '../../extension/core/injection-capability.mjs';
 
 /** 取 `--key value` 或 `--key=value`；未给返回 undefined。 */
@@ -31,6 +31,15 @@ export function runInjectionPolicyCli(args, opts = {}) {
   const model = getOpt(args, 'model');
   const situation = getOpt(args, 'situation');
   const wantExplain = args.includes('--explain');
+  if (args.includes('--status')) {
+    const status = deriveInjectionStatus();
+    console.log('注入配置驱动状态（⚙ config-driven · 🔒 hardcoded · 🚧 todo · 🚧° 待核/降级 · — 不可行）');
+    console.log(['kind\\host', ...INJECTION_HOSTS].join('\t'));
+    for (const kind of INJECTION_KINDS) {
+      console.log([kind, ...INJECTION_HOSTS.map((h) => INJECTION_STATUS_GLYPH[status[h][kind]])].join('\t'));
+    }
+    return 0;
+  }
   if (!host || !INJECTION_HOSTS.includes(host)) {
     const msg = `--adapter 必填且须为 ${INJECTION_HOSTS.join(' / ')}（当前: ${host ?? '缺失'}）`;
     if (wantJson) console.log(JSON.stringify({ ok: false, error: msg }, null, 2));
@@ -48,11 +57,13 @@ export function runInjectionPolicyCli(args, opts = {}) {
   if (wantExplain && !wantJson) {
     const cfg = getInjectionConfig(loaded.data);
     const target = { host, model, situation };
+    const statusMatrix = deriveInjectionStatus();
     console.log(`adapter: ${host}  model: ${model ?? '*'}  situation: ${situation ?? '*'}  policyVersion: ${policy.policyVersion ?? '—'}`);
     for (const kind of INJECTION_KINDS) {
       const k = policy.kinds[kind];
       const { baseline, hits } = resolveKindConfigTraced(cfg[kind], target);
-      console.log(`\n${kind}  (${k.supported ? 'supported ✓' : 'unsupported ✗'})`);
+      const stt = statusMatrix[host][kind];
+      console.log(`\n${kind}  ${INJECTION_STATUS_GLYPH[stt]} ${stt}${stt === 'hardcoded' ? '（yaml 旋钮 inert：adapter 未读投影）' : ''}`);
       console.log(`  baseline           ${JSON.stringify(baseline)}`);
       for (const h of hits) {
         const dims = ['host', 'model', 'situation']

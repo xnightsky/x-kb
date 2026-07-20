@@ -74,6 +74,7 @@ try {
   const p = resolveInjectionPolicy(topoWith(BASE_INJECTION), { host: 'claude' }, INJECTION_CAPABILITY);
   assert.equal(p.policyVersion, '2026-07-20.a');
   assert.equal(p.kinds.bootstrap.mode, 'emit');                 // enabled:true & supported
+  assert.equal(p.kinds.staleness.configDriven, false, '投影输出含 configDriven（现 false）');
   assert.equal(p.kinds.staleness.mode, 'shadow');               // enabled:false & 有状态 & supported
   assert.equal(p.kinds.staleness.thresholds.volumeUnit, 'bytes'); // claude override 生效
   assert.equal(p.kinds.staleness.thresholds.arm, 8192);
@@ -243,6 +244,16 @@ try {
   ok('CLI injection-policy：--adapter 校验 + JSON 投影');
 } catch (e) { bad('CLI injection-policy', e); }
 
+// —— --status 全矩阵（纯常量派生，无需拓扑）——
+try {
+  const res = spawnSync(process.execPath, [cli, 'injection-policy', '--status'], { encoding: 'utf-8' });
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, /staleness/);
+  assert.match(res.stdout, /🔒/, '含硬编码格');
+  assert.match(res.stdout, /🚧/, '含 TODO 格（pi nudge / kimi）');
+  ok('CLI injection-policy --status：全矩阵字形');
+} catch (e) { bad('CLI --status', e); }
+
 // CLI --explain：文本轨迹含 baseline / 命中 override / effective mode
 try {
   const res = runInjectionCli(['injection-policy', '--adapter', 'claude', '--model', 'claude-haiku-4-5', '--explain']);
@@ -252,6 +263,7 @@ try {
   assert.match(res.stdout, /when\{host:claude\}/);
   assert.match(res.stdout, /when\{host:claude,model:claude-haiku-4-5\}/);
   assert.match(res.stdout, /mode=EMIT/);
+  assert.match(res.stdout, /staleness\s+🔒 hardcoded/, '--explain 单格显阶梯字形 🔒');
   ok('CLI injection-policy --explain：解析轨迹');
 } catch (e) { bad('CLI --explain', e); }
 
