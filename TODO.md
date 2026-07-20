@@ -12,9 +12,9 @@
 
 - **override `{when, then}` 形态 + 按-when 合并**：条目收敛 `{when, then}`；extends 按 when 键合并（同 when 整项替换 / 新 when 追加 / base 独有保留）；`injection-policy --explain`；schema 拒平铺残留护栏。设计 `docs/design/2026-07-20-override-when-then-merge.md`。
 - **注入配置驱动状态基建**：能力矩阵加 `configDriven`（supported 格）/`roadmap`（unsupported 格）字段；`deriveInjectionStatus()`；投影输出 `configDriven`；`injection-policy --explain`/`--status` 显阶梯（`— / 🚧 / 🔒 / ⚙`）；状态文档 + 表镜像测试。架构 `docs/architecture/injection-config-driven-status.md`；计划 `docs/plans/2026-07-20-injection-config-driven-status-infra.md`。
-  - **当前矩阵：所有已接线格全 🔒，一格 ⚙ 都没有**（配置块对所有 adapter 仍零驱动）；4 格 `🚧/🚧°`（能力有/待核、未实装）。`node cli/kb-cli.mjs injection-policy --status` 可看。
+  - **当前矩阵：`pi.staleness` 已翻 ⚙（首个配置驱动格，P-Pi pilot）**，其余已接线格仍 🔒；4 格 `🚧/🚧°`（能力有/待核、未实装）。`node cli/kb-cli.mjs injection-policy --status` 可看。
 
-### 进行中：P-Pi pilot —— 让 `pi.staleness` 真配置驱动（首个翻 ⚙）
+### ✅ 已完成：P-Pi pilot —— `pi.staleness` 真配置驱动（首个翻 ⚙）
 
 计划 `docs/plans/2026-07-20-pi-staleness-config-driven.md`（已含 5 Task）：
 
@@ -22,10 +22,12 @@
 - [x] **Task 2** 修 `.kb-topology.base.yaml` pi override 为忠实镜像（补 `volumeUnit:bytes`/`8192`/`24576`）+ parity 断言 — 提交 `d3d6cc0`（`injection-policy.test.mjs` 16 passed）
 - [x] **Task 3** `extension/pi/index.mjs` 的 `agent_end` 改读投影（`mode`/`volumeUnit`/阈值 + env 兼容 + `KB_INJECTION_POLICY_JSON` stub seam + 投影不可用退回现状）— 提交 `6b369be`（`debt-pi.test.mjs` 9 ok）
   - **计划偏差**：计划里的 turns 用例与决策 D-M-env 自相矛盾（测试全局设 `KB_DEBT_THRESHOLDS=500,1500`，env 压过投影 → 投影 `arm:2` 被盖，turns 下 debt=2 永远够不到 500）。修法：该用例内临时 `delete` env、末尾复原。副作用是用例更强——同时证明 turns 单位与投影阈值都真驱动。
-- [ ] **Task 4** 翻 `pi.staleness` 格 🔒→⚙：常量 `configDriven`→`true` + 状态文档表 + 基建 Test 12 断言。**⚠ 依赖 Task 3**。
-- [ ] **Task 5** 文档对齐（注入设计 §七/§十二 记 pi 已迁 + turns 待定；base.yaml 注释）。
+- [x] **Task 4** 翻 `pi.staleness` 格 🔒→⚙：常量 `configDriven`→`true` + 状态文档表 + 基建 Test 12 断言 — 提交 `a59c08e`（`injection-policy.test.mjs` 16 passed，含表镜像 Test 13）
+- [x] **Task 5** 文档对齐（注入设计 §七 加「✅ 已闭环」行 / §十二 落差表 #7 + turns 待定；base.yaml 顶部注释）— 提交 `a76ab64`
 
-**恢复**：`/dev:pi 执行计划`（从 Task 2 起）。turnkey 逐 Task：只让 pi 读单个 Task 段、禁跑全量 check（假红）、只跑定点测试、段间 `git diff` + 核逻辑等价。
+**pilot 结论**：config→投影→adapter 闭环已跑通。pi 的 staleness 强弱/单位/阈值现由 `.kb-topology.base.yaml` 的 `cli.hook.injection.staleness` 驱动，改 yaml 即改行为，无需动代码。`KB_DEBT_THRESHOLDS` env 过渡期仍压过投影（后续单独一版再删）。
+
+> **遗留（非阻塞）**：`docs/design/2026-07-20-override-when-then-merge.md:200` 的非目标段仍写「adapter 仍走各自硬编码默认」——那是该设计自身的范围声明（写作时为真），未随 pi 迁移更新。故意不改：逐份回溯历史设计文档正是本仓靠「代码=真相 + 镜像测试」要避免的文档跑步机。
 
 ### Backlog（未排期）
 
