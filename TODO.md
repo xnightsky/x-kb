@@ -4,6 +4,37 @@
 
 ---
 
+## 工作记录 — 注入策略拓扑化（override 形态 + 配置驱动状态 + P-Pi pilot）
+
+> 状态截至 2026-07-20（收工存档）。分支 `main`。全量校验 `X_KB_DIR= pnpm run check`（**漏 `X_KB_DIR=` 前缀会 topology 假红**）。
+
+### 已完成（均已提交、全量 check 绿、零 adapter 运行时改动）
+
+- **override `{when, then}` 形态 + 按-when 合并**：条目收敛 `{when, then}`；extends 按 when 键合并（同 when 整项替换 / 新 when 追加 / base 独有保留）；`injection-policy --explain`；schema 拒平铺残留护栏。设计 `docs/design/2026-07-20-override-when-then-merge.md`。
+- **注入配置驱动状态基建**：能力矩阵加 `configDriven`（supported 格）/`roadmap`（unsupported 格）字段；`deriveInjectionStatus()`；投影输出 `configDriven`；`injection-policy --explain`/`--status` 显阶梯（`— / 🚧 / 🔒 / ⚙`）；状态文档 + 表镜像测试。架构 `docs/architecture/injection-config-driven-status.md`；计划 `docs/plans/2026-07-20-injection-config-driven-status-infra.md`。
+  - **当前矩阵：所有已接线格全 🔒，一格 ⚙ 都没有**（配置块对所有 adapter 仍零驱动）；4 格 `🚧/🚧°`（能力有/待核、未实装）。`node cli/kb-cli.mjs injection-policy --status` 可看。
+
+### 进行中：P-Pi pilot —— 让 `pi.staleness` 真配置驱动（首个翻 ⚙）
+
+计划 `docs/plans/2026-07-20-pi-staleness-config-driven.md`（已含 5 Task）：
+
+- [x] **Task 1** 纯映射 helper `extension/core/kb-injection-consume.mjs` + 入 check 链 — 提交 `77b39d8`
+- [ ] **Task 2** 修 `.kb-topology.base.yaml` pi override 为忠实镜像（补 `volumeUnit:bytes`/`8192`/`24576`）+ parity 断言。**⚠ 必须在 Task 3 之前**，否则 pi 行为 bytes→turns 漂移。
+- [ ] **Task 3** `extension/pi/index.mjs` 的 `agent_end` 改读投影（`mode`/`volumeUnit`/阈值 + `KB_DEBT_THRESHOLDS` env 兼容 + `KB_INJECTION_POLICY_JSON` stub seam + 投影不可用退回现状）。**唯一动 pi 运行时的一步**；既有 6 例经 stub=`'null'` 保行为不变，新增 shadow/off/turns 三例。
+- [ ] **Task 4** 翻 `pi.staleness` 格 🔒→⚙：常量 `configDriven`→`true` + 状态文档表 + 基建 Test 12 断言。**⚠ 依赖 Task 3**。
+- [ ] **Task 5** 文档对齐（注入设计 §七/§十二 记 pi 已迁 + turns 待定；base.yaml 注释）。
+
+**恢复**：`/dev:pi 执行计划`（从 Task 2 起）。turnkey 逐 Task：只让 pi 读单个 Task 段、禁跑全量 check（假红）、只跑定点测试、段间 `git diff` + 核逻辑等价。
+
+### Backlog（未排期）
+
+- **validate 的 inert / 未实装 INFO 提示**（基建非目标；需给 `validateInjectionPolicy` 加独立 notices 通道、勿污染 errors[]）。状态文档 §六 末项 `- [ ]`。
+- **其余 adapter 迁移轨**（🔒→⚙）：P-CC（claude 全 kind，冻结后迁）、P-Kimi-mig（kimi flowGate）。复用 `kb-injection-consume.mjs`。
+- **接新行为轨**（🚧→🔒）：pi nudge/flowGate 接线、kimi staleness(turns)/nudge(global) 降级接线、Codex 整机。见注入设计 §七 P1/P3/P4。
+- **pi turns 切换**：pilot 只镜像 bytes 现状；切 turns 是独立调优（迁移完成后一次 yaml 编辑）。
+
+---
+
 ## 工作记录 — feat/cli-sync-plugin（x-kb-sync 拓扑云同步插件）
 
 > 状态截至 2026-07-16（收工存档）。设计 `docs/design/2026-07-16-cli-sync-plugin.md`；计划 `docs/plans/2026-07-16-cli-sync-plugin.md`（14 Task，每步含完整可跑代码，照做即可）。worktree `.worktrees/feat-cli-sync-plugin`。
