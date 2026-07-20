@@ -20,7 +20,8 @@
 
 - [x] **Task 1** 纯映射 helper `extension/core/kb-injection-consume.mjs` + 入 check 链 — 提交 `77b39d8`
 - [x] **Task 2** 修 `.kb-topology.base.yaml` pi override 为忠实镜像（补 `volumeUnit:bytes`/`8192`/`24576`）+ parity 断言 — 提交 `d3d6cc0`（`injection-policy.test.mjs` 16 passed）
-- [ ] **Task 3** `extension/pi/index.mjs` 的 `agent_end` 改读投影（`mode`/`volumeUnit`/阈值 + `KB_DEBT_THRESHOLDS` env 兼容 + `KB_INJECTION_POLICY_JSON` stub seam + 投影不可用退回现状）。**唯一动 pi 运行时的一步**；既有 6 例经 stub=`'null'` 保行为不变，新增 shadow/off/turns 三例。
+- [x] **Task 3** `extension/pi/index.mjs` 的 `agent_end` 改读投影（`mode`/`volumeUnit`/阈值 + env 兼容 + `KB_INJECTION_POLICY_JSON` stub seam + 投影不可用退回现状）— 提交 `6b369be`（`debt-pi.test.mjs` 9 ok）
+  - **计划偏差**：计划里的 turns 用例与决策 D-M-env 自相矛盾（测试全局设 `KB_DEBT_THRESHOLDS=500,1500`，env 压过投影 → 投影 `arm:2` 被盖，turns 下 debt=2 永远够不到 500）。修法：该用例内临时 `delete` env、末尾复原。副作用是用例更强——同时证明 turns 单位与投影阈值都真驱动。
 - [ ] **Task 4** 翻 `pi.staleness` 格 🔒→⚙：常量 `configDriven`→`true` + 状态文档表 + 基建 Test 12 断言。**⚠ 依赖 Task 3**。
 - [ ] **Task 5** 文档对齐（注入设计 §七/§十二 记 pi 已迁 + turns 待定；base.yaml 注释）。
 
