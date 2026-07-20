@@ -67,6 +67,7 @@ import {
   isFlowNextCommand,
 } from './kb-hook-events.mjs';
 import { wrapTag } from '../core/kb-tag.mjs';
+import { isConfigDriveBroken } from '../core/kb-injection-consume.mjs';
 
 const DEBUG = !!process.env.KB_DEBT_DEBUG;     // 置任意值 → 把内部决策/异常打到 stderr（不影响 stdout 注入契约）
 const STATE_TTL_MS = 24 * 60 * 60 * 1000;      // 24h 未改动即惰性淘汰（仿 kb-flow）
@@ -80,6 +81,11 @@ const EMIT_STALENESS = process.env.KB_DEBT_EMIT === '1';
 // 模块级而非层层传参：两个 spawn 助手（runKbCliJson / runChainsStatus）都要读，且只在 main 内一次性置值。
 let HOOK_EVENT = null;
 
+/** claude adapter 已接、需查配置驱动断链的 kind（本批只 bootstrap 和 menu）。 */
+const CLAUDE_INJECTION_KINDS = Object.freeze(['bootstrap', 'menu']);
+/** 投影 kinds 进程内缓存：undefined=未载；null=载过但不可用→全 kind 退回现状（恒发）。 */
+let injectionKinds;
+
 /** 主流程：恒 exit 0，任何异常静默吞掉。 @returns {void} */
 function main() {
   try {
@@ -89,9 +95,11 @@ function main() {
     HOOK_EVENT = eventName;                      // 供 spawn 助手给召回 CLI 子进程打 X_KB_SOURCE=hook / X_KB_EVENT
 
     if (eventName === 'SessionStart') {           // bootstrap 只在会话开始注一次；UPS 不再重注
+      // 配置驱动：投影关 bootstrap → 整段跳过（含 bootstrap 主路和 menu 降级支路）
+      if (!shouldEmit(payload.cwd, 'bootstrap', payload.session_id)) return done();
       const core = runKbCliJson(payload.cwd, ['skills', 'get', 'core', '--json'], payload.session_id);
       const menu = runKbCliJson(payload.cwd, ['scenarios', '--json'], payload.session_id);
-      const output = buildContextOutput(eventName, { core, menu });
+      const output = buildContextOutput(eventName, { core, menu, allowMenu: shouldEmit(payload.cwd, 'menu', payload.session_id) });
       if (output) process.stdout.write(JSON.stringify(output));
       return done();
     }
@@ -171,6 +179,65 @@ function main() {
 
 /** 恒零退出。 @returns {never} */
 function done() { process.exit(0); }
+
+// ── 配置驱动投影（进程内缓存：每次 hook 触发都是全新进程，模块级变量即为一次调用缓存）─────
+
+/**
+ * 载入 injection-policy 投影 kinds：spawn `injection-policy --adapter claude --json` 取投影。
+ * 加载后遍历 CLAUDE_INJECTION_KINDS，对每个 isConfigDriveBroken 为 true 的写一行断链告警到日志（不受 DEBUG 门控）。
+ * @param {string|undefined} cwd
+ * @param {string|undefined} sessionId - CC 会话 id。注意：本 adapter 的 runKbCliJson 第三参是
+ *   **sessionId**（→ KB_FLOW_SESSION），与 kimi adapter 的同名函数（第三参是 event）语义不同，
+ *   照抄会给子进程捏造出假的 flow 桶键。事件归因由模块级 HOOK_EVENT → X_KB_EVENT 自动承担，无需传参。
+ * @returns {object|null} 投影的 kinds 或 null（null → 调用方退回硬编码现状，永不破环）
+ */
+function loadInjectionKinds(cwd, sessionId) {
+  const proj = runKbCliJson(cwd, ['injection-policy', '--adapter', 'claude', '--json'], sessionId);
+  const kinds = (proj && proj.kinds) || null;
+  for (const kind of CLAUDE_INJECTION_KINDS) {
+    if (isConfigDriveBroken('claude', kind, kinds && kinds[kind])) {
+      writeLog(`${new Date().toISOString()} [claude] WARN config-drive-broken claude.${kind} — 能力矩阵声称配置驱动(⚙)，但 injection-policy 投影不可用，本次退回硬编码默认（改 .kb-topology.yaml 不会生效）。查：x-kb injection-policy --adapter claude --json`);
+    }
+  }
+  return kinds;
+}
+
+/**
+ * 取某 kind 的有效策略；进程内只 spawn 一次（模块级变量缓存，含 null）。
+ * @param {string|undefined} cwd
+ * @param {string} kind - bootstrap | menu
+ * @param {string|undefined} sessionId - CC 会话 id（透传给 runKbCliJson，见 loadInjectionKinds 注意事项）。
+ * @returns {object|null} 该 kind 的有效策略；null=投影不可用或未含该 kind（调用方退回现状）
+ */
+function kindPolicy(cwd, kind, sessionId) {
+  if (injectionKinds === undefined) injectionKinds = loadInjectionKinds(cwd, sessionId);
+  return (injectionKinds && injectionKinds[kind]) || null;
+}
+
+/**
+ * 该 kind 是否应真发：无投影 → true（退回现状，永不破环）；有投影 → 仅 policy.mode === 'emit'。
+ * @param {string|undefined} cwd
+ * @param {string} kind
+ * @param {string|undefined} sessionId - CC 会话 id（透传给 runKbCliJson，见 loadInjectionKinds 注意事项）。
+ * @returns {boolean}
+ */
+function shouldEmit(cwd, kind, sessionId) {
+  const p = kindPolicy(cwd, kind, sessionId);
+  return !p || p.mode === 'emit';
+}
+
+/**
+ * 追加写一行到日志文件（best-effort，绝不抛），不受 DEBUG 门控，用于断链告警等无条件留痕。
+ * @param {string} line
+ * @returns {void}
+ */
+function writeLog(line) {
+  try {
+    const f = process.env.KB_DEBT_LOG || resolve(tmpdir(), 'kb-debt', 'claude-inject.log');
+    mkdirSync(dirname(f), { recursive: true });
+    appendFileSync(f, line + '\n');
+  } catch { /* ignore */ }
+}
 
 /** 同步读 stdin 全文并解析 JSON；无输入/坏 JSON → null。 @returns {object|null} */
 function readStdinJson() {

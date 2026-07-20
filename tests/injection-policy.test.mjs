@@ -327,7 +327,7 @@ try {
   assert.equal(st.kimi.bootstrap, 'config-driven', 'kimi bootstrap = ⚙（P-Kimi-mig 已迁）');
   assert.equal(st.kimi.menu, 'config-driven', 'kimi menu = ⚙');
   assert.equal(st.kimi.flowGate, 'config-driven', 'kimi flowGate = ⚙');
-  assert.equal(cells.filter((c) => c === 'config-driven').length, 8, 'pi/kimi 已接线各格全 ⚙，claude 列尚无');
+  assert.equal(cells.filter((c) => c === 'config-driven').length, 10, 'pi/kimi/claude(bootstrap/menu) 已接线各格全 ⚙');
   assert.equal(st.pi.nudge, 'config-driven', 'pi nudge = ⚙（已迁配置驱动）');
   assert.equal(st.pi.flowGate, 'config-driven', 'pi flowGate = ⚙（已迁配置驱动）');
   assert.equal(st.kimi.staleness, 'unverified', 'kimi staleness = 🚧° 待核');

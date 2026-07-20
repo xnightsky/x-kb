@@ -188,8 +188,8 @@ flow 状态按会话键存于 `tmpdir/kb-flow/<会话键>/`；`x-kb flow list --
 
 | kind | Claude Code | Pi | Kimi Code | Codex |
 | --- | --- | --- | --- | --- |
-| `bootstrap` | `SessionStart` | 首个 `context` 一次 | 首个 `UserPromptSubmit` 一次 | 未实现；宿主可用 `SessionStart` |
-| `menu`（降级） | `SessionStart` core 失败 | 首个 `context` core 失败 | 首个 `UserPromptSubmit` core 失败 | 未实现 |
+| `bootstrap` | `SessionStart` ⚙ | 首个 `context` 一次 | 首个 `UserPromptSubmit` 一次 | 复用 claude 列（见下） |
+| `menu`（降级） | `SessionStart` core 失败 ⚙ | 首个 `context` core 失败 | 首个 `UserPromptSubmit` core 失败 | 复用 claude 列（见下） |
 | `staleness` | `Stop`（EMIT 默认关） | `context`（arm 后越阈；`agent_end` 记账） | 无 | 未实现；宿主有 `Stop`，但 transcript 非稳定接口 |
 | `nudge` | `Stop` ✅ | `agent_settled` ✅（`sendMessage` deliverAs:`followUp`） | 无 | 未实现 |
 | flow-gate | `PreToolUse` ✅ | `tool_call` ✅（`block`） | `PreToolUse(Bash)` ✅ | 未实现；宿主有 `PreToolUse` |
@@ -206,6 +206,29 @@ flow 状态按会话键存于 `tmpdir/kb-flow/<会话键>/`；`x-kb flow list --
 | Kimi Code / Codex | 未提供 x-kb slash command | 直接运行对应 `x-kb` CLI 动词 |
 
 所有开关与状态查询改用对应 CLI 动词直接调用（`x-kb enable` / `disable` / `trace-on` / `trace-off` / `flow list --mine`）。详情见 [`docs/guide/cli/commands.md`](../guide/cli/commands.md)。
+
+## Codex 的注入策略来源：显式复用 claude 列（2026-07-21 决策）
+
+Codex adapter 是薄 wrapper（`extension/codex/kb-codex-hook.mjs:60` 委托 `../claude/kb-debt-hook.mjs`），
+而 `codex` **不在** `INJECTION_HOSTS`（`extension/core/injection-capability.mjs`）里，故 `x-kb
+injection-policy --adapter codex` 不存在。本次 P-CC 迁移轨明确决策：**不给 codex 单列**，
+Codex 会话的注入策略**就是 `host:claude` 那一列的投影**。
+
+这条不是实现细节而是语义承诺，必须显式记账，否则它会退化成「改 claude 的 yaml 悄悄改了 Codex 行为、
+而 `--adapter codex` 连查都查不出来」的静默漂移。承诺内容：
+
+1. **改 `.kb-topology.yaml` 里 `host:claude` 的 override，同时改变 Codex 的注入行为**——这是被接受的
+   已知后果，不是 bug。反过来说，任何针对 Codex 的策略调整都必须经由 claude 列表达。
+2. **唯一的合法分叉点是 env 层**：`kb-codex-hook.mjs:57` 的
+   `if (payload.hook_event_name === 'Stop') env.KB_DEBT_EMIT = '1'`——Codex 强开 staleness，
+   而 claude 默认关。该差异**故意**由 env 承载而非投影，因为 Codex 无独立列可写。
+3. 由此推出 `KB_DEBT_EMIT` 与投影的优先级（见下「已知分歧」）：**env 已置位时压过投影**。
+   若反过来让投影独占判定，Codex 只能拿到 claude 的 `mode:shadow`，其 staleness 会**静默变关**。
+4. 断链守卫（`isConfigDriveBroken`）按 `host='claude'` 查——Codex 会话里的断链告警也记为
+   `claude.<kind>`，日志读者需知这一条，不要误判为「claude 会话出的问题」。
+
+何时应该反悔并给 codex 单列：当 Codex 需要**第二个**与 claude 不同的策略维度时（即 env 单点分叉
+不再够用）。届时 `kb-codex-hook.mjs:57` 那行可退役成 yaml 的 `enabled: true`。
 
 ## 已知分歧 & 演进
 

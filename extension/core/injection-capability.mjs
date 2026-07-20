@@ -30,8 +30,8 @@ export const STATEFUL_KINDS = Object.freeze(new Set(['staleness', 'nudge']));
  */
 export const INJECTION_CAPABILITY = Object.freeze({
   claude: {
-    bootstrap: { supported: true, configDriven: false, allowedEvents: { emit: ['SessionStart'] } },
-    menu: { supported: true, configDriven: false, allowedEvents: { emit: ['SessionStart'] } },
+    bootstrap: { supported: true, configDriven: true, allowedEvents: { emit: ['SessionStart'] } },  // ⚙ 本次迁配置驱动
+    menu: { supported: true, configDriven: true, allowedEvents: { emit: ['SessionStart'] } },       // ⚙ 同上（core 失败降级支路）
     staleness: { supported: true, configDriven: false, allowedEvents: { inject: ['Stop'], account: ['Stop'] } },
     nudge: { supported: true, configDriven: false, allowedEvents: { check: ['Stop'] }, allowedScopes: ['session'] },
     flowGate: { supported: true, configDriven: false, allowedEvents: { gate: ['PreToolUse'] } },

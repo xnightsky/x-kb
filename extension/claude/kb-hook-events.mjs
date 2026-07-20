@@ -19,9 +19,9 @@ export { renderBootstrap, renderScenarioMenu, isFlowNextCommand, buildPreToolDec
  * @param {{core?: {body?: string}|null, menu?: {id: string, label: string}[]}} input - CLI bootstrap 输入。
  * @returns {{hookSpecificOutput: {hookEventName: string, additionalContext: string}}|null} Hook JSON。
  */
-export function buildContextOutput(eventName, { core, menu } = {}) {
+export function buildContextOutput(eventName, { core, menu, allowMenu = true } = {}) {
   const bootstrap = renderBootstrap({ core, menu });
-  const hasMenu = Array.isArray(menu) && menu.some((item) =>
+  const hasMenu = allowMenu && Array.isArray(menu) && menu.some((item) =>
     item && typeof item.id === 'string' && typeof item.label === 'string');
   if (!bootstrap && !hasMenu) return null;
   const kind = bootstrap ? 'bootstrap' : 'menu';

@@ -64,8 +64,8 @@ kimi: {
 
 | kind \ host | claude | pi | kimi |
 | --- | --- | --- | --- |
-| `bootstrap` | 🔒 | ⚙ | ⚙ |
-| `menu` | 🔒 | ⚙ | ⚙ |
+| `bootstrap` | ⚙ | ⚙ | ⚙ |
+| `menu` | ⚙ | ⚙ | ⚙ |
 | `staleness` | 🔒 | ⚙ | 🚧° ¹ |
 | `nudge` | 🔒 | ⚙ | 🚧° ² |
 | `flowGate` | 🔒 | ⚙ | ⚙ |
@@ -75,7 +75,7 @@ kimi: {
 1. **kimi staleness**：`bytes` 靠 Stop transcript（拿不到）；`turns` 路径待核（P3）。
 2. **kimi nudge**：`default` 桶无法隔离，`global` 降级待接、默认关须显式 opt-in（P3）。
 
-**现状：pi 已接线五格（`bootstrap`/`menu`/`staleness`/`nudge`/`flowGate`）全 ⚙——pi 列的迁移轨已走完；kimi 已接线三格（`bootstrap`/`menu`/`flowGate`）全 ⚙。仅 claude 列的已接线格仍 🔒（P-CC 待迁）。** 且有 2 格是 `🚧°`（kimi 待核/降级），不是「不可行」。
+**现状：pi 已接线五格（`bootstrap`/`menu`/`staleness`/`nudge`/`flowGate`）全 ⚙——pi 列的迁移轨已走完；kimi 已接线三格（`bootstrap`/`menu`/`flowGate`）全 ⚙。claude 列的 `bootstrap` 与 `menu` 已翻 ⚙（本次迁），剩 `staleness`/`nudge`/`flowGate` 三格仍 🔒（P-CC 后续批）。** 且有 2 格是 `🚧°`（kimi 待核/降级），不是「不可行」。
 
 （`codex` 未进 `INJECTION_HOSTS`，接线后加一列，现视作整列 `🚧°`。）
 
