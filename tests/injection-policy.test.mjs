@@ -234,6 +234,18 @@ try {
   ok('CLI injection-policy：--adapter 校验 + JSON 投影');
 } catch (e) { bad('CLI injection-policy', e); }
 
+// CLI --explain：文本轨迹含 baseline / 命中 override / effective mode
+try {
+  const res = runInjectionCli(['injection-policy', '--adapter', 'claude', '--model', 'claude-haiku-4-5', '--explain']);
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, /staleness/);
+  assert.match(res.stdout, /baseline/);
+  assert.match(res.stdout, /when\{host:claude\}/);
+  assert.match(res.stdout, /when\{host:claude,model:claude-haiku-4-5\}/);
+  assert.match(res.stdout, /mode=EMIT/);
+  ok('CLI injection-policy --explain：解析轨迹');
+} catch (e) { bad('CLI --explain', e); }
+
 // —— 脚本收尾计数（本行放文件最末，替代此前无 summary 的临时约定）——
 // 10. base 拓扑自带 hook.injection 块且过 validateTopologyExtended（含交叉校验）
 try {

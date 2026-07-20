@@ -48,24 +48,25 @@ function matchSpecificity(when = {}, target) {
 }
 
 /**
- * 把某 kind 的 baseline 深合并所有命中的 override（按 specificity 升序、同 spec 声明靠后者胜）。
- * @param {object} kindCfg - injection[kind]（含 override 列表）
- * @param {{host?:string, model?:string, situation?:string}} target
- * @returns {object} 有效字段（不含 override）
+ * 带轨迹的 kind 投影：返回 baseline（不含 override）、命中的 override（按 specificity 升序、含 when/spec/then）、
+ * 及深合并后的 eff。供 --explain 渲染与 resolveKindConfig 复用。
  */
-export function resolveKindConfig(kindCfg = {}, target = {}) {
+export function resolveKindConfigTraced(kindCfg = {}, target = {}) {
   const { override, ...baseline } = kindCfg ?? {};
   const hits = [];
   (Array.isArray(override) ? override : []).forEach((o, i) => {
     const spec = matchSpecificity(o?.when, target);
-    if (spec >= 0) hits.push({ o, spec, i });
+    if (spec >= 0) hits.push({ when: o?.when ?? {}, spec, then: o?.then ?? {}, i });
   });
   hits.sort((a, b) => (a.spec - b.spec) || (a.i - b.i));
   let eff = baseline;
-  for (const { o } of hits) {
-    eff = deepMerge(eff, o?.then ?? {});
-  }
-  return eff;
+  for (const h of hits) eff = deepMerge(eff, h.then);
+  return { baseline, hits, eff };
+}
+
+/** 某 kind 的有效字段（不含 override）—— resolveKindConfigTraced 的 eff 投影。 */
+export function resolveKindConfig(kindCfg = {}, target = {}) {
+  return resolveKindConfigTraced(kindCfg, target).eff;
 }
 
 /** enabled × supported × 有无状态 → 三态动作 mode。 */

@@ -7,8 +7,8 @@
  * 确定性：同拓扑 + 同能力矩阵 → 同输出（见设计 §五）。薄 IO 包装：解析 args → loadTopology → 纯解析器。
  */
 import { loadTopology } from '../lib/kb-topology.mjs';
-import { resolveInjectionPolicy } from '../lib/kb-injection-policy.mjs';
-import { INJECTION_CAPABILITY, INJECTION_HOSTS } from '../../extension/core/injection-capability.mjs';
+import { resolveInjectionPolicy, resolveKindConfigTraced, getInjectionConfig } from '../lib/kb-injection-policy.mjs';
+import { INJECTION_CAPABILITY, INJECTION_HOSTS, INJECTION_KINDS } from '../../extension/core/injection-capability.mjs';
 
 /** 取 `--key value` 或 `--key=value`；未给返回 undefined。 */
 function getOpt(args, name) {
@@ -30,6 +30,7 @@ export function runInjectionPolicyCli(args, opts = {}) {
   const host = getOpt(args, 'adapter');
   const model = getOpt(args, 'model');
   const situation = getOpt(args, 'situation');
+  const wantExplain = args.includes('--explain');
   if (!host || !INJECTION_HOSTS.includes(host)) {
     const msg = `--adapter 必填且须为 ${INJECTION_HOSTS.join(' / ')}（当前: ${host ?? '缺失'}）`;
     if (wantJson) console.log(JSON.stringify({ ok: false, error: msg }, null, 2));
@@ -43,6 +44,30 @@ export function runInjectionPolicyCli(args, opts = {}) {
     return 1;
   }
   const policy = resolveInjectionPolicy(loaded.data, { host, model, situation }, INJECTION_CAPABILITY);
+
+  if (wantExplain && !wantJson) {
+    const cfg = getInjectionConfig(loaded.data);
+    const target = { host, model, situation };
+    console.log(`adapter: ${host}  model: ${model ?? '*'}  situation: ${situation ?? '*'}  policyVersion: ${policy.policyVersion ?? '—'}`);
+    for (const kind of INJECTION_KINDS) {
+      const k = policy.kinds[kind];
+      const { baseline, hits } = resolveKindConfigTraced(cfg[kind], target);
+      console.log(`\n${kind}  (${k.supported ? 'supported ✓' : 'unsupported ✗'})`);
+      console.log(`  baseline           ${JSON.stringify(baseline)}`);
+      for (const h of hits) {
+        const dims = ['host', 'model', 'situation']
+          .filter((d) => h.when?.[d] !== undefined && h.when[d] !== '*')
+          .map((d) => `${d}:${h.when[d]}`).join(',');
+        console.log(`  ← when{${dims}} [spec ${h.spec}]  ${JSON.stringify(h.then)}`);
+      }
+      const effStr = kind === 'staleness' ? JSON.stringify(k.thresholds)
+        : kind === 'nudge' ? `scope=${k.scope} stallTicks=${k.stallTicks}`
+        : (k.events ? JSON.stringify(k.events) : '');
+      console.log(`  = effective        mode=${k.mode.toUpperCase()}  ${effStr}`);
+    }
+    return 0;
+  }
+
   const result = { adapter: host, model: model ?? null, situation: situation ?? null, ...policy };
   if (wantJson) {
     console.log(JSON.stringify(result, null, 2));
