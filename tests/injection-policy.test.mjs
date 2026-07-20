@@ -16,7 +16,7 @@ import {
   STATEFUL_KINDS,
   INJECTION_HOSTS,
 } from '../extension/core/injection-capability.mjs';
-import { resolveInjectionPolicy, resolveKindConfig } from '../cli/lib/kb-injection-policy.mjs';
+import { resolveInjectionPolicy, resolveKindConfig, deriveInjectionStatus, INJECTION_STATUS_GLYPH } from '../cli/lib/kb-injection-policy.mjs';
 import { validateTopologySchema, loadTopology, baseTopologyPath } from '../cli/lib/kb-topology.mjs';
 import { mergeTopology } from '../cli/lib/kb-topology-extends.mjs';
 import { validateTopologyExtended } from '../cli/domain/kb-topology-validate.mjs';
@@ -288,6 +288,34 @@ try {
   assert.equal(goodModel.some((e) => e.includes('hook.injection')), false, '合法 model 维 override 不误报');
   ok('validate 闭合 model 维盲区（I1）+ 未知 host 拒绝（M2）');
 } catch (e) { bad('validate model 维 + 未知 host', e); }
+
+// 12. configDriven/roadmap 字段不变量 + deriveInjectionStatus 派生
+try {
+  for (const host of INJECTION_HOSTS) {
+    for (const kind of INJECTION_KINDS) {
+      const cap = INJECTION_CAPABILITY[host][kind];
+      if (cap.supported === true) {
+        assert.equal(typeof cap.configDriven, 'boolean', `${host}.${kind}: supported → configDriven 须布尔`);
+        assert.equal('roadmap' in cap, false, `${host}.${kind}: supported → 不谈 roadmap`);
+      } else {
+        assert.ok(['todo', 'unverified', 'degraded', 'infeasible'].includes(cap.roadmap), `${host}.${kind}: !supported → roadmap 合法`);
+        assert.notEqual(cap.configDriven, true, `${host}.${kind}: !supported → 不可 configDriven`);
+      }
+    }
+  }
+  const st = deriveInjectionStatus();
+  const cells = INJECTION_HOSTS.flatMap((h) => INJECTION_KINDS.map((k) => st[h][k]));
+  assert.equal(cells.includes('config-driven'), false, '现状：一格 ⚙ 都没有');
+  assert.equal(st.pi.staleness, 'hardcoded', 'pi staleness = 🔒');
+  assert.equal(st.pi.nudge, 'todo', 'pi nudge = 🚧 TODO（能力有未接）');
+  assert.equal(st.kimi.staleness, 'unverified', 'kimi staleness = 🚧° 待核');
+  assert.equal(st.kimi.nudge, 'degraded', 'kimi nudge = 🚧° 降级');
+  assert.equal(st.claude.flowGate, 'hardcoded', 'claude flowGate = 🔒');
+  assert.equal(INJECTION_STATUS_GLYPH.hardcoded, '🔒');
+  assert.equal(INJECTION_STATUS_GLYPH.todo, '🚧');
+  assert.equal(INJECTION_STATUS_GLYPH.unverified, '🚧°');
+  ok('configDriven/roadmap 不变量 + deriveInjectionStatus 派生');
+} catch (e) { bad('configDriven/roadmap', e); }
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);

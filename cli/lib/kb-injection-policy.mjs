@@ -76,6 +76,31 @@ function deriveMode(kind, enabled, supported) {
   return STATEFUL_KINDS.has(kind) ? 'shadow' : 'off';
 }
 
+/** 状态 → 字形（与 docs/architecture/injection-config-driven-status.md 图例一致）。 */
+export const INJECTION_STATUS_GLYPH = Object.freeze({
+  'config-driven': '⚙', hardcoded: '🔒', todo: '🚧', unverified: '🚧°', degraded: '🚧°', infeasible: '—',
+});
+
+/**
+ * 派生每个 (host, kind) 在生命周期阶梯的状态：
+ * supported → 'config-driven'（读投影）｜'hardcoded'（硬编码）；!supported → roadmap（'todo'/'unverified'/'degraded'/'infeasible'）。
+ * @param {object} [capability=INJECTION_CAPABILITY]
+ * @returns {Record<string, Record<string, string>>}
+ */
+export function deriveInjectionStatus(capability = INJECTION_CAPABILITY) {
+  const out = {};
+  for (const host of Object.keys(capability)) {
+    out[host] = {};
+    for (const kind of INJECTION_KINDS) {
+      const cap = capability[host]?.[kind] ?? {};
+      out[host][kind] = cap.supported === true
+        ? (cap.configDriven === true ? 'config-driven' : 'hardcoded')
+        : (cap.roadmap ?? 'infeasible');
+    }
+  }
+  return out;
+}
+
 /**
  * 投影：对每个 kind 求有效策略。
  * @param {object} topology

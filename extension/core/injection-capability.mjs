@@ -21,31 +21,34 @@ export const STATEFUL_KINDS = Object.freeze(new Set(['staleness', 'nudge']));
 
 /**
  * adapter × kind → 能力条目：
- * - supported: adapter 代码当前是否已接该 kind；
+ * - supported: adapter 代码当前是否已接该 kind（🚧→🔒 轴）；
+ * - configDriven: 仅 supported 时有意义——adapter 是否读投影驱动（🔒→⚙ 轴），现全 false；
+ * - roadmap: 仅 !supported 时有意义——'todo'（能力已核实未接）｜'unverified'（待核）｜'degraded'（仅降级可行）｜'infeasible'（不可行）；
  * - allowedEvents: 角色 → 允许的宿主事件白名单（配置 events 须为其子集）；
  * - allowedScopes: 仅 nudge 有意义，允许的 scope 集。
+ * 阶梯定义见 docs/architecture/injection-config-driven-status.md。
  */
 export const INJECTION_CAPABILITY = Object.freeze({
   claude: {
-    bootstrap: { supported: true, allowedEvents: { emit: ['SessionStart'] } },
-    menu: { supported: true, allowedEvents: { emit: ['SessionStart'] } },
-    staleness: { supported: true, allowedEvents: { inject: ['Stop'], account: ['Stop'] } },
-    nudge: { supported: true, allowedEvents: { check: ['Stop'] }, allowedScopes: ['session'] },
-    flowGate: { supported: true, allowedEvents: { gate: ['PreToolUse'] } },
+    bootstrap: { supported: true, configDriven: false, allowedEvents: { emit: ['SessionStart'] } },
+    menu: { supported: true, configDriven: false, allowedEvents: { emit: ['SessionStart'] } },
+    staleness: { supported: true, configDriven: false, allowedEvents: { inject: ['Stop'], account: ['Stop'] } },
+    nudge: { supported: true, configDriven: false, allowedEvents: { check: ['Stop'] }, allowedScopes: ['session'] },
+    flowGate: { supported: true, configDriven: false, allowedEvents: { gate: ['PreToolUse'] } },
   },
   pi: {
-    bootstrap: { supported: true, allowedEvents: { emit: ['context'] } },
-    menu: { supported: true, allowedEvents: { emit: ['context'] } },
-    staleness: { supported: true, allowedEvents: { inject: ['context'], account: ['agent_end'] } },
-    nudge: { supported: false, allowedEvents: {} },   // P1：能力有、adapter 未接
-    flowGate: { supported: false, allowedEvents: {} }, // P1：能力有、adapter 未接
+    bootstrap: { supported: true, configDriven: false, allowedEvents: { emit: ['context'] } },
+    menu: { supported: true, configDriven: false, allowedEvents: { emit: ['context'] } },
+    staleness: { supported: true, configDriven: false, allowedEvents: { inject: ['context'], account: ['agent_end'] } },
+    nudge: { supported: false, roadmap: 'todo', allowedEvents: {} },     // 🚧 能力已核实（agent_settled→sendMessage），adapter 未接（P1）
+    flowGate: { supported: false, roadmap: 'todo', allowedEvents: {} },  // 🚧 能力已核实（tool_call→block），adapter 未接（P1）
   },
   kimi: {
-    bootstrap: { supported: true, allowedEvents: { emit: ['UserPromptSubmit'] } },
-    menu: { supported: true, allowedEvents: { emit: ['UserPromptSubmit'] } },
-    staleness: { supported: false, allowedEvents: {} }, // P3：Stop 无 transcript，turns 待解锁
-    nudge: { supported: false, allowedEvents: {} },     // P3：Stop 未接、global 降级待接
-    flowGate: { supported: true, allowedEvents: { gate: ['PreToolUse'] } },
+    bootstrap: { supported: true, configDriven: false, allowedEvents: { emit: ['UserPromptSubmit'] } },
+    menu: { supported: true, configDriven: false, allowedEvents: { emit: ['UserPromptSubmit'] } },
+    staleness: { supported: false, roadmap: 'unverified', allowedEvents: {} }, // 🚧° Stop 无 transcript；turns 路径待核（P3）
+    nudge: { supported: false, roadmap: 'degraded', allowedEvents: {} },       // 🚧° default 桶无法隔离；global 降级待接（P3）
+    flowGate: { supported: true, configDriven: false, allowedEvents: { gate: ['PreToolUse'] } },
   },
 });
 
