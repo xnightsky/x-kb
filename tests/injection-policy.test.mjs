@@ -62,7 +62,7 @@ const BASE_INJECTION = {
     override: [
       { when: { host: 'claude' }, then: { volumeUnit: 'bytes', armThreshold: 8192, hardThreshold: 24576, events: { inject: 'Stop', account: 'Stop' } } },
       { when: { host: 'claude', model: 'claude-haiku-4-5' }, then: { enabled: true } },
-      { when: { host: 'pi' }, then: { enabled: true, events: { inject: 'context', account: 'agent_end' } } },
+      { when: { host: 'pi' }, then: { enabled: true, volumeUnit: 'bytes', armThreshold: 8192, hardThreshold: 24576, events: { inject: 'context', account: 'agent_end' } } },
     ],
   },
   nudge: { enabled: true, stallTicks: 2, scope: 'session', events: { check: 'Stop' } },
@@ -240,6 +240,9 @@ try {
   assert.equal(out.adapter, 'pi');
   assert.equal(out.policyVersion, '2026-07-20.a');       // 来自 base 块（Task 8）
   assert.equal(out.kinds.staleness.mode, 'emit');        // pi override enabled:true
+  assert.equal(out.kinds.staleness.thresholds.volumeUnit, 'bytes', 'pi override 镜像 adapter 现状：bytes');
+  assert.equal(out.kinds.staleness.thresholds.arm, 8192, 'pi 镜像 DEFAULT_CONFIG L1=8192');
+  assert.equal(out.kinds.staleness.thresholds.hard, 24576, 'pi 镜像 DEFAULT_CONFIG L2=24576');
   assert.equal(out.kinds.nudge.mode, 'off');             // pi nudge 未接
   ok('CLI injection-policy：--adapter 校验 + JSON 投影');
 } catch (e) { bad('CLI injection-policy', e); }

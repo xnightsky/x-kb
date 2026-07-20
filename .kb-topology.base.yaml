@@ -101,9 +101,12 @@ cli:
           - when: { host: claude, model: claude-haiku-4-5 }  # 弱模型：开路由再同步
             then:
               enabled: true
-          - when: { host: pi }              # Pi 默认开、跨两事件
+          - when: { host: pi }              # Pi 默认开、跨两事件；镜像 adapter 现状：bytes + DEFAULT_CONFIG 阈值
             then:
               enabled: true
+              volumeUnit: bytes             #   pi 代码按字节量漂移（scanResponse byteLen）
+              armThreshold: 8192            #   = DEFAULT_CONFIG L1（pi 现状）
+              hardThreshold: 24576          #   = DEFAULT_CONFIG L2（pi 现状）
               events: { inject: context, account: agent_end }
       nudge:
         enabled: true
