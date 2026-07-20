@@ -23,12 +23,13 @@ export { isFlowNextCommand, buildPreToolDecision };
  * 与 Claude 的 `buildContextOutput` 同口径（共享 core 渲染 + `<x-kb>` 边界），只是归属 cmd=kimi、
  * 返回**裸字符串**而非 Claude 的 hook JSON。
  *
- * @param {{core?: {body?: string}|null, menu?: {id: string, label: string}[]}} input - CLI bootstrap 输入。
+ * @param {{core?: {body?: string}|null, menu?: {id: string, label: string}[], allowMenu?: boolean}} input - CLI bootstrap 输入。
+ *   allowMenu 缺省 true；为 false 时不走 menu 降级分支（core 失败时静默），用于 adapter 端 menu 关的场景。
  * @returns {string|null} `<x-kb cmd="kimi" …>` 包裹的正文，或无可注入时 null。
  */
-export function buildBootstrapMessage({ core, menu } = {}) {
+export function buildBootstrapMessage({ core, menu, allowMenu = true } = {}) {
   const bootstrap = renderBootstrap({ core, menu });
-  const hasMenu = Array.isArray(menu) && menu.some((item) =>
+  const hasMenu = allowMenu && Array.isArray(menu) && menu.some((item) =>
     item && typeof item.id === 'string' && typeof item.label === 'string');
   if (!bootstrap && !hasMenu) return null;
   const kind = bootstrap ? 'bootstrap' : 'menu';

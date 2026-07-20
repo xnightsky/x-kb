@@ -12,7 +12,7 @@
 
 - **override `{when, then}` 形态 + 按-when 合并**：条目收敛 `{when, then}`；extends 按 when 键合并（同 when 整项替换 / 新 when 追加 / base 独有保留）；`injection-policy --explain`；schema 拒平铺残留护栏。设计 `docs/design/2026-07-20-override-when-then-merge.md`。
 - **注入配置驱动状态基建**：能力矩阵加 `configDriven`（supported 格）/`roadmap`（unsupported 格）字段；`deriveInjectionStatus()`；投影输出 `configDriven`；`injection-policy --explain`/`--status` 显阶梯（`— / 🚧 / 🔒 / ⚙`）；状态文档 + 表镜像测试。架构 `docs/architecture/injection-config-driven-status.md`；计划 `docs/plans/2026-07-20-injection-config-driven-status-infra.md`。
-  - **当前矩阵：pi 列三格全 ⚙**（`bootstrap`/`menu`/`staleness`，迁移轨走完）；claude/kimi 已接线格仍 🔒；4 格 `🚧/🚧°`（能力有/待核、未实装）。`node cli/kb-cli.mjs injection-policy --status` 可看。
+  - **当前矩阵：pi 列三格全 ⚙**（`bootstrap`/`menu`/`staleness`）**+ kimi 列三格全 ⚙**（`bootstrap`/`menu`/`flowGate`），两条迁移轨都已走完；**仅 claude 列已接线格仍 🔒**（P-CC 待迁）；4 格 `🚧/🚧°`（能力有/待核、未实装）。`node cli/kb-cli.mjs injection-policy --status` 可看。
 
 ### ✅ 已完成：P-Pi pilot —— `pi.staleness` 真配置驱动（首个翻 ⚙）
 
@@ -78,7 +78,7 @@
 
 pi 列已收干净，切 Kimi。该列现状 `bootstrap 🔒 · menu 🔒 · staleness 🚧° · nudge 🚧° · flowGate 🔒`，分两轨：
 
-- **迁移轨（🔒→⚙）P-Kimi-mig**：`bootstrap` / `menu` / `flowGate` 三格。复用 `kb-injection-consume.mjs` + `isConfigDriveBroken` 守卫；照 P-Pi 的形状走（**含 A/B/C 真机三组，不可只靠单测**）。注意 kimi 是 **command hook**（进程外、恒 exit 0），不是 pi 那种进程内 extension，I/O 形态不同。
+- ~~**迁移轨（🔒→⚙）P-Kimi-mig**~~ → 已走完（三格已翻 ⚙，见 `injection-policy --status`）。遗留两项转下方「待办」。
 - **待核轨（🚧°）**：`staleness`(turns 路径能否解锁) / `nudge`(global 降级)，需先核实载体，非纯接线。
 
 另有两项 Kimi 真机欠账（见下方「待办」）：path 节点消费行为、flow 硬闸端到端 live。
@@ -154,6 +154,8 @@ pi 列已收干净，切 Kimi。该列现状 `bootstrap 🔒 · menu 🔒 · sta
 
 - [x] 出稳定率 ✅（隔离自动化实跑 pi/deepseek-v4-flash · N=5 → **2/5**）：consume **5/5**（批量披露铁稳）、routingHit 4/5、!verbFumble 3/5、**auditLine 2/5（最弱）**。→ 核心 consume 机制稳，拖稳定率的是 `[kb-routing]` 审计行注入力度（下一个该动的杠杆）。
 - [ ] 设计取舍：path 节点是否 resolve 成内联以抗挑食（token 权衡）
+- [ ] **P-Kimi-mig 遗留**：`tests/kimi-hook.test.mjs` 假投影的 `configDriven` 仍写 `false`，与翻格后真实投影不一致（功能无影响——`isConfigDriveBroken` 读代码常量不读投影字段；纯 fixture 保真度）。
+- [ ] **P-Kimi-mig 未验证**：配置驱动三格未经真 Kimi 宿主端到端。已验的是直喂 hook 的真实 spawn 路径（A/B/C/D 四组，含「只改 yaml 即改行为」）；「Kimi 真把 hook stdout 追加进上下文」沿用既有结论，未随本轮重测。
 - [ ] **Kimi 宿主：`kind:prompt`+`path` 节点（resolved_path）消费幂等性验证**（补 pi/cc path 节点矩阵的缺失宿主）
   - 机制已证**构造上幂等·宿主无关**：`scenario --json` 的 `consume_node.node.resolved_path` 是**绝对路径**（实测 kb-plan → `/path/to/x-kb/skills-def/skills/kb-plan/SKILLS.md`），消费=模型读该文件（纯 read、无副作用→幂等；任何带 Read 工具的宿主皆可）。kb-recall/kb-plan 等 kb-* 领域 skill 均此形，**不装宿主 skill**（`skills-def/skills/INSTALL.md`：就地披露消费；且 Kimi 恰扫 `~/.agents/skills` / `.agents/skills`，入口 skill 用现有 `setup-skills -a agents` 即覆盖）。
   - 待验（**行为**，非机制）：Kimi 模型是否**真照 resolved_path 去 read 并消费**——落在 pi 档（挑食·只拿路径不 read，见上文 §pi N=1）还是 cc/sonnet 档（完整 read，见 §cc N=1）。Kimi adapter 已合 main（`docs/design/2026-07-17-kimi-code-extension-adapter.md`），bootstrap 真机验过，但 path 节点消费行为**尚无 Kimi 数据点**。

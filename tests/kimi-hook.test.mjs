@@ -10,6 +10,18 @@
  *
  * @behavior 退出码契约
  *   Given 跑完全部断言 When 任一断言抛错 Then exit 1，全部通过则 exit 0
+ * @behavior 配置驱动-bootstrap 关
+ *   Given FAKE_POLICY_BOOTSTRAP_OFF=1 When 首轮 UserPromptSubmit Then stdout 空（不注入）
+ * @behavior 配置驱动-menu 关+core 失败
+ *   Given FAKE_POLICY_MENU_OFF=1 + FAKE_CORE_FAIL=1 When UserPromptSubmit Then stdout 空（降级支路被掐）
+ * @behavior 配置驱动-menu 关但 core 正常
+ *   Given FAKE_POLICY_MENU_OFF=1 When 首轮 UserPromptSubmit Then 仍正常注入 bootstrap（关 menu 不误伤主路）
+ * @behavior 配置驱动-flowGate 关
+ *   Given FAKE_POLICY_GATE_OFF=1 + 命中未过闸 flow next When PreToolUse Then 不 deny、stdout 空
+ * @behavior 配置驱动-断链留痕
+ *   Given FAKE_POLICY_FAIL=1（投影不可用）+ 无 KB_KIMI_DEBUG When UserPromptSubmit Then KB_KIMI_LOG 含 WARN config-drive-broken
+ * @behavior 配置驱动-零误报
+ *   Given 投影正常 When UserPromptSubmit Then KB_KIMI_LOG 无 config-drive-broken
  */
 
 import assert from 'node:assert/strict';
@@ -38,6 +50,25 @@ if (command === 'scenarios') {
 } else if (command === 'skills' && process.argv[3] === 'get' && process.argv[4] === 'core') {
   if (process.env.FAKE_CORE_FAIL === '1') process.exit(1);
   console.log(JSON.stringify({ id: 'core', description: 'CLI usage', body: '# 怎么用 x-kb\\n\\nCLI 当前权威协议。' }));
+} else if (command === 'injection-policy') {
+  const proj = {
+    adapter: 'kimi',
+    model: null,
+    situation: null,
+    policyVersion: '2026-07-20.a',
+    kinds: {
+      bootstrap: { supported: true, configDriven: false, mode: 'emit' },
+      menu: { supported: true, configDriven: false, mode: 'emit' },
+      staleness: { supported: false, configDriven: false, mode: 'off', thresholds: { volumeUnit: 'turns', arm: 6, hard: 15, cooldown: 1 } },
+      nudge: { supported: false, configDriven: false, mode: 'off', events: { check: 'Stop' }, stallTicks: 2, scope: 'session' },
+      flowGate: { supported: true, configDriven: false, mode: 'emit', events: { gate: 'PreToolUse' } },
+    },
+  };
+  if (process.env.FAKE_POLICY_FAIL === '1') process.exit(1);
+  if (process.env.FAKE_POLICY_BOOTSTRAP_OFF === '1') proj.kinds.bootstrap.mode = 'off';
+  if (process.env.FAKE_POLICY_MENU_OFF === '1') proj.kinds.menu.mode = 'off';
+  if (process.env.FAKE_POLICY_GATE_OFF === '1') proj.kinds.flowGate.mode = 'off';
+  console.log(JSON.stringify(proj));
 } else if (command === 'attention') {
   // 桶对齐探针：记下本次收到的 KB_FLOW_SESSION（证明 hook 继承而非合成 kimi-<sid>）
   if (process.env.FLOW_SESSION_SINK) _wf(process.env.FLOW_SESSION_SINK, process.env.KB_FLOW_SESSION || '<unset>');
@@ -149,6 +180,59 @@ try {
   assert.equal(run({ hook_event_name: 'SessionStart', session_id: 's' }), '', '只观察事件（SessionStart）留白');
   ok('坏输入 / 未处理事件恒留白 exit 0');
 } catch (e) { bad('robustness', e); }
+
+// ── 配置驱动测试（投影 policy 开关）────────────────────────
+// 7. bootstrap 关 → 首轮无注入
+//   [预期失败：当前 hook 不查 injection-policy，等绿步实现]
+try {
+  const out = ups('pol-bootstrap-off', { FAKE_POLICY_BOOTSTRAP_OFF: '1' });
+  assert.equal(out, '', 'bootstrap off → 首轮无注入');
+  ok('配置驱动 bootstrap 关');
+} catch (e) { bad('policy bootstrap off', e); }
+
+// 8. menu 关 + core 失败 → 降级支路被掐 = stdout 空
+//   [预期失败：当前 hook 不查 injection-policy，core 失败仍退 menu]
+try {
+  const out = ups('pol-menu-off-core-fail', { FAKE_POLICY_MENU_OFF: '1', FAKE_CORE_FAIL: '1' });
+  assert.equal(out, '', 'menu off + core 失败 → 无注入（降级支路被掐）');
+  ok('配置驱动 menu 关 + core 失败留白');
+} catch (e) { bad('policy menu off core fail', e); }
+
+// 9. menu 关但 core 正常 → 主路不受影响（最重要的一条断言）
+//   [当前通过：hook 不查 policy → bootstrap 照常注。此为回归守卫，实现后仍须过]
+try {
+  const out = ups('pol-menu-off-core-ok', { FAKE_POLICY_MENU_OFF: '1' });
+  assert.match(out, /^<x-kb cmd="kimi" kind="bootstrap" v="1">/, 'menu 关但 core 正常 → bootstrap 仍注入');
+  ok('配置驱动 menu 关不误伤主路');
+} catch (e) { bad('policy menu off core ok', e); }
+
+// 10. flowGate 关 → 命中未过闸 flow next 也不 deny
+//   [预期失败：当前 hook 不查 injection-policy，硬闸仍 fire]
+try {
+  const out = pre('x-kb flow next --on main', { FAKE_POLICY_GATE_OFF: '1', FAKE_ATTENTION_MODE: 'gate' });
+  assert.equal(out, '', 'flowGate off → 不 deny、stdout 空');
+  ok('配置驱动 flowGate 关');
+} catch (e) { bad('policy gate off', e); }
+
+// 11. 断链必留痕，且不被 DEBUG 门控
+//   [预期失败：当前 hook 不查 injection-policy → 不写 KB_KIMI_LOG]
+try {
+  const logPath = join(workDir, 'kimi-inject-pol-fail.log');
+  ups('pol-fail', { FAKE_POLICY_FAIL: '1', KB_KIMI_LOG: logPath });
+  const log = existsSync(logPath) ? readFileSync(logPath, 'utf-8') : '';
+  assert.match(log, /WARN.*config-drive-broken/, '投影不可用应记断链警告');
+  ok('配置驱动断链留痕');
+} catch (e) { bad('policy fail log', e); }
+
+// 12. 零误报：投影正常时不写 config-drive-broken
+//   [当前通过：hook 不写 KB_KIMI_LOG。实现后须确认不误报]
+try {
+  const logPath2 = join(workDir, 'kimi-inject-normal.log');
+  ups('pol-normal', { KB_KIMI_LOG: logPath2 });
+  const log = existsSync(logPath2) ? readFileSync(logPath2, 'utf-8') : '';
+  assert.doesNotMatch(log, /config-drive-broken/, '健康态不该误报');
+  ok('配置驱动零误报');
+} catch (e) { bad('policy no false positive', e); }
 
 console.log(`\nkimi-hook test: ${pass} ok, ${fail} failed`);
 process.exit(fail > 0 ? 1 : 0);
