@@ -19,7 +19,7 @@
 计划 `docs/plans/2026-07-20-pi-staleness-config-driven.md`（已含 5 Task）：
 
 - [x] **Task 1** 纯映射 helper `extension/core/kb-injection-consume.mjs` + 入 check 链 — 提交 `77b39d8`
-- [ ] **Task 2** 修 `.kb-topology.base.yaml` pi override 为忠实镜像（补 `volumeUnit:bytes`/`8192`/`24576`）+ parity 断言。**⚠ 必须在 Task 3 之前**，否则 pi 行为 bytes→turns 漂移。
+- [x] **Task 2** 修 `.kb-topology.base.yaml` pi override 为忠实镜像（补 `volumeUnit:bytes`/`8192`/`24576`）+ parity 断言 — 提交 `d3d6cc0`（`injection-policy.test.mjs` 16 passed）
 - [ ] **Task 3** `extension/pi/index.mjs` 的 `agent_end` 改读投影（`mode`/`volumeUnit`/阈值 + `KB_DEBT_THRESHOLDS` env 兼容 + `KB_INJECTION_POLICY_JSON` stub seam + 投影不可用退回现状）。**唯一动 pi 运行时的一步**；既有 6 例经 stub=`'null'` 保行为不变，新增 shadow/off/turns 三例。
 - [ ] **Task 4** 翻 `pi.staleness` 格 🔒→⚙：常量 `configDriven`→`true` + 状态文档表 + 基建 Test 12 断言。**⚠ 依赖 Task 3**。
 - [ ] **Task 5** 文档对齐（注入设计 §七/§十二 记 pi 已迁 + turns 待定；base.yaml 注释）。
