@@ -28,16 +28,16 @@ status: draft（架构定义 + 当前状态；code-backing 已落地；剩 valid
 
 | 事实 | 问题 | 载体 | 决定 |
 | --- | --- | --- | --- |
-| `roadmap` | host 机制**可不可行**（可行/待核/降级/不可行） | 代码常量字段（待加；现藏在注释里） | `—` vs `🚧` |
+| `roadmap` | host 机制**可不可行**（可行/待核/降级/不可行） | 代码常量字段 `roadmap`（已加，unsupported 格） | `—` vs `🚧` |
 | `supported` | adapter **接没接线** | 代码常量 `INJECTION_CAPABILITY.supported`（已有） | `🚧` vs `🔒/⚙` |
-| `configDriven` | adapter **读不读投影**（vs 硬编码/env） | 代码常量字段（待加） | `🔒` vs `⚙` |
+| `configDriven` | adapter **读不读投影**（vs 硬编码/env） | 代码常量字段 `configDriven`（已加，supported 格） | `🔒` vs `⚙` |
 | `enabled` | **想不想开**（强弱意图） | yaml `cli.hook.injection` | 正交（旋钮值） |
 
 `roadmap`/`supported`/`configDriven` 都是**代码事实**（adapter 代码写死了可不可行、接没接、读不读投影）；`enabled` 是**配置意图**。本仓既有定论「代码事实与配置意图同源会互相污染」——故这三者住代码、`enabled` 住 yaml，**都不靠手维护的表**。
 
 ## 二、常量该长什么样、不变量
 
-现状 `INJECTION_CAPABILITY[host][kind]` 只有 `supported` 布尔——把「不可行」和「能力有但未接（TODO）」**都拍平成 `supported:false`**，真实区别只写在注释里（如 pi nudge `// P1：能力有、adapter 未接`）。要让阶梯机器可辨，加两字段：
+原先 `INJECTION_CAPABILITY[host][kind]` 只有 `supported` 布尔——把「不可行」和「能力有但未接（TODO）」**都拍平成 `supported:false`**，真实区别只写在注释里。现已加两字段让阶梯机器可辨：
 
 ```js
 pi: {
@@ -95,9 +95,9 @@ kimi: {
 - **pilot（首个 🔒→⚙）**：pi `staleness`，见 [`../plans/2026-07-20-pi-staleness-config-driven.md`](../plans/2026-07-20-pi-staleness-config-driven.md)。
 - 优先级（弱模型优先）见注入设计 §七：Pi 接线/迁移 → Kimi（降级路径）→ Claude（冻结后迁）→ Codex（整机）。每步落地即翻对应格、镜像测试随之绿。
 
-## 六、未落地（本文档 = 架构定义 + 当前状态；机制待基建 plan）
+## 六、code-backing 状态（基建已落地，剩 validate INFO）
 
-本文档现在只是：① 定义阶梯与 `roadmap`/`configDriven` 事实及不变量；② 如实记录当前状态。下列 code-backing **尚未实现**，须后续独立基建 plan 落地（**不碰任何 adapter**，只做矩阵/文档/校验）：
+本文档 ① 定义阶梯与 `roadmap`/`configDriven` 事实及不变量；② 如实记录当前状态。下列 code-backing 已由基建 plan `docs/plans/2026-07-20-injection-config-driven-status-infra.md` 落地（**未碰任何 adapter**，只做矩阵/文档/校验）；仅末项待后续：
 
 - [x] `injection-capability.mjs` 加 `configDriven`（supported 格）+ `roadmap`（unsupported 格）字段，把注释里的现状抬成机器可辨；
 - [x] 三条不变量测试；
@@ -109,7 +109,7 @@ kimi: {
 
 ## 血缘
 
-- 能力矩阵（`supported` 真相源、`roadmap`/`configDriven` 待加处）：`extension/core/injection-capability.mjs`
+- 能力矩阵（`supported`/`roadmap`/`configDriven` 真相源）：`extension/core/injection-capability.mjs`
 - 何点注何物 / adapter 接线真相 + P1/P3/P4 路线图：[`injection-contract.md`](injection-contract.md)、[`../design/2026-07-20-injection-policy-topologization-design.md`](../design/2026-07-20-injection-policy-topologization-design.md) §七
 - 配置元编程（`enabled`/`override` 等 yaml 关键字）：[`config-meta-programming.md`](config-meta-programming.md)
 - 首个翻格 pilot：[`../plans/2026-07-20-pi-staleness-config-driven.md`](../plans/2026-07-20-pi-staleness-config-driven.md)
