@@ -75,8 +75,9 @@ cli:
   router: kb-routing
 
   # 注入策略配置块（hook 投递层的确定性旋钮；语义见 injection-contract，取值见此）。
-  # v1 只作 validate / injection-policy 投影 / policyVersion→trace 的真相源，adapter 尚未改读投影
-  # （adapter 迁移见后续 plan）。override 选择器语义见 docs/design/2026-07-20-overrides-target-selector.md。
+  # 作 validate / injection-policy 投影 / policyVersion→trace 的真相源。adapter 迁移进行中：
+  # **pi staleness 已改读投影**（首个 ⚙，见 docs/plans/2026-07-20-pi-staleness-config-driven.md），
+  # 其余 kind/adapter 仍各自硬编码。override 选择器语义见 docs/design/2026-07-20-overrides-target-selector.md。
   # supported 是代码事实（extension/core/injection-capability.mjs），不进本块；validate 拦「给不支持点写 enabled」。
   hook:
     injection:
