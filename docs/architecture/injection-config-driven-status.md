@@ -66,7 +66,7 @@ kimi: {
 | --- | --- | --- | --- |
 | `bootstrap` | 🔒 | 🔒 | 🔒 |
 | `menu` | 🔒 | 🔒 | 🔒 |
-| `staleness` | 🔒 | 🔒 | 🚧° ¹ |
+| `staleness` | 🔒 | ⚙ | 🚧° ¹ |
 | `nudge` | 🔒 | 🚧 ² | 🚧° ³ |
 | `flowGate` | 🔒 | 🚧 ² | 🔒 |
 
@@ -76,7 +76,7 @@ kimi: {
 2. **pi nudge / flowGate**：能力已核实（`agent_settled`→`sendMessage(followUp)` / `tool_call`→`block`），adapter 未接（P1，弱模型优先）。
 3. **kimi nudge**：`default` 桶无法隔离，`global` 降级待接、默认关须显式 opt-in（P3）。
 
-**现状：所有已接线格全 🔒，一格 ⚙ 都没有——配置块目前对所有 adapter 零驱动。** 且有 4 格是 `🚧/🚧°`（能力有/待核、未实装），不是「不可行」。
+**现状：pi `staleness` 已翻 ⚙（首个配置驱动格，pilot）；其余已接线格仍 🔒。** 且有 4 格是 `🚧/🚧°`（能力有/待核、未实装），不是「不可行」。
 （`codex` 未进 `INJECTION_HOSTS`，接线后加一列，现视作整列 `🚧°`。）
 
 ## 四、反烂机制（照本仓「代码=真相 / 校验兜底 / 文档渲染」范式）

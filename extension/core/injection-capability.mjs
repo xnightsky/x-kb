@@ -39,7 +39,7 @@ export const INJECTION_CAPABILITY = Object.freeze({
   pi: {
     bootstrap: { supported: true, configDriven: false, allowedEvents: { emit: ['context'] } },
     menu: { supported: true, configDriven: false, allowedEvents: { emit: ['context'] } },
-    staleness: { supported: true, configDriven: false, allowedEvents: { inject: ['context'], account: ['agent_end'] } },
+    staleness: { supported: true, configDriven: true, allowedEvents: { inject: ['context'], account: ['agent_end'] } }, // ⚙ pilot 已迁配置驱动
     nudge: { supported: false, roadmap: 'todo', allowedEvents: {} },     // 🚧 能力已核实（agent_settled→sendMessage），adapter 未接（P1）
     flowGate: { supported: false, roadmap: 'todo', allowedEvents: {} },  // 🚧 能力已核实（tool_call→block），adapter 未接（P1）
   },
