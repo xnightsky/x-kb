@@ -34,7 +34,23 @@
 
 （第二次为一次性实验，已 `git checkout` 还原，工作树已复核干净。）
 
-> **为什么必须真机验**：`loadStalenessPolicy()` 失败时按设计吞错返 `null` → 完全退回硬编码。**该失败完全静默**——单元测试因 stub 了 spawn 而全绿、`--status` 照样显示 ⚙、pi 行为看似正常。即「配置驱动在生产里彻底失效」与「一切正常」在可观测面上不可区分，只有真机 `mode=` 字段能分辨。后续 adapter 迁移（P-CC / P-Kimi-mig）**必须各自补这一条**，不可靠单测结论。
+> **为什么必须真机验**：`loadStalenessPolicy()` 失败时按设计吞错返 `null` → 完全退回硬编码。**该失败完全静默**——单元测试因 stub 了 spawn 而全绿、`--status` 照样显示 ⚙、pi 行为看似正常。即「配置驱动在生产里彻底失效」与「一切正常」在可观测面上不可区分，只有真机 `mode=` 字段能分辨。后续 adapter 迁移（P-CC / P-Kimi-mig）**必须各自补这一条**，不可靠单测结论。→ 已由下方断链告警把这条静默失效变成可观测。
+
+### ✅ 配置驱动断链告警（承上：把静默失效变可观测）— 提交 `2c2669e`
+
+- **纯谓词** `isConfigDriveBroken(host, kind, policy)`（`extension/core/kb-injection-consume.mjs`，零 I/O，各 adapter 复用）：矩阵声称该格 ⚙ 却没载到投影 → true；非 ⚙ 格 / 未知 host/kind 一律 false（不误报、不炸）。
+- **pi 接线**：断链时 `writeLog` 一行 `WARN config-drive-broken pi.staleness …`（含排查命令）。**刻意不走 `dbg()`**——`dbg` 由 `KB_DEBT_DEBUG` 门控、生产默认关，走它等于没喊。
+- 测试：`injection-consume` 5 ok（谓词真值表）、`debt-pi` 11 ok（含「必须留痕且不被 DEBUG 门控」「投影正常零告警」两例）。
+
+**真机三组（2026-07-20，pi 0.80.6）**：
+
+| 组 | 条件 | 结果 |
+| --- | --- | --- |
+| A | 仓内正常 | `mode=emit`，**零告警**（不误报） |
+| B | 仓外跑（无本仓 CLI/拓扑 = spawn 失败等价物）+ DEBUG 开 | `mode=fallback` + **WARN 出现** |
+| C | 同 B，但 `KB_DEBT_DEBUG` 未设（生产默认） | 全部 dbg 行消失，**日志只剩 WARN 一行** —— 既证不被门控，也证信噪比 |
+
+**给后续 adapter 迁移的现成配方**：迁完调 `isConfigDriveBroken(<host>, <kind>, policy)` + 无条件留痕，并照 A/B/C 三组补真机（B 组制造断链的最省事法：仓外目录跑宿主）。
 
 **pilot 结论**：config→投影→adapter 闭环已跑通（含真机）。pi 的 staleness 强弱/单位/阈值现由 `.kb-topology.base.yaml` 的 `cli.hook.injection.staleness` 驱动，改 yaml 即改行为，无需动代码。`KB_DEBT_THRESHOLDS` env 过渡期仍压过投影（后续单独一版再删）。
 
