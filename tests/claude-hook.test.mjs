@@ -73,7 +73,7 @@ if (command === 'scenarios') {
       menu: { supported: true, configDriven: true, mode: 'emit' },
       staleness: { supported: true, configDriven: true, mode: process.env.FAKE_STALE_MODE || 'emit', thresholds: { volumeUnit: 'bytes', arm: 10, hard: 100, cooldown: 0 } },
       nudge: { supported: true, configDriven: true, mode: process.env.FAKE_NUDGE_MODE || 'emit', stallTicks: Number(process.env.FAKE_NUDGE_STALL_TICKS || 2), scope: 'session', events: { check: 'Stop' } },
-      flowGate: { supported: true, configDriven: false, mode: 'emit', events: { gate: 'PreToolUse' } },
+      flowGate: { supported: true, configDriven: true, mode: 'emit', events: { gate: 'PreToolUse' } },
     },
   };
   if (process.env.FAKE_POLICY_FAIL === '1') process.exit(1);

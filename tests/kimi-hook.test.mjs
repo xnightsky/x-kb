@@ -57,11 +57,11 @@ if (command === 'scenarios') {
     situation: null,
     policyVersion: '2026-07-20.a',
     kinds: {
-      bootstrap: { supported: true, configDriven: false, mode: 'emit' },
-      menu: { supported: true, configDriven: false, mode: 'emit' },
+      bootstrap: { supported: true, configDriven: true, mode: 'emit' },
+      menu: { supported: true, configDriven: true, mode: 'emit' },
       staleness: { supported: false, configDriven: false, mode: 'off', thresholds: { volumeUnit: 'turns', arm: 6, hard: 15, cooldown: 1 } },
       nudge: { supported: false, configDriven: false, mode: 'off', events: { check: 'Stop' }, stallTicks: 2, scope: 'session' },
-      flowGate: { supported: true, configDriven: false, mode: 'emit', events: { gate: 'PreToolUse' } },
+      flowGate: { supported: true, configDriven: true, mode: 'emit', events: { gate: 'PreToolUse' } },
     },
   };
   if (process.env.FAKE_POLICY_FAIL === '1') process.exit(1);

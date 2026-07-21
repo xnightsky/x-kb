@@ -167,8 +167,8 @@ pi 列已收干净，切 Kimi。该列现状 `bootstrap 🔒 · menu 🔒 · sta
 
 - [x] 出稳定率 ✅（隔离自动化实跑 pi/deepseek-v4-flash · N=5 → **2/5**）：consume **5/5**（批量披露铁稳）、routingHit 4/5、!verbFumble 3/5、**auditLine 2/5（最弱）**。→ 核心 consume 机制稳，拖稳定率的是 `[kb-routing]` 审计行注入力度（下一个该动的杠杆）。
 - [ ] 设计取舍：path 节点是否 resolve 成内联以抗挑食（token 权衡）
-- [ ] **P-Kimi-mig 遗留**：`tests/kimi-hook.test.mjs` 假投影的 `configDriven` 仍写 `false`，与翻格后真实投影不一致（功能无影响——`isConfigDriveBroken` 读代码常量不读投影字段；纯 fixture 保真度）。
-- [ ] **P-CC 遗留（同上同类）**：`tests/claude-hook.test.mjs:76` 假投影里 `flowGate.configDriven` 仍写 `false`，真实矩阵已是 `true`。同为纯 fixture 保真度，宜与 kimi 那条一并修。
+- [x] ~~**P-Kimi-mig 遗留**：`tests/kimi-hook.test.mjs` 假投影的 `configDriven` 仍写 `false`~~ → 已修（bootstrap/menu/flowGate 翻 `true`，staleness/nudge 本就 🚧° 保持 `false`）。
+- [x] ~~**P-CC 遗留（同上同类）**：`tests/claude-hook.test.mjs:76` 假投影里 `flowGate.configDriven` 仍写 `false`~~ → 已修（翻 `true`）。两条一并清账：kimi-hook 13 ok、claude-hook 29 ok、全量 `pnpm run check` 绿。
 - [ ] **P-CC 未验证**：claude 五格配置驱动未经真 Claude Code 宿主端到端。已验的是直喂 hook 的真实 spawn 路径（四组真机，含「只改 yaml 即改行为」——D 组实测 nudge 关闭后输出 249 字符→0 而 `flowSeen` 仍累加，shadow 语义成立）；「CC 真把 additionalContext 包成 system-reminder 送进下一回合」沿用既有结论，未随本轮重测。
 - [ ] **Codex 复用 claude 列未真机验**：已决策「codex 不单列、注入策略即 `host:claude` 投影」并写进 `injection-contract` §Codex；但 Codex 侧未跑隔离 `CODEX_HOME` 的端到端。风险点：`kb-codex-hook.mjs:57` 在 Stop 强开 `KB_DEBT_EMIT`，本轮已确认该 env 压过投影、故 Codex staleness 语义保住，但该结论来自读码 + claude 侧真机，非 Codex 真机。
 - [ ] **claude staleness 仍 shadow**：`base.yaml` 的 `host:claude` override 是 `enabled:false`（记账不推），与 pi 的默认开不对称。迁移只做了「配置驱动」不改取值，是否要开是独立的调优决策（现在改一行 yaml 即可，无需动码）。
