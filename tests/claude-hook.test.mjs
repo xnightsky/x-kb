@@ -72,7 +72,7 @@ if (command === 'scenarios') {
       bootstrap: { supported: true, configDriven: true, mode: 'emit' },
       menu: { supported: true, configDriven: true, mode: 'emit' },
       staleness: { supported: true, configDriven: true, mode: process.env.FAKE_STALE_MODE || 'emit', thresholds: { volumeUnit: 'bytes', arm: 10, hard: 100, cooldown: 0 } },
-      nudge: { supported: true, configDriven: false, mode: 'emit', stallTicks: 2, scope: 'session', events: { check: 'Stop' } },
+      nudge: { supported: true, configDriven: true, mode: process.env.FAKE_NUDGE_MODE || 'emit', stallTicks: Number(process.env.FAKE_NUDGE_STALL_TICKS || 2), scope: 'session', events: { check: 'Stop' } },
       flowGate: { supported: true, configDriven: false, mode: 'emit', events: { gate: 'PreToolUse' } },
     },
   };
@@ -658,6 +658,280 @@ try {
     `无投影时记账仍应照跑并算出越阈（reminderLevel≥1），实得 ${st19 && st19.reminderLevel}`);
   ok('无投影时 staleness 退回默认关');
 } catch (e) { bad('19 staleness fallback stays off', e); }
+
+// ══════════════════════════════════════════════════════════════════
+//  nudge 配置驱动迁移（用例 20-29）
+//
+//  三态 mode（nudge 也是有状态 kind，故有 shadow）：
+//    emit  = 评估 + 更新 flowSeen + 发催办文本
+//    shadow = 评估 + 更新 flowSeen，但不发
+//    off    = 不评估、不更新 flowSeen、不发
+//
+//  env 优先级（KB_FLOW_NUDGE 三态）：
+//    等于字符串 '0' → 强制不发，压过投影 mode
+//    有定义但不等于 '0' → 强制发，压过投影 mode
+//    未定义 → 跟随投影 mode
+//
+//  **fallback 方向与 staleness 相反**：nudge 迁移前默认开
+//  （原 `process.env.KB_FLOW_NUDGE !== '0'` 即启用）。故无投影时退回「发」。
+//  而 staleness 迁移前默认关、无投影时退回「不发」。两个 kind 的 fallback
+//  方向相反，不要统一。
+//
+//  stallTicks 由投影驱动（nudgeConfig），env KB_DEBT_STALL_TICKS 仍压过投影。
+// ══════════════════════════════════════════════════════════════════
+
+// ── nudge 测试辅助 ────────────────────────────────────────────
+/** 每 nudge 用例独立 flow 目录，避免跨用例串味。建实例文件并返回 KB_FLOW_DIR 值。*/
+const nudgeSetup = (caseNum, name) => {
+  const dir = join(workDir, `nudge-fd-${caseNum}`);
+  const instDir = join(dir, 'test-session');
+  mkdirSync(instDir, { recursive: true });
+  writeFileSync(join(instDir, name + '.json'), JSON.stringify({ status: 'active' }));
+  return dir;
+};
+
+// ══════════════════════════════════════════════════════════════════
+//  行为 20：nudge mode=emit、env 未设、有停滞实例 → 出 kind 为 nudge 的段。
+//  回归守卫，现应绿。
+// ══════════════════════════════════════════════════════════════════
+try {
+  const state = join(workDir, 'state-case20.json');
+  const t = join(workDir, 't-case20.jsonl');
+  const fd20 = nudgeSetup(20, 'n20');
+  initTranscript(t);
+
+  // Stop 1：首见，staleTicks=0
+  sessionStop(t, { KB_DEBT_STATE: state, KB_FLOW_DIR: fd20 });
+  // Stop 2：staleTicks=1
+  sessionStop(t, { KB_DEBT_STATE: state, KB_FLOW_DIR: fd20 });
+  // Stop 3：staleTicks=2 → stallTicks 到点，触发 nudge
+  const out = sessionStop(t, { KB_DEBT_STATE: state, KB_FLOW_DIR: fd20 });
+
+  assert.match(stopContext(out), /kind="nudge"/, 'mode=emit 越停顿时序 → stdout 含 nudge 段');
+  ok('nudge mode=emit 有停滞实例出 nudge');
+} catch (e) { bad('20 nudge emit triggers', e); }
+
+// ══════════════════════════════════════════════════════════════════
+//  行为 21：nudge mode=off、env 未设、有停滞实例 → 无 nudge 段，且 flowSeen
+//          未被更新（off 不评估不记账）。
+//  [现应红：当前实现不读投影 mode，nudge 照常触发]
+// ══════════════════════════════════════════════════════════════════
+try {
+  const state = join(workDir, 'state-case21.json');
+  const t = join(workDir, 't-case21.jsonl');
+  const fd21 = nudgeSetup(21, 'n21');
+  initTranscript(t);
+
+  sessionStop(t, { KB_DEBT_STATE: state, FAKE_NUDGE_MODE: 'off', KB_FLOW_DIR: fd21 });
+  sessionStop(t, { KB_DEBT_STATE: state, FAKE_NUDGE_MODE: 'off', KB_FLOW_DIR: fd21 });
+  const out = sessionStop(t, { KB_DEBT_STATE: state, FAKE_NUDGE_MODE: 'off', KB_FLOW_DIR: fd21 });
+
+  assert.equal(stopContext(out), '', 'mode=off → stdout 无 nudge');
+  // 判别性：off 跳过了 evaluateFlowStall，flowSeen 不应被更新
+  const s = readStateFile(state);
+  const staleTicks = (s && s.flowSeen && s.flowSeen.n21 && s.flowSeen.n21.staleTicks) || 0;
+  assert.equal(staleTicks, 0, 'off 不应评估 flowSeen（staleTicks 应为 0）');
+  ok('nudge mode=off 不触发不记账');
+} catch (e) { bad('21 nudge off no emit', e); }
+
+// ══════════════════════════════════════════════════════════════════
+//  行为 22：nudge mode=shadow、有停滞实例 → 无 nudge 段，但状态文件里
+//          flowSeen 的 staleTicks 仍在累加（评估照跑）。
+//  这条和 21 配对才能区分 shadow 与 off。
+//  [现应红：当前实现无 shadow 概念]
+// ══════════════════════════════════════════════════════════════════
+try {
+  const state = join(workDir, 'state-case22.json');
+  const t = join(workDir, 't-case22.jsonl');
+  const fd22 = nudgeSetup(22, 'n22');
+  initTranscript(t);
+
+  sessionStop(t, { KB_DEBT_STATE: state, FAKE_NUDGE_MODE: 'shadow', KB_FLOW_DIR: fd22 });
+  sessionStop(t, { KB_DEBT_STATE: state, FAKE_NUDGE_MODE: 'shadow', KB_FLOW_DIR: fd22 });
+  const out = sessionStop(t, { KB_DEBT_STATE: state, FAKE_NUDGE_MODE: 'shadow', KB_FLOW_DIR: fd22 });
+
+  // 不发
+  assert.equal(stopContext(out), '', 'shadow → stdout 无 nudge');
+  // 但 flowSeen 照记
+  const s = readStateFile(state);
+  assert.ok(s && s.flowSeen && s.flowSeen.n22, 'shadow 应写 flowSeen');
+  assert.ok(s.flowSeen.n22.staleTicks >= 2,
+    `shadow 应累加 staleTicks（≥2），实得 ${s && s.flowSeen && s.flowSeen.n22 && s.flowSeen.n22.staleTicks}`);
+  ok('nudge mode=shadow 记账不发');
+} catch (e) { bad('22 nudge shadow record only', e); }
+
+// ══════════════════════════════════════════════════════════════════
+//  行为 23：nudge mode=off 不得误伤 staleness
+//  同时让 staleness mode=emit 且越阈 → 仍出 staleness 段，且状态文件
+//  tick 正常递增。
+//  [现应绿：回归守卫——nudge 不干扰 staleness 评估]
+// ══════════════════════════════════════════════════════════════════
+try {
+  const state = join(workDir, 'state-case23.json');
+  const t = join(workDir, 't-case23.jsonl');
+  touchSync();
+  initTranscript(t);
+  // 不设 flow 实例：只测 staleness，nudge 无实例可停滞
+
+  // Stop 1：arm（staleness mode=emit 默认）
+  sessionStop(t, { KB_DEBT_STATE: state, FAKE_NUDGE_MODE: 'off', FAKE_STALE_MODE: 'emit', KB_FLOW_NUDGE: '1', KB_FLOW_DIR: STALE_FLOW_DIR });
+  appendTranscript(t, 500);
+
+  // Stop 2：投影 arm=10 → 500 > 10 越阈
+  const out = sessionStop(t, { KB_DEBT_STATE: state, FAKE_NUDGE_MODE: 'off', FAKE_STALE_MODE: 'emit', KB_FLOW_NUDGE: '1', KB_FLOW_DIR: STALE_FLOW_DIR });
+
+  assert.match(stopContext(out), /kind="staleness"/, 'nudge off 不应误伤 staleness');
+  const s = readStateFile(state);
+  assert.ok(s && s.tick >= 2, 'tick 正常递增');
+  ok('nudge mode=off 不误伤 staleness');
+} catch (e) { bad('23 nudge off staleness intact', e); }
+
+// ══════════════════════════════════════════════════════════════════
+//  行为 24：KB_FLOW_NUDGE=0 压过投影 emit → 不发。
+//  现应绿（回归）。
+// ══════════════════════════════════════════════════════════════════
+try {
+  const state = join(workDir, 'state-case24.json');
+  const t = join(workDir, 't-case24.jsonl');
+  const fd24 = nudgeSetup(24, 'n24');
+  initTranscript(t);
+
+  sessionStop(t, { KB_DEBT_STATE: state, KB_FLOW_NUDGE: '0', KB_FLOW_DIR: fd24 });
+  sessionStop(t, { KB_DEBT_STATE: state, KB_FLOW_NUDGE: '0', KB_FLOW_DIR: fd24 });
+  const out = sessionStop(t, { KB_DEBT_STATE: state, KB_FLOW_NUDGE: '0', KB_FLOW_DIR: fd24 });
+
+  assert.equal(stopContext(out), '', 'KB_FLOW_NUDGE=0 压过投影 emit → 无 nudge');
+  ok('nudge KB_FLOW_NUDGE=0 强制不发');
+} catch (e) { bad('24 nudge env suppress', e); }
+
+// ══════════════════════════════════════════════════════════════════
+//  行为 25：KB_FLOW_NUDGE=1 压过投影 off → 仍发。
+//  [现应红：当前实现不读投影 mode，KB_FLOW_NUDGE=1 走旧路径已触发——
+//   但迁移后须走新路径才判定为「env 压过投影」]
+// ══════════════════════════════════════════════════════════════════
+try {
+  const state = join(workDir, 'state-case25.json');
+  const t = join(workDir, 't-case25.jsonl');
+  const fd25 = nudgeSetup(25, 'n25');
+  initTranscript(t);
+
+  sessionStop(t, { KB_DEBT_STATE: state, FAKE_NUDGE_MODE: 'off', KB_FLOW_NUDGE: '1', KB_FLOW_DIR: fd25 });
+  sessionStop(t, { KB_DEBT_STATE: state, FAKE_NUDGE_MODE: 'off', KB_FLOW_NUDGE: '1', KB_FLOW_DIR: fd25 });
+  const out = sessionStop(t, { KB_DEBT_STATE: state, FAKE_NUDGE_MODE: 'off', KB_FLOW_NUDGE: '1', KB_FLOW_DIR: fd25 });
+
+  assert.match(stopContext(out), /kind="nudge"/, 'KB_FLOW_NUDGE=1 压过投影 off → 仍发');
+  ok('nudge KB_FLOW_NUDGE=1 强制发压过 off');
+} catch (e) { bad('25 nudge env force over off', e); }
+
+// ══════════════════════════════════════════════════════════════════
+//  行为 26：投影 stallTicks 被消费
+//  投影给 stallTicks 为 3 → 连续 Stop 时应在第 3 拍才触发，第 2 拍不触发。
+//  若实现仍用 DEFAULT_CONFIG 的 2，这条会红。
+//  [现应红：当前实现不消费投影 stallTicks]
+// ══════════════════════════════════════════════════════════════════
+try {
+  const state = join(workDir, 'state-case26.json');
+  const t = join(workDir, 't-case26.jsonl');
+  const fd26 = nudgeSetup(26, 'n26');
+  initTranscript(t);
+
+  // Stop 1：首见，staleTicks=0
+  sessionStop(t, { KB_DEBT_STATE: state, FAKE_NUDGE_STALL_TICKS: '3', KB_FLOW_DIR: fd26 });
+  // Stop 2：staleTicks=1，投影 stallTicks=3 应尚未触发
+  const out2 = sessionStop(t, { KB_DEBT_STATE: state, FAKE_NUDGE_STALL_TICKS: '3', KB_FLOW_DIR: fd26 });
+  assert.equal(stopContext(out2), '', 'stallTicks=3 时第 2 拍不应触发 nudge');
+
+  // Stop 3：staleTicks=2，仍不应触发（stallTicks=3）
+  const out3 = sessionStop(t, { KB_DEBT_STATE: state, FAKE_NUDGE_STALL_TICKS: '3', KB_FLOW_DIR: fd26 });
+  assert.equal(stopContext(out3), '', 'stallTicks=3 时第 3 拍不应触发 nudge');
+
+  // Stop 4：staleTicks=3 → stallTicks 到点
+  const out4 = sessionStop(t, { KB_DEBT_STATE: state, FAKE_NUDGE_STALL_TICKS: '3', KB_FLOW_DIR: fd26 });
+  assert.match(stopContext(out4), /kind="nudge"/, 'stallTicks=3 时第 4 拍应触发 nudge');
+  ok('nudge 投影 stallTicks 被消费');
+} catch (e) { bad('26 nudge projection stallTicks consumed', e); }
+
+// ══════════════════════════════════════════════════════════════════
+//  行为 27：防回环红线（最重要的回归守卫）
+//  mtime 保持不变连续跑 4 次 Stop，催办有且只有一次（在 staleTicks 到点
+//  那一拍），第 3、4 拍不得重复触发。
+//  evaluateFlowStall 用的是 staleTicks 严格等于 stallTicks，不是大于等于；
+//  改成大于等于就会每拍都触发、引入自激回环。
+//  [现应绿：红线]——注释里写明这是红线。
+// ══════════════════════════════════════════════════════════════════
+try {
+  const state = join(workDir, 'state-case27.json');
+  const t = join(workDir, 't-case27.jsonl');
+  const fd27 = nudgeSetup(27, 'n27');
+  initTranscript(t);
+
+  // Stop 1：首见，staleTicks=0
+  sessionStop(t, { KB_DEBT_STATE: state, KB_FLOW_DIR: fd27 });
+  // Stop 2：staleTicks=1
+  sessionStop(t, { KB_DEBT_STATE: state, KB_FLOW_DIR: fd27 });
+  // Stop 3：staleTicks=2 → stallTicks 到点，催办触发
+  const out3 = sessionStop(t, { KB_DEBT_STATE: state, KB_FLOW_DIR: fd27 });
+  assert.match(stopContext(out3), /kind="nudge"/, '第 3 拍 staleTicks=2 应触发 nudge');
+
+  // Stop 4：staleTicks=3 > stallTicks=2，不得重复触发
+  const out4 = sessionStop(t, { KB_DEBT_STATE: state, KB_FLOW_DIR: fd27 });
+  // **红线**：assert.doesNotMatch 对空字符串也通过，但空字符串意味着 strickly equals 防回环
+  assert.doesNotMatch(stopContext(out4), /kind="nudge"/,
+    '【红线】第 4 拍 staleTicks=3 > stallTicks=2，不得重复触发 nudge——evaluateFlowStall 用 === 不是 >=');
+  ok('nudge 防回环红线守卫');
+} catch (e) { bad('27 nudge anti-loop red line', e); }
+
+// ══════════════════════════════════════════════════════════════════
+//  行为 28：断链留痕覆盖 nudge
+//  投影加载失败 → 日志出现 claude.nudge 一条 WARN。
+//  [现应红：当前 CLAUDE_INJECTION_KINDS 不含 'nudge']
+// ══════════════════════════════════════════════════════════════════
+try {
+  const state = join(workDir, 'state-case28.json');
+  const t = join(workDir, 't-case28.jsonl');
+  const log = join(workDir, 'nudge-broken.log');
+  initTranscript(t);
+
+  // 投影加载失败 + nudge 是 configDriven → 应触发断链告警
+  sessionStop(t, {
+    KB_DEBT_STATE: state,
+    FAKE_POLICY_FAIL: '1',
+    KB_DEBT_LOG: log,
+    KB_DEBT_DEBUG: '',
+  });
+
+  const logContent = existsSync(log) ? readFileSync(log, 'utf-8') : '';
+  assert.match(logContent, /claude\.nudge/, '投影失败 → 日志应有 claude.nudge WARN');
+  ok('断链留痕覆盖 nudge');
+} catch (e) { bad('28 broken chain nudge', e); }
+
+// ══════════════════════════════════════════════════════════════════
+//  行为 29：投影加载失败时 nudge 必须退回迁移前现状 = 默认开。
+//
+//  nudge 迁移前默认开（原 `KB_FLOW_NUDGE !== '0'` 即启用），与 staleness
+//  迁移前默认关的 fallback 方向**相反**，此处是判别性守卫。
+//
+//  投影加载失败 + KB_FLOW_NUDGE 未设 + 有停滞实例 → **仍然发**。
+//  若写成 fallback 到 'off'，断链时反而会把常用的催办悄悄关掉，
+//  恰好在最不该有惊喜的场景（投影已失效）。
+//  [现应红：当前实现不读投影，经旧路径已发——迁移后须经投影 fallback
+//   路径判定为 emit]
+// ══════════════════════════════════════════════════════════════════
+try {
+  const state = join(workDir, 'state-case29.json');
+  const t = join(workDir, 't-case29.jsonl');
+  const fd29 = nudgeSetup(29, 'n29');
+  initTranscript(t);
+
+  // 投影加载失败 + KB_FLOW_NUDGE 未设 → 退回默认开
+  sessionStop(t, { KB_DEBT_STATE: state, FAKE_POLICY_FAIL: '1', KB_FLOW_DIR: fd29 });
+  sessionStop(t, { KB_DEBT_STATE: state, FAKE_POLICY_FAIL: '1', KB_FLOW_DIR: fd29 });
+  const out = sessionStop(t, { KB_DEBT_STATE: state, FAKE_POLICY_FAIL: '1', KB_FLOW_DIR: fd29 });
+
+  assert.match(stopContext(out), /kind="nudge"/,
+    '投影失败 + KB_FLOW_NUDGE 未设 → 退回迁移前默认开，应仍发');
+  ok('无投影时 nudge 退回默认开（与 staleness fallback 相反）');
+} catch (e) { bad('29 nudge fallback emit', e); }
 
 // ── 汇总 ────────────────────────────────────────────────────────
 console.log(`\nclaude-hook test: ${pass} ok, ${fail} failed`);

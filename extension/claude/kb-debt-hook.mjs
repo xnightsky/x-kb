@@ -67,7 +67,7 @@ import {
   isFlowNextCommand,
 } from './kb-hook-events.mjs';
 import { wrapTag } from '../core/kb-tag.mjs';
-import { isConfigDriveBroken, stalenessReducerConfig, stalenessVolume } from '../core/kb-injection-consume.mjs';
+import { isConfigDriveBroken, stalenessReducerConfig, stalenessVolume, nudgeConfig } from '../core/kb-injection-consume.mjs';
 
 const DEBUG = !!process.env.KB_DEBT_DEBUG;     // 置任意值 → 把内部决策/异常打到 stderr（不影响 stdout 注入契约）
 const STATE_TTL_MS = 24 * 60 * 60 * 1000;      // 24h 未改动即惰性淘汰（仿 kb-flow）
@@ -79,7 +79,7 @@ const TAG_OVERHEAD = 64;                        // <x-kb …>\n … \n</x-kb> �
 let HOOK_EVENT = null;
 
 /** claude adapter 已接、需查配置驱动断链的 kind。 */
-const CLAUDE_INJECTION_KINDS = Object.freeze(['bootstrap', 'menu', 'flowGate', 'staleness']);
+const CLAUDE_INJECTION_KINDS = Object.freeze(['bootstrap', 'menu', 'flowGate', 'staleness', 'nudge']);
 /** 投影 kinds 进程内缓存：undefined=未载；null=载过但不可用→全 kind 退回现状（恒发）。 */
 let injectionKinds;
 
@@ -156,32 +156,53 @@ function main() {
     // 催办：扫描本会话 flow 实例目录，看是否有链路挂着未推进（不受 staleness mode 影响）
     const parts = [];                           // 本回合要注入的文本段（staleness + 催办可拼接）
     let stalled = [];                           // 声明在分支外：DEBUG 日志与两个分支都要读（块内 const 曾致 DEBUG 开启即 ReferenceError 静默吞注入）
-    if (process.env.KB_FLOW_NUDGE !== '0') {
+
+    // ── nudge 模式判定（配置驱动 + env 压制） ──
+    const nudgePolicy = kindPolicy(payload.cwd, 'nudge', payload.session_id);
+    const nudgePolicyMode = (nudgePolicy && nudgePolicy.mode) || null;
+    const envNudge = process.env.KB_FLOW_NUDGE;
+    // 三态 env：=== '0' → 强制不发且不评估；有定义但不等于 '0' → 强制评估且发；未定义 → 跟随投影 mode
+    // fallback 方向与 staleness 相反：迁移前默认开，故无投影时退回「评估且发」
+    let nudgeActive = false;  // 是否评估（调 evaluateFlowStall + 写 flowSeen）
+    let nudgeEmit = false;    // 是否把催办文本推给模型
+
+    if (envNudge === '0') {
+      // 强制不发且不评估（保持迁移前行为：整段跳过）
+      nudgeActive = false;
+      nudgeEmit = false;
+    } else if (envNudge !== undefined) {
+      // 有定义但不等于 '0' → 强制评估且发，压过投影
+      nudgeActive = true;
+      nudgeEmit = true;
+    } else {
+      // 未定义 → 跟随投影 mode；无投影时退回 emit（迁移前默认开）
+      const nudgeMode = nudgePolicyMode || 'emit';
+      nudgeActive = nudgeMode !== 'off';
+      nudgeEmit = nudgeMode === 'emit';
+    }
+
+    if (nudgeActive) {
+      const nudgeCfg = { ...nudgeConfig(nudgePolicy), ...readConfig() };
       const instances = readFlowInstances(sessionId);
-      const stall = evaluateFlowStall(prev.flowSeen, instances, readConfig());
+      const stall = evaluateFlowStall(prev.flowSeen, instances, nudgeCfg);
       stalled = stall.stalled;
-      nextState.flowSeen = stall.nextSeen;      // 写回 flow 实例观察记录
-      writeState(stateFile, nextState);         // 先写回（best-effort，失败不抛）
+      nextState.flowSeen = stall.nextSeen;
 
-      if (injection && stalenessEmit) {
-        parts.push(renderInjection(injection, payload)); // 渲染 L1（定性提醒）/ L2（贴 chains --status 真状态）陈述句文案
-      }
-      if (stalled.length > 0) {
-        parts.push(renderNudge(stalled, payload)); // 催办文本独立于 staleness 注入
-      }
-
-      if (injection && stalenessEmit) {
-        logInjection(stateFile, injection, sessionId);
-      }
-      if (stalled.length > 0) {
+      // 注意 logInjection 与 renderNudge 同受 nudgeEmit 门控：inject.log 的语义是
+      // 「每次**真注入**追加一行」（见文件头观测 seam）。shadow 态照常评估记账、但没推给模型，
+      // 若此处只看 stalled 就会往审计日志写下并未发生的注入。与 staleness 侧
+      // （injection && stalenessEmit 双条件）保持对称。
+      if (nudgeEmit && stalled.length > 0) {
+        parts.push(renderNudge(stalled, payload));
         logInjection(stateFile, { level: 'nudge', tick: nextState.tick, kbDebt: 0, ticksSinceSync: nextState.tick - nextState.lastKbSyncTick }, sessionId);
       }
-    } else {
-      writeState(stateFile, nextState);         // 催办关闭时只回写债状态
-      if (injection && stalenessEmit) {
-        parts.push(renderInjection(injection, payload));
-        logInjection(stateFile, injection, sessionId);
-      }
+    }
+
+    writeState(stateFile, nextState);         // 两条路径都必须调用 writeState——staleness 的记账不能因为 nudge 关掉而丢
+
+    if (injection && stalenessEmit) {
+      parts.push(renderInjection(injection, payload)); // 渲染 L1（定性提醒）/ L2（贴 chains --status 真状态）陈述句文案
+      logInjection(stateFile, injection, sessionId);
     }
 
     if (DEBUG) {                                // 观测 seam：KB_DEBT_DEBUG 置任意值 → 把本回合决策打到 stderr（不污染 stdout 注入契约）
