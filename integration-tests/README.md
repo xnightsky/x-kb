@@ -10,7 +10,14 @@
 
 ```bash
 pnpm run iitest:token:pi-next-action
+pnpm run ittest:token:claude-injection   # 真 Claude Code 宿主注入回放：menu / nudge / flowGate
 ```
+
+`claude-injection` 的确定性子测（fixture 校验、core-fail shim、三格注入逻辑、直喂 hook 的 nudge）无前置、always 跑；真驱 `claude -p` 的 live 子测靠门控，缺前置即跳过：
+
+- `CLAUDE_INJECTION_E2E=1`：显式开启 live（否则三条 live 跳过、不调模型）。
+- `ANTHROPIC_API_KEY`：无交互授权。
+- `claude` 在 `PATH`。
 
 可用环境变量：
 

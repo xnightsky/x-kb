@@ -170,8 +170,10 @@ pi 列已收干净，切 Kimi。该列现状 `bootstrap 🔒 · menu 🔒 · sta
 - [ ] 设计取舍：path 节点是否 resolve 成内联以抗挑食（token 权衡）
 - [x] ~~**P-Kimi-mig 遗留**：`tests/kimi-hook.test.mjs` 假投影的 `configDriven` 仍写 `false`~~ → 已修（bootstrap/menu/flowGate 翻 `true`，staleness/nudge 本就 🚧° 保持 `false`）。
 - [x] ~~**P-CC 遗留（同上同类）**：`tests/claude-hook.test.mjs:76` 假投影里 `flowGate.configDriven` 仍写 `false`~~ → 已修（翻 `true`）。两条一并清账：kimi-hook 13 ok、claude-hook 29 ok、全量 `pnpm run check` 绿。
-- [ ] **P-CC 部分验证（2026-07-21 降级）**：claude 五格配置驱动的真宿主端到端，bootstrap + staleness(shadow) 两格已坐实（`--resume 25ce1ed5` 真实会话回放：窗口内 `claude-inject.log` 零 WARN → 投影真被读取非 fallback；bootstrap 注入真进模型上下文且被遵守；staleness 无注入且 debt 状态文件会话末在记账）。**仍缺**：`menu`/`nudge`/`flowGate` 三格在真 CC 宿主被真实触发一次（「改 yaml 即改行为」已在直喂 hook 真机 D 组验过：nudge 关后输出 249→0 而 `flowSeen` 仍累加）。
-  - 附带发现：2026-07-21 02:34–02:35 另一个 claude 环境打出 **210 行 `WARN config-drive-broken`**（42 次调用 × 5 格）——断链守卫真实首抓，说明某 claude 使用场景跑在投影不可用环境（疑似无拓扑/CLI 不可达 cwd），待排查是哪个入口。
+- [x] **P-CC 真宿主端到端五格全绿（2026-07-21）**：claude 五格配置驱动的真宿主端到端已双证。
+  - bootstrap + staleness(shadow)：`--resume 25ce1ed5` 真实会话回放坐实（窗口内 `claude-inject.log` 零 WARN → 投影真被读取非 fallback；bootstrap 注入真进模型上下文且被遵守；staleness 无注入且 debt 状态文件会话末在记账）。
+  - menu / nudge / flowGate：harness `integration-tests/claude-injection.token.ittest.mjs`（`pnpm run ittest:token:claude-injection`，分支 `test/claude-injection-e2e`）**逻辑（确定性 7/7）+ 管道（live 3/3，真 CC 2.1.206 OAuth）双证**：menu 51s（回显 secret）/ flowGate 48s（deny→flow 未推进）/ nudge 39s（停滞 3 turn→inject.log 出 nudge 行）。两个首跑未知均证成立：`--plugin-dir` headless 免信任 fire hook、`--resume` 稳定复用 session_id。live 修正：`--output-format json` 是**事件数组**非顶层对象（取 `result` 事件）；授权走 `~/.claude/.credentials.json` 无需 `ANTHROPIC_API_KEY`。报告 `docs/report/2026-07-21-claude-injection-real-host-harness.md`。
+- [ ] **210-WARN 断链首抓待排查**：2026-07-21 02:34–02:35 另一个 claude 环境打出 **210 行 `WARN config-drive-broken`**（42 次调用 × 5 格）——断链守卫真实首抓，说明某 claude 使用场景跑在投影不可用环境（疑似无拓扑/CLI 不可达 cwd），待排查是哪个入口。
 - [ ] **Codex 复用 claude 列未真机验**：已决策「codex 不单列、注入策略即 `host:claude` 投影」并写进 `injection-contract` §Codex；但 Codex 侧未跑隔离 `CODEX_HOME` 的端到端。风险点：`kb-codex-hook.mjs:57` 在 Stop 强开 `KB_DEBT_EMIT`，本轮已确认该 env 压过投影、故 Codex staleness 语义保住，但该结论来自读码 + claude 侧真机，非 Codex 真机。
 - [ ] **claude staleness 仍 shadow**：`base.yaml` 的 `host:claude` override 是 `enabled:false`（记账不推），与 pi 的默认开不对称。迁移只做了「配置驱动」不改取值，是否要开是独立的调优决策（现在改一行 yaml 即可，无需动码）。
 - [ ] **P-Kimi-mig 未验证**：配置驱动三格未经真 Kimi 宿主端到端。已验的是直喂 hook 的真实 spawn 路径（A/B/C/D 四组，含「只改 yaml 即改行为」）；「Kimi 真把 hook stdout 追加进上下文」沿用既有结论，未随本轮重测。
