@@ -12,7 +12,7 @@
 
 - **override `{when, then}` 形态 + 按-when 合并**：条目收敛 `{when, then}`；extends 按 when 键合并（同 when 整项替换 / 新 when 追加 / base 独有保留）；`injection-policy --explain`；schema 拒平铺残留护栏。设计 `docs/design/2026-07-20-override-when-then-merge.md`。
 - **注入配置驱动状态基建**：能力矩阵加 `configDriven`（supported 格）/`roadmap`（unsupported 格）字段；`deriveInjectionStatus()`；投影输出 `configDriven`；`injection-policy --explain`/`--status` 显阶梯（`— / 🚧 / 🔒 / ⚙`）；状态文档 + 表镜像测试。架构 `docs/architecture/injection-config-driven-status.md`；计划 `docs/plans/2026-07-20-injection-config-driven-status-infra.md`。
-  - **当前矩阵：pi 列五格全 ⚙**（`bootstrap`/`menu`/`staleness`/`nudge`/`flowGate`，pi 是首个整列 ⚙ 的 adapter）**+ kimi 列三格全 ⚙**（`bootstrap`/`menu`/`flowGate`）；**仅 claude 列已接线格仍 🔒**（P-CC 待迁）；2 格 `🚧°`（kimi `staleness`/`nudge`，待核/降级）。`node cli/kb-cli.mjs injection-policy --status` 可看。
+  - **当前矩阵：pi 与 claude 两列各五格全 ⚙**（pi 首个整列 ⚙，claude 第二个）**+ kimi 列三格全 ⚙**（`bootstrap`/`menu`/`flowGate`）；余 2 格 `🚧°`（kimi `staleness`/`nudge`，待核/降级）。**已接线格已无 🔒**。`node cli/kb-cli.mjs injection-policy --status` 可看。
 
 ### ✅ 已完成：P-Pi pilot —— `pi.staleness` 真配置驱动（首个翻 ⚙）
 
@@ -99,7 +99,7 @@ pi 列已收干净，切 Kimi。该列现状 `bootstrap 🔒 · menu 🔒 · sta
 ### Backlog（未排期）
 
 - **validate 的 inert / 未实装 INFO 提示**（基建非目标；需给 `validateInjectionPolicy` 加独立 notices 通道、勿污染 errors[]）。状态文档 §六 末项 `- [ ]`。
-- **其余 adapter 迁移轨**（🔒→⚙）：P-CC（claude 全 kind，冻结后迁）。P-Kimi-mig 已提为当前线，见上。复用 `kb-injection-consume.mjs`。
+- ~~**其余 adapter 迁移轨**（🔒→⚙）~~ → 已走完：P-Pi、P-Kimi-mig、P-CC 三轨均已落地，已接线格无 🔒 剩余。遗留项转下方「待办」。
 - **接新行为轨**（🚧→🔒）：~~pi nudge/flowGate 接线~~（已走完，见下「P-Pi 接线轨」）、kimi staleness(turns)/nudge(global) 降级接线、Codex 整机。见注入设计 §七 P3/P4。
 - **pi turns 切换**：pilot 只镜像 bytes 现状；切 turns 是独立调优（迁移完成后一次 yaml 编辑）。
 
@@ -168,6 +168,10 @@ pi 列已收干净，切 Kimi。该列现状 `bootstrap 🔒 · menu 🔒 · sta
 - [x] 出稳定率 ✅（隔离自动化实跑 pi/deepseek-v4-flash · N=5 → **2/5**）：consume **5/5**（批量披露铁稳）、routingHit 4/5、!verbFumble 3/5、**auditLine 2/5（最弱）**。→ 核心 consume 机制稳，拖稳定率的是 `[kb-routing]` 审计行注入力度（下一个该动的杠杆）。
 - [ ] 设计取舍：path 节点是否 resolve 成内联以抗挑食（token 权衡）
 - [ ] **P-Kimi-mig 遗留**：`tests/kimi-hook.test.mjs` 假投影的 `configDriven` 仍写 `false`，与翻格后真实投影不一致（功能无影响——`isConfigDriveBroken` 读代码常量不读投影字段；纯 fixture 保真度）。
+- [ ] **P-CC 遗留（同上同类）**：`tests/claude-hook.test.mjs:76` 假投影里 `flowGate.configDriven` 仍写 `false`，真实矩阵已是 `true`。同为纯 fixture 保真度，宜与 kimi 那条一并修。
+- [ ] **P-CC 未验证**：claude 五格配置驱动未经真 Claude Code 宿主端到端。已验的是直喂 hook 的真实 spawn 路径（四组真机，含「只改 yaml 即改行为」——D 组实测 nudge 关闭后输出 249 字符→0 而 `flowSeen` 仍累加，shadow 语义成立）；「CC 真把 additionalContext 包成 system-reminder 送进下一回合」沿用既有结论，未随本轮重测。
+- [ ] **Codex 复用 claude 列未真机验**：已决策「codex 不单列、注入策略即 `host:claude` 投影」并写进 `injection-contract` §Codex；但 Codex 侧未跑隔离 `CODEX_HOME` 的端到端。风险点：`kb-codex-hook.mjs:57` 在 Stop 强开 `KB_DEBT_EMIT`，本轮已确认该 env 压过投影、故 Codex staleness 语义保住，但该结论来自读码 + claude 侧真机，非 Codex 真机。
+- [ ] **claude staleness 仍 shadow**：`base.yaml` 的 `host:claude` override 是 `enabled:false`（记账不推），与 pi 的默认开不对称。迁移只做了「配置驱动」不改取值，是否要开是独立的调优决策（现在改一行 yaml 即可，无需动码）。
 - [ ] **P-Kimi-mig 未验证**：配置驱动三格未经真 Kimi 宿主端到端。已验的是直喂 hook 的真实 spawn 路径（A/B/C/D 四组，含「只改 yaml 即改行为」）；「Kimi 真把 hook stdout 追加进上下文」沿用既有结论，未随本轮重测。
 - [ ] **evals 种子库补 `resolved_path` path 节点专用场景**（`README` 标「待补 path-挑食」，现有种子全是内联 payload）。
   - 已知（2026-07-21 临时 fixture，**N=1**）：Kimi k3 对 path 节点**落 cc 档·完整 read**，非 pi 档挑食——探针文件埋校验码 + 标题计数，模型两项都答对。但那是 scratchpad 一次性 fixture，未进种子库、无 N=5 打分。

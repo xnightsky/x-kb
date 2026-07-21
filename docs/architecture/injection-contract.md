@@ -190,9 +190,11 @@ flow 状态按会话键存于 `tmpdir/kb-flow/<会话键>/`；`x-kb flow list --
 | --- | --- | --- | --- | --- |
 | `bootstrap` | `SessionStart` ⚙ | 首个 `context` 一次 | 首个 `UserPromptSubmit` 一次 | 复用 claude 列（见下） |
 | `menu`（降级） | `SessionStart` core 失败 ⚙ | 首个 `context` core 失败 | 首个 `UserPromptSubmit` core 失败 | 复用 claude 列（见下） |
-| `staleness` | `Stop`（EMIT 默认关） | `context`（arm 后越阈；`agent_end` 记账） | 无 | 未实现；宿主有 `Stop`，但 transcript 非稳定接口 |
-| `nudge` | `Stop` ✅ | `agent_settled` ✅（`sendMessage` deliverAs:`followUp`） | 无 | 未实现 |
-| flow-gate | `PreToolUse` ✅ | `tool_call` ✅（`block`） | `PreToolUse(Bash)` ✅ | 未实现；宿主有 `PreToolUse` |
+| `staleness` | `Stop` ⚙（投影 `shadow`，env 可压） | `context`（arm 后越阈；`agent_end` 记账） | 无 | 复用 claude 列（见下） |
+| `nudge` | `Stop` ⚙ | `agent_settled` ✅（`sendMessage` deliverAs:`followUp`） | 无 | 复用 claude 列（见下） |
+| flow-gate | `PreToolUse` ⚙ | `tool_call` ✅（`block`） | `PreToolUse(Bash)` ✅ | 复用 claude 列（见下） |
+
+> **claude 列已整列 ⚙**（2026-07-21，P-CC 迁移轨走完）：五个 kind 全部读 `injection-policy --adapter claude --json` 投影，改 `.kb-topology.yaml` 即改行为、无需动码。pi 是首个整列 ⚙ 的 adapter，claude 是第二个。
 
 ## 已移除：slash command
 
@@ -232,7 +234,10 @@ Codex 会话的注入策略**就是 `host:claude` 那一列的投影**。
 
 ## 已知分歧 & 演进
 
-- **staleness 默认开关不对称**：CC 侧 `Stop` staleness 受 `KB_DEBT_EMIT` 闸门、**默认关**；pi 侧 `context` staleness `evaluateKbDebt` 命中即注、**默认开**（arm 后越阈）。本次不动，记此差异。
+- **staleness 默认开关不对称**：CC 侧 `base.yaml` 的 `host:claude` override 是 `enabled:false` → 投影 `shadow`（记账不推）；pi 侧 `enabled:true` → `emit`（arm 后越阈即注）。P-CC 迁移只把这条差异从**硬编码**变成**配置**，未改取值；现在要对齐只需改一行 yaml。
+- **env 与投影的优先级（P-CC 定，两个 adapter 共用心智）**：`KB_DEBT_EMIT` / `KB_FLOW_NUDGE` / `KB_DEBT_THRESHOLDS` / `KB_DEBT_STALL_TICKS` 这些 env **已置位时一律压过投影**，未置位才跟随投影。保留 env 优先不是历史包袱，而是 Codex 唯一的分叉手段（见上 §Codex）。
+- **fallback 方向按 kind 而异，不可统一**：投影加载失败时「退回现状」对 `bootstrap`/`menu`/`flowGate`/`nudge` 是**恒发**（四者迁移前默认开），对 `staleness` 是**不发**（迁移前默认关，原 `EMIT_STALENESS = KB_DEBT_EMIT === '1'`）。若给 staleness 也 fallback 到 emit，断链时反会把关了很久的提醒悄悄打开——恰在投影已失效、最不该有惊喜的场景。
+- **claude `nudge` 防回环与 pi 不同源，禁止互相移植**：claude 挂 `Stop`、用 `decision:block` 强制续跑，靠宿主给的 `stop_hook_active` 标志防循环；pi 挂 `agent_settled`、靠 `evaluateFlowStall` 的 `staleTicks === stallTicks` **严格相等**（`kb-debt-core.mjs:121`）。两者机制不同、各自成立。该严格相等是共享纯函数里的红线：改成 `>=` 会让同一次停滞每拍都触发。`tests/claude-hook.test.mjs` 用例 27 为回归守卫（mtime 不变连跑 4 拍，催办有且只有一次）。
 - **pi `nudge` / flow-gate 已接线（🔒），尚未配置驱动（⚙）**：2026-07-21 接线完成。所依据的三项宿主 API（实装 pi 0.80.6，读 `<nvm>/node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/types.d.ts`）：
 
   | 能力 | 证据（0.80.6 行号） | 落点 |
