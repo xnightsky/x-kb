@@ -166,10 +166,12 @@ pi 列已收干净，切 Kimi。该列现状 `bootstrap 🔒 · menu 🔒 · sta
 ## 待办
 
 - [x] 出稳定率 ✅（隔离自动化实跑 pi/deepseek-v4-flash · N=5 → **2/5**）：consume **5/5**（批量披露铁稳）、routingHit 4/5、!verbFumble 3/5、**auditLine 2/5（最弱）**。→ 核心 consume 机制稳，拖稳定率的是 `[kb-routing]` 审计行注入力度（下一个该动的杠杆）。
+  - 补证据（2026-07-21，claude 真实会话 `--resume 25ce1ed5` 回放）：**漂移不止弱模型**——claude 机制执行全对（bootstrap 一次性、直奔 `scenario --json`、`consume_node` 全消费、单跳正确地未起 flow），但审计行自报 `recall=flow`，实际单跳无 flow、应写 `recall=single`。优化点：审计行 recall 档位（none/single/flow）的自报准确率。
 - [ ] 设计取舍：path 节点是否 resolve 成内联以抗挑食（token 权衡）
 - [x] ~~**P-Kimi-mig 遗留**：`tests/kimi-hook.test.mjs` 假投影的 `configDriven` 仍写 `false`~~ → 已修（bootstrap/menu/flowGate 翻 `true`，staleness/nudge 本就 🚧° 保持 `false`）。
 - [x] ~~**P-CC 遗留（同上同类）**：`tests/claude-hook.test.mjs:76` 假投影里 `flowGate.configDriven` 仍写 `false`~~ → 已修（翻 `true`）。两条一并清账：kimi-hook 13 ok、claude-hook 29 ok、全量 `pnpm run check` 绿。
-- [ ] **P-CC 未验证**：claude 五格配置驱动未经真 Claude Code 宿主端到端。已验的是直喂 hook 的真实 spawn 路径（四组真机，含「只改 yaml 即改行为」——D 组实测 nudge 关闭后输出 249 字符→0 而 `flowSeen` 仍累加，shadow 语义成立）；「CC 真把 additionalContext 包成 system-reminder 送进下一回合」沿用既有结论，未随本轮重测。
+- [ ] **P-CC 部分验证（2026-07-21 降级）**：claude 五格配置驱动的真宿主端到端，bootstrap + staleness(shadow) 两格已坐实（`--resume 25ce1ed5` 真实会话回放：窗口内 `claude-inject.log` 零 WARN → 投影真被读取非 fallback；bootstrap 注入真进模型上下文且被遵守；staleness 无注入且 debt 状态文件会话末在记账）。**仍缺**：`menu`/`nudge`/`flowGate` 三格在真 CC 宿主被真实触发一次（「改 yaml 即改行为」已在直喂 hook 真机 D 组验过：nudge 关后输出 249→0 而 `flowSeen` 仍累加）。
+  - 附带发现：2026-07-21 02:34–02:35 另一个 claude 环境打出 **210 行 `WARN config-drive-broken`**（42 次调用 × 5 格）——断链守卫真实首抓，说明某 claude 使用场景跑在投影不可用环境（疑似无拓扑/CLI 不可达 cwd），待排查是哪个入口。
 - [ ] **Codex 复用 claude 列未真机验**：已决策「codex 不单列、注入策略即 `host:claude` 投影」并写进 `injection-contract` §Codex；但 Codex 侧未跑隔离 `CODEX_HOME` 的端到端。风险点：`kb-codex-hook.mjs:57` 在 Stop 强开 `KB_DEBT_EMIT`，本轮已确认该 env 压过投影、故 Codex staleness 语义保住，但该结论来自读码 + claude 侧真机，非 Codex 真机。
 - [ ] **claude staleness 仍 shadow**：`base.yaml` 的 `host:claude` override 是 `enabled:false`（记账不推），与 pi 的默认开不对称。迁移只做了「配置驱动」不改取值，是否要开是独立的调优决策（现在改一行 yaml 即可，无需动码）。
 - [ ] **P-Kimi-mig 未验证**：配置驱动三格未经真 Kimi 宿主端到端。已验的是直喂 hook 的真实 spawn 路径（A/B/C/D 四组，含「只改 yaml 即改行为」）；「Kimi 真把 hook stdout 追加进上下文」沿用既有结论，未随本轮重测。
@@ -177,6 +179,7 @@ pi 列已收干净，切 Kimi。该列现状 `bootstrap 🔒 · menu 🔒 · sta
   - 已知（2026-07-21 临时 fixture，**N=1**）：Kimi k3 对 path 节点**落 cc 档·完整 read**，非 pi 档挑食——探针文件埋校验码 + 标题计数，模型两项都答对。但那是 scratchpad 一次性 fixture，未进种子库、无 N=5 打分。
   - 与「path 节点是否 resolve 成内联以抗挑食」取舍联动决策。
 - [ ] **注入配置缺失 = 全 kind `off`（语义待定）**：拓扑无 `cli.hook.injection` 块时，投影把所有 kind 算 `off` → adapter 不注入、硬闸不拦，且**断链守卫不报**（投影加载成功、只是说 off，与「刻意关掉」不可区分）。生产消费方 extends base.yaml 故无恙；手写拓扑会静默失去注入+硬闸。待定：缺配置应否回落 baseline（`enabled:true`）而非 off。2026-07-21 做 Kimi 硬闸 live 时撞见。
+  - 同族观察（2026-07-21，claude `--resume 25ce1ed5` 回放）：消费仓**完全无 `.kb-topology.yaml`** 时，hook 照常注入、CLI 照常工作，`resolved_path` 静默落回 x-kb 自家拓扑——召回不到宿主专属知识且无告警。与上条同属「配置缺失静默行为族」，一并决策。
 - [ ] N1 `tracked` carrier / 渐进批量（宿主探测 + `kb_ref` + tracked+flow 共存）
 - [ ] 定义「x-kb → x-basalt chat」明确触发流程：拓扑加召回节点（`script`/`run-node` 跑 `x-basalt chat --quiet`），让 `xbasalt-recall` 从「只看不做」变确定性执行，不靠模型猜动词
 - [ ] 端到端验证 AI-call `x-basalt chat --quiet` / `--json` 只回摘要、隐藏 plan→act→observe 过程：x-basalt 层已确定性证实（`--quiet` → 0 过程行、stderr 空、纯答案，保留 no-recall/exhausted 限定）；缺 pi/agent 经 x-kb 触发这条链路的 e2e，确认吞进模型上下文的 tool 结果纯净（pi bash 合并 stdout+stderr，故必须靠 `--quiet` 而非 stderr 分流）
