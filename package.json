@@ -43,6 +43,7 @@
     "iitest:token:pi-next-action": "node --test integration-tests/pi-next-action.token.ittest.mjs",
     "ittest:codex-plugin": "node --test integration-tests/codex-plugin.ittest.mjs",
     "ittest:token:codex-hooks": "node --test integration-tests/codex-hooks.token.ittest.mjs",
+    "ittest:token:claude-injection": "node --test integration-tests/claude-injection.token.ittest.mjs",
     "flow": "node cli/kb-cli.mjs flow",
     "cli": "node cli/kb-cli.mjs",
     "setup:skills": "node bin/setup-skills.mjs",
