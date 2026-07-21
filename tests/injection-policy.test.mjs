@@ -74,7 +74,7 @@ try {
   const p = resolveInjectionPolicy(topoWith(BASE_INJECTION), { host: 'claude' }, INJECTION_CAPABILITY);
   assert.equal(p.policyVersion, '2026-07-20.a');
   assert.equal(p.kinds.bootstrap.mode, 'emit');                 // enabled:true & supported
-  assert.equal(p.kinds.staleness.configDriven, false, '投影输出含 configDriven（现 false）');
+  assert.equal(p.kinds.staleness.configDriven, true, '投影输出含 configDriven（claude staleness 已迁 ⚙）');
   assert.equal(p.kinds.staleness.mode, 'shadow');               // enabled:false & 有状态 & supported
   assert.equal(p.kinds.staleness.thresholds.volumeUnit, 'bytes'); // claude override 生效
   assert.equal(p.kinds.staleness.thresholds.arm, 8192);
@@ -267,7 +267,7 @@ try {
   assert.match(res.stdout, /when\{host:claude\}/);
   assert.match(res.stdout, /when\{host:claude,model:claude-haiku-4-5\}/);
   assert.match(res.stdout, /mode=EMIT/);
-  assert.match(res.stdout, /staleness\s+🔒 hardcoded/, '--explain 单格显阶梯字形 🔒');
+  assert.match(res.stdout, /staleness\s+⚙ config-driven/, '--explain 单格显阶梯字形 ⚙');
   ok('CLI injection-policy --explain：解析轨迹');
 } catch (e) { bad('CLI --explain', e); }
 
@@ -327,7 +327,8 @@ try {
   assert.equal(st.kimi.bootstrap, 'config-driven', 'kimi bootstrap = ⚙（P-Kimi-mig 已迁）');
   assert.equal(st.kimi.menu, 'config-driven', 'kimi menu = ⚙');
   assert.equal(st.kimi.flowGate, 'config-driven', 'kimi flowGate = ⚙');
-  assert.equal(cells.filter((c) => c === 'config-driven').length, 11, 'pi/kimi/claude(bootstrap/menu/flowGate) 已接线各格全 ⚙');
+  assert.equal(cells.filter((c) => c === 'config-driven').length, 12, 'pi/kimi/claude(bootstrap/menu/staleness/flowGate) 已接线各格全 ⚙');
+  assert.equal(st.claude.staleness, 'config-driven', 'claude staleness = ⚙（本次迁配置驱动）');
   assert.equal(st.pi.nudge, 'config-driven', 'pi nudge = ⚙（已迁配置驱动）');
   assert.equal(st.pi.flowGate, 'config-driven', 'pi flowGate = ⚙（已迁配置驱动）');
   assert.equal(st.kimi.staleness, 'unverified', 'kimi staleness = 🚧° 待核');

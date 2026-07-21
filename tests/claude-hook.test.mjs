@@ -22,7 +22,7 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, existsSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -36,7 +36,14 @@ const repoRoot = resolve(__dirname, '..');
 const hook = resolve(__dirname, '..', 'extension', 'claude', 'kb-debt-hook.mjs');
 
 // ── 临时工作区 ──────────────────────────────────────────────────
-const workDir = mkdtempSync(join(tmpdir(), 'claude-hook-'));
+// 默认在 os.tmpdir() 现造（各次运行互不串味、可并行）。但用例的 state/transcript
+// fixture 全在这里生成，跑完即弃——测试红了没有 artifact 可查，跨环境也无从复现。
+// 故留一个 seam：置 KB_TEST_WORKDIR 即钉到确定路径（如仓内 .tmp/claude-hook-test），
+// 保留现场供事后走查。路径无条件打印，红了直接照着去看。
+const workDir = process.env.KB_TEST_WORKDIR
+  ? (mkdirSync(process.env.KB_TEST_WORKDIR, { recursive: true }), process.env.KB_TEST_WORKDIR)
+  : mkdtempSync(join(tmpdir(), 'claude-hook-'));
+console.log(`[claude-hook] workDir=${workDir}`);
 const stateFile = join(workDir, 'state.json');
 const logFile = join(workDir, 'claude-inject.log');
 
@@ -64,7 +71,7 @@ if (command === 'scenarios') {
     kinds: {
       bootstrap: { supported: true, configDriven: true, mode: 'emit' },
       menu: { supported: true, configDriven: true, mode: 'emit' },
-      staleness: { supported: true, configDriven: false, mode: 'off', thresholds: { volumeUnit: 'turns', arm: 6, hard: 15, cooldown: 1 } },
+      staleness: { supported: true, configDriven: true, mode: process.env.FAKE_STALE_MODE || 'emit', thresholds: { volumeUnit: 'bytes', arm: 10, hard: 100, cooldown: 0 } },
       nudge: { supported: true, configDriven: false, mode: 'emit', stallTicks: 2, scope: 'session', events: { check: 'Stop' } },
       flowGate: { supported: true, configDriven: false, mode: 'emit', events: { gate: 'PreToolUse' } },
     },
@@ -337,6 +344,320 @@ try {
   assert.match(log, /claude\.flowGate/, '投影失败 → 日志应有 claude.flowGate WARN');
   ok('配置驱动断链留痕覆盖 flowGate');
 } catch (e) { bad('10 broken chain flowGate', e); }
+
+// ══════════════════════════════════════════════════════════════════
+//  staleness 配置驱动迁移（用例 11-18）
+//
+//  三态 mode：
+//    emit  = 评估 + 记账 + 真发注入文本
+//    shadow = 评估 + 记账，但不发
+//    off     = 不评估、不记账、不发
+//
+//  env 与环境变量优先级（由高到低）：
+//    KB_DEBT_EMIT === '1' → 强制发，压过投影 mode
+//    KB_DEBT_EMIT 有定义但不等于 '1' → 强制不发，压过投影 mode
+//    KB_DEBT_EMIT 未定义 → 完全跟随投影 mode
+//
+//  fixture 约定：
+//    状态文件通过 KB_DEBT_STATE 指向各用例独立临时路径，用例间不串扰。
+//    arm 语义：首次 Stop 检测到 sync 标记 mtime 变化即 arm；
+//    第二次 Stop 才可能越阈（不加新 sync 标记）。
+//    用 projection thresholds (arm=10, hard=100) 而非 DEFAULT_CONFIG (8192/24576)。
+// ══════════════════════════════════════════════════════════════════
+
+// ── staleness 测试辅助 ────────────────────────────────────────────
+const STALE_FLOW_DIR = join(workDir, 'staleness-flow');
+
+/** 驱动 Stop hook。*/
+const sessionStop = (transcriptPath, extraEnv = {}) => execFileSync(process.execPath, [hook], {
+  input: JSON.stringify({
+    hook_event_name: 'Stop',
+    session_id: 'test-session',
+    cwd: repoRoot,
+    transcript_path: transcriptPath,
+  }),
+  encoding: 'utf-8',
+  env: {
+    ...process.env,
+    KB_CLI_PATH: fakeCli,
+    KB_FLOW_DIR: STALE_FLOW_DIR,
+    ...extraEnv,
+  },
+}).trim();
+
+/** 建 sync 标记文件（<KB_FLOW_DIR>/<session>.sync），返回路径。*/
+const touchSync = () => {
+  mkdirSync(STALE_FLOW_DIR, { recursive: true });
+  const p = join(STALE_FLOW_DIR, 'test-session.sync');
+  writeFileSync(p, '');
+  return p;
+};
+
+/** 写 jsonl 首行（新建/覆写）。*/
+const initTranscript = (path) => { writeFileSync(path, JSON.stringify({ role: 'user', content: 'x' }) + '\n'); };
+
+/** 追加一行到 jsonl。*/
+const appendTranscript = (path, size) => {
+  writeFileSync(path, JSON.stringify({ role: 'user', content: 'x'.repeat(size) }) + '\n', { flag: 'a' });
+};
+
+/** 建 flow 实例文件（<KB_FLOW_DIR>/<session>/<name>.json）。*/
+const makeFlowInstance = (name) => {
+  const dir = join(STALE_FLOW_DIR, 'test-session');
+  mkdirSync(dir, { recursive: true });
+  const p = join(dir, name + '.json');
+  writeFileSync(p, JSON.stringify({ status: 'active' }));
+  return p;
+};
+
+/** 读状态文件 JSON。*/
+const readStateFile = (path) => existsSync(path) ? JSON.parse(readFileSync(path, 'utf-8')) : null;
+
+/**
+ * 取 Stop hook stdout 里的 additionalContext 正文；无输出 → 空串。
+ *
+ * **必须先 parse 再匹配**：stdout 是 JSON 原文，additionalContext 内的引号是转义的
+ * （原文里是 `kind=\"nudge\"` 而非 `kind="nudge"`）。直接对原文跑 /kind="nudge"/
+ * 永远匹配不上——assert.match 会让写对的实现照样红，assert.doesNotMatch 则永远
+ * 空绿。两种误用都出现过，本辅助是唯一入口。
+ * @param {string} out - Stop hook 的 stdout（已 trim）
+ * @returns {string}
+ */
+const stopContext = (out) => {
+  if (!out) return '';
+  try { return JSON.parse(out)?.hookSpecificOutput?.additionalContext || ''; } catch { return ''; }
+};
+
+// ══════════════════════════════════════════════════════════════════
+//  行为 11：staleness mode=emit、env 未设、越阈 → stdout 含 staleness
+//  [预期：红——当前 hook 不按投影模式走，且 EMIT_STALENESS 需 KB_DEBT_EMIT=1]
+// ══════════════════════════════════════════════════════════════════
+try {
+  const state = join(workDir, 'state-case11.json');
+  const t = join(workDir, 't-case11.jsonl');
+  touchSync();
+  initTranscript(t);
+
+  // Stop 1：首次检测 sync → arm，不注入
+  sessionStop(t, { KB_DEBT_STATE: state, FAKE_STALE_MODE: 'emit', KB_FLOW_NUDGE: '0' });
+
+  // 追加一定体积的 transcript 行（远 > projection arm=10），不足 DEFAULT_CONFIG 的 8192
+  appendTranscript(t, 500);
+
+  // Stop 2：越阈 → 应注入
+  const out = sessionStop(t, { KB_DEBT_STATE: state, FAKE_STALE_MODE: 'emit', KB_FLOW_NUDGE: '0' });
+  assert.match(stopContext(out), /kind="staleness"/, 'mode=emit 越阈 → stdout 含 staleness 段');
+  ok('staleness mode=emit 越阈输出');
+} catch (e) { bad('11 staleness emit over threshold', e); }
+
+// ══════════════════════════════════════════════════════════════════
+//  行为 12：staleness mode=shadow、env 未设、越阈 → stdout 无 staleness，
+//          但状态文件 tick 递增、kbDebt 累积
+//  [预期：当前实现已写状态文件 → 绿；但 shadow 不与 emit 区分 → 行级绿]
+// ══════════════════════════════════════════════════════════════════
+try {
+  const state = join(workDir, 'state-case12.json');
+  const t = join(workDir, 't-case12.jsonl');
+  touchSync();
+  initTranscript(t);
+
+  // Stop 1：arm
+  sessionStop(t, { KB_DEBT_STATE: state, FAKE_STALE_MODE: 'shadow', KB_FLOW_NUDGE: '0' });
+  appendTranscript(t, 500);
+
+  // Stop 2：越阈但 shadow → 不发，但记账
+  const out = sessionStop(t, { KB_DEBT_STATE: state, FAKE_STALE_MODE: 'shadow', KB_FLOW_NUDGE: '0' });
+  assert.equal(out, '', 'shadow 越阈 → stdout 空（不注入）');
+  const s = readStateFile(state);
+  assert.ok(s, 'shadow 应写状态文件');
+  assert.ok(s.tick >= 2, 'shadow 应累加 tick');
+  assert.ok(s.kbDebt > 0, 'shadow 应累加 kbDebt');
+  ok('staleness mode=shadow 记账不发');
+} catch (e) { bad('12 staleness shadow record only', e); }
+
+// ══════════════════════════════════════════════════════════════════
+//  行为 13：staleness mode=off、env 未设 → stdout 无 staleness，
+//          且 tick 不因本次 Stop 递增（评估整体跳过）
+//  [预期：红——当前实现总会调用 evaluateKbDebt，tick 递增]
+// ══════════════════════════════════════════════════════════════════
+try {
+  const state = join(workDir, 'state-case13.json');
+  const t = join(workDir, 't-case13.jsonl');
+  touchSync();
+  initTranscript(t);
+
+  // 跑两次 Stop，mode=off
+  sessionStop(t, { KB_DEBT_STATE: state, FAKE_STALE_MODE: 'off', KB_FLOW_NUDGE: '0' });
+  appendTranscript(t, 500);
+  const out = sessionStop(t, { KB_DEBT_STATE: state, FAKE_STALE_MODE: 'off', KB_FLOW_NUDGE: '0' });
+  assert.equal(out, '', 'off → stdout 空');
+
+  // tick 不得递增：因 mode=off 跳过了 evaluateKbDebt
+  const s = readStateFile(state);
+  assert.ok(s, '状态文件应存在');
+  assert.equal(s.tick, 0, 'off 不应因 Stop 而递增 tick');
+  ok('staleness mode=off 不评估不记账');
+} catch (e) { bad('13 staleness off no eval', e); }
+
+// ══════════════════════════════════════════════════════════════════
+//  行为 14：staleness mode=shadow 但 KB_DEBT_EMIT=1 → 仍然发。
+//  Codex 的命脉：env 强制发压过投影 mode。
+//  [预期：红——当前 EMIT_STALENESS 依赖 KB_DEBT_EMIT===1，
+//   但 evaluateKbDebt 用 DEFAULT_CONFIG 的 8192，500 bytes 不越阈]
+// ══════════════════════════════════════════════════════════════════
+try {
+  const state = join(workDir, 'state-case14.json');
+  const t = join(workDir, 't-case14.jsonl');
+  touchSync();
+  initTranscript(t);
+
+  // Stop 1：arm
+  sessionStop(t, { KB_DEBT_STATE: state, FAKE_STALE_MODE: 'shadow', KB_DEBT_EMIT: '1', KB_FLOW_NUDGE: '0' });
+  appendTranscript(t, 500);
+
+  // Stop 2：投影是 shadow，但 KB_DEBT_EMIT=1 强制发
+  const out = sessionStop(t, { KB_DEBT_STATE: state, FAKE_STALE_MODE: 'shadow', KB_DEBT_EMIT: '1', KB_FLOW_NUDGE: '0' });
+  assert.match(stopContext(out), /kind="staleness"/,
+    'KB_DEBT_EMIT=1 压过投影 shadow → 仍出 staleness');
+  ok('staleness env 强制发压过 shadow');
+} catch (e) { bad('14 staleness env force-emit over shadow', e); }
+
+// ══════════════════════════════════════════════════════════════════
+//  行为 15：staleness mode=emit 但 KB_DEBT_EMIT=0 → 不发。
+//
+//  **判别性断言（防假绿）**：只断言「stdout 空」是不够的——当前实现用 DEFAULT_CONFIG
+//  的 8192 阈值，500 bytes 根本没越阈，injection 本就是 null，于是「不发」与
+//  KB_DEBT_EMIT=0 毫无关系，这条会空绿。故追加断言：reducer 必须**确实算出了越阈**
+//  （投影 arm=10 被消费 → reminderLevel 前进），证明唯一挡住发送的就是 env 压制。
+//  [预期：红——投影阈值尚未被消费，reminderLevel 停在 0]
+// ══════════════════════════════════════════════════════════════════
+try {
+  const state = join(workDir, 'state-case15.json');
+  const t = join(workDir, 't-case15.jsonl');
+  touchSync();
+  initTranscript(t);
+
+  // Stop 1：arm
+  sessionStop(t, { KB_DEBT_STATE: state, FAKE_STALE_MODE: 'emit', KB_DEBT_EMIT: '0', KB_FLOW_NUDGE: '0' });
+  appendTranscript(t, 500);
+
+  // Stop 2：投影是 emit 且越阈，但 KB_DEBT_EMIT=0 强制不发
+  const out = sessionStop(t, { KB_DEBT_STATE: state, FAKE_STALE_MODE: 'emit', KB_DEBT_EMIT: '0', KB_FLOW_NUDGE: '0' });
+  assert.equal(out, '', 'KB_DEBT_EMIT=0 压过投影 emit → stdout 空');
+  const st15 = readStateFile(state);
+  assert.ok(st15 && st15.reminderLevel >= 1,
+    `env 只准掐「发」不准掐「算」：reducer 应已按投影 arm=10 算出越阈（reminderLevel≥1），实得 ${st15 && st15.reminderLevel}——否则本条是假绿`);
+  ok('staleness env 强制不发压过 emit');
+} catch (e) { bad('15 staleness env force-suppress over emit', e); }
+
+// ══════════════════════════════════════════════════════════════════
+//  行为 16：staleness mode=off，同时存在停滞的 flow 实例 → stdout
+//          仍然有 kind="nudge" 的段。off 不准误伤 nudge。
+//  [预期：红——当前实现 mode=off 做不到跳过评估但仍跑 nudge 的逻辑]
+// ══════════════════════════════════════════════════════════════════
+try {
+  const state = join(workDir, 'state-case16.json');
+  const t = join(workDir, 't-case16.jsonl');
+  touchSync();
+  initTranscript(t);
+  // 造一个 flow 实例，mtime 在整个测试序列中不变
+  makeFlowInstance('main');
+
+  // 跑 3 次 Stop（mode=off），flow 实例 staleTicks 累加：0→1→2（触发）
+  sessionStop(t, { KB_DEBT_STATE: state, FAKE_STALE_MODE: 'off', KB_FLOW_NUDGE: '1', KB_FLOW_DIR: STALE_FLOW_DIR });
+  appendTranscript(t, 100);
+  sessionStop(t, { KB_DEBT_STATE: state, FAKE_STALE_MODE: 'off', KB_FLOW_NUDGE: '1', KB_FLOW_DIR: STALE_FLOW_DIR });
+  appendTranscript(t, 100);
+  const out = sessionStop(t, { KB_DEBT_STATE: state, FAKE_STALE_MODE: 'off', KB_FLOW_NUDGE: '1', KB_FLOW_DIR: STALE_FLOW_DIR });
+
+  // off 只掐 staleness，不得误伤 nudge
+  assert.match(stopContext(out), /kind="nudge"/, 'staleness off 不应误伤 nudge');
+  assert.doesNotMatch(stopContext(out), /kind="staleness"/, 'staleness off 不应出 staleness');
+  ok('staleness off 不误伤 nudge');
+} catch (e) { bad('16 staleness off nudge intact', e); }
+
+// ══════════════════════════════════════════════════════════════════
+//  行为 17：投影给的阈值真的被消费。
+//  projection arm=10，喂 500 bytes transcript → 越阈注入。
+//  若实现仍用 DEFAULT_CONFIG 的 8192，本条会红。
+//  [预期：红——当前实现用 DEFAULT_CONFIG / readConfig() env，
+//   不消费 projection 的 thresholds]
+// ══════════════════════════════════════════════════════════════════
+try {
+  const state = join(workDir, 'state-case17.json');
+  const t = join(workDir, 't-case17.jsonl');
+  touchSync();
+  initTranscript(t);
+
+  // Stop 1：arm
+  sessionStop(t, { KB_DEBT_STATE: state, FAKE_STALE_MODE: 'emit', KB_FLOW_NUDGE: '0' });
+  appendTranscript(t, 500);
+
+  // Stop 2：projection arm=10 → 500 > 10 → 越阈，但实现可能仍用 8192 → 不越
+  const out = sessionStop(t, { KB_DEBT_STATE: state, FAKE_STALE_MODE: 'emit', KB_FLOW_NUDGE: '0' });
+  assert.match(stopContext(out), /kind="staleness"/,
+    'projection arm=10 被消费 → 500 bytes 越阈注入');
+  ok('staleness 投影阈值被消费');
+} catch (e) { bad('17 staleness projection threshold consumed', e); }
+
+// ══════════════════════════════════════════════════════════════════
+//  行为 18：断链留痕覆盖 staleness
+//  投影加载失败时日志应出现 claude.staleness 一条 WARN。
+//  [预期：红——当前 CLAUDE_INJECTION_KINDS 不含 'staleness']
+// ══════════════════════════════════════════════════════════════════
+try {
+  const state = join(workDir, 'state-case18.json');
+  const t = join(workDir, 't-case18.jsonl');
+  const log = join(workDir, 'staleness-broken.log');
+  touchSync();
+  initTranscript(t);
+
+  // 调用 Stop，FAKE_POLICY_FAIL 模拟投影加载失败
+  sessionStop(t, {
+    KB_DEBT_STATE: state,
+    FAKE_STALE_MODE: 'emit',
+    FAKE_POLICY_FAIL: '1',
+    KB_DEBT_LOG: log,
+    KB_DEBT_DEBUG: '',
+    KB_FLOW_NUDGE: '0',
+  });
+
+  const logContent = existsSync(log) ? readFileSync(log, 'utf-8') : '';
+  assert.match(logContent, /claude\.staleness/, '投影失败 → 日志应有 claude.staleness WARN');
+  ok('断链留痕覆盖 staleness');
+} catch (e) { bad('18 broken chain staleness', e); }
+
+// ══════════════════════════════════════════════════════════════════
+//  行为 19：投影加载失败时，staleness 必须退回**迁移前的现状 = 默认关**。
+//
+//  「无投影 → 退回现状、永不破环」对 bootstrap/menu/flowGate 意味着「恒发」，
+//  因为那三个 kind 迁移前本就默认开。但 claude 的 staleness **迁移前默认关**
+//  （原 `EMIT_STALENESS = process.env.KB_DEBT_EMIT === '1'`，env 不设即不发）。
+//  故其 fallback 必须是「不发」——若写成 fallback 到 'emit'，断链时反而会把
+//  关了很久的 staleness 悄悄打开，恰好发生在最不该有惊喜的场景（投影已失效）。
+//
+//  这里不设投影阈值（投影加载失败），故用 DEFAULT_CONFIG 的 8192，喂 30000 字节越阈。
+// ══════════════════════════════════════════════════════════════════
+try {
+  const state = join(workDir, 'state-case19.json');
+  const t = join(workDir, 't-case19.jsonl');
+  touchSync();
+  initTranscript(t);
+
+  // Stop 1：arm（投影失败，走 DEFAULT_CONFIG）
+  sessionStop(t, { KB_DEBT_STATE: state, FAKE_POLICY_FAIL: '1', KB_FLOW_NUDGE: '0' });
+  appendTranscript(t, 30000);            // 越 DEFAULT_CONFIG 的 arm=8192
+
+  // Stop 2：债已越阈，但 env 未设 + 无投影 → 按迁移前现状，不发
+  const out = sessionStop(t, { KB_DEBT_STATE: state, FAKE_POLICY_FAIL: '1', KB_FLOW_NUDGE: '0' });
+  assert.doesNotMatch(stopContext(out), /kind="staleness"/,
+    '投影失败 + KB_DEBT_EMIT 未设 → 退回迁移前默认关，不得擅自打开 staleness');
+  // 判别性：记账必须照跑（证明「不发」是 emit 判定挡的，不是根本没越阈）
+  const st19 = readStateFile(state);
+  assert.ok(st19 && st19.reminderLevel >= 1,
+    `无投影时记账仍应照跑并算出越阈（reminderLevel≥1），实得 ${st19 && st19.reminderLevel}`);
+  ok('无投影时 staleness 退回默认关');
+} catch (e) { bad('19 staleness fallback stays off', e); }
 
 // ── 汇总 ────────────────────────────────────────────────────────
 console.log(`\nclaude-hook test: ${pass} ok, ${fail} failed`);

@@ -67,22 +67,19 @@ import {
   isFlowNextCommand,
 } from './kb-hook-events.mjs';
 import { wrapTag } from '../core/kb-tag.mjs';
-import { isConfigDriveBroken } from '../core/kb-injection-consume.mjs';
+import { isConfigDriveBroken, stalenessReducerConfig, stalenessVolume } from '../core/kb-injection-consume.mjs';
 
 const DEBUG = !!process.env.KB_DEBT_DEBUG;     // 置任意值 → 把内部决策/异常打到 stderr（不影响 stdout 注入契约）
 const STATE_TTL_MS = 24 * 60 * 60 * 1000;      // 24h 未改动即惰性淘汰（仿 kb-flow）
 const MAX_INJECT_CHARS = 9000;                 // 压在 additionalContext 10k 硬上限内
 const TAG_OVERHEAD = 64;                        // <x-kb …>\n … \n</x-kb> 标签脚手架预留：先 clip body 再包，保闭合 tag 不被截
-// kb-debt 的 staleness 提醒默认静默（路由本身照常活）→ 默认不再自造 staleness 注入：钩子照常挂载、吃 stdin、记账（arm/累加/归零照跑），
-// 但「没有真东西要注入」时静默透传、零 stdout 附加，不向模型推任何 KB 提示。机制完整保留可复活：
-// 置 KB_DEBT_EMIT=1 即恢复按债注入（测试用它验证底层数学仍完好）。
-const EMIT_STALENESS = process.env.KB_DEBT_EMIT === '1';
+// kb-debt 的 staleness 提醒由投影 mode + env 共同决定（三态），见 Staleness 分支里 stalenessEmit 的具体判定。
 // 本次 hook 事件名——spawn 召回 CLI 子进程时随 env 下发，给 CLI 侧 trace 打「被动/hook 归因」。
 // 模块级而非层层传参：两个 spawn 助手（runKbCliJson / runChainsStatus）都要读，且只在 main 内一次性置值。
 let HOOK_EVENT = null;
 
-/** claude adapter 已接、需查配置驱动断链的 kind（本批 bootstrap/menu/flowGate）。 */
-const CLAUDE_INJECTION_KINDS = Object.freeze(['bootstrap', 'menu', 'flowGate']);
+/** claude adapter 已接、需查配置驱动断链的 kind。 */
+const CLAUDE_INJECTION_KINDS = Object.freeze(['bootstrap', 'menu', 'flowGate', 'staleness']);
 /** 投影 kinds 进程内缓存：undefined=未载；null=载过但不可用→全 kind 退回现状（恒发）。 */
 let injectionKinds;
 
@@ -126,11 +123,37 @@ function main() {
 
     const { kbSync, markerMtime } = detectSyncMarker(sessionId, prev.lastMarkerMtime); // ③ 读 CLI sync 标记 mtime 作为同步信号
 
-    const { nextState, injection } = evaluateKbDebt(prev, { volume, kbSync }, readConfig()); // ④ 纯核心 reducer：算债 + 决定是否注入（零 I/O、可单测）
+    // ── staleness 模式判定（配置驱动 + env 压制） ──
+    const stalePolicy = kindPolicy(payload.cwd, 'staleness', payload.session_id);
+    // 无投影 → staleMode 为 null：既不等于 'off'（故记账照跑，与迁移前一致），也不等于 'emit'（故不发）。
+    // 「退回现状」对本 kind 不是「恒发」：claude 的 staleness **迁移前默认关**
+    // （原 EMIT_STALENESS = KB_DEBT_EMIT === '1'），与 bootstrap/menu/flowGate 那三个默认开的 kind 相反。
+    // 若这里 fallback 到 'emit'，断链时反会把关了很久的 staleness 悄悄打开——恰在投影已失效、
+    // 最不该有惊喜的场景。用例 19 钉死这条。
+    const staleMode = (stalePolicy && stalePolicy.mode) || null;
+    const envEmit = process.env.KB_DEBT_EMIT;
+    // 三态 env：=== '1' 强制发；有定义但不等于 '1' 强制不发；未定义跟随投影模式（无投影即不发）
+    const stalenessEmit = envEmit === '1' ? true : envEmit !== undefined ? false : staleMode === 'emit';
+
+    let nextState;
+    let injection = null;
+
+    if (staleMode === 'off') {
+      // off：不评估、不记账、不发；tick 不递增（缺失时用 0，与 DEFAULT_STATE 一致）；但 lastLines 游标仍推进（I/O 事实非记账语义）
+      nextState = { ...prev, tick: prev.tick ?? 0 };
+      injection = null;
+    } else {
+      // emit / shadow：评估 + 记账
+      const staleCfg = { ...stalenessReducerConfig(stalePolicy), ...readConfig() }; // 投影阈值优先 env 压过
+      const adjustedVolume = stalenessVolume(stalePolicy, volume); // 按投影 volumeUnit 折算
+      const result = evaluateKbDebt(prev, { volume: adjustedVolume, kbSync }, staleCfg);
+      nextState = result.nextState;
+      injection = result.injection;
+    }
     nextState.lastLines = lineCount;            // 推进增量游标（下回合从这行续扫，不重扫历史）
     if (markerMtime != null) nextState.lastMarkerMtime = markerMtime; // 记录本次 marker mtime 供下回合比较
 
-    // 催办：扫描本会话 flow 实例目录，看是否有链路挂着未推进
+    // 催办：扫描本会话 flow 实例目录，看是否有链路挂着未推进（不受 staleness mode 影响）
     const parts = [];                           // 本回合要注入的文本段（staleness + 催办可拼接）
     let stalled = [];                           // 声明在分支外：DEBUG 日志与两个分支都要读（块内 const 曾致 DEBUG 开启即 ReferenceError 静默吞注入）
     if (process.env.KB_FLOW_NUDGE !== '0') {
@@ -140,14 +163,14 @@ function main() {
       nextState.flowSeen = stall.nextSeen;      // 写回 flow 实例观察记录
       writeState(stateFile, nextState);         // 先写回（best-effort，失败不抛）
 
-      if (injection && EMIT_STALENESS) {
+      if (injection && stalenessEmit) {
         parts.push(renderInjection(injection, payload)); // 渲染 L1（定性提醒）/ L2（贴 chains --status 真状态）陈述句文案
       }
       if (stalled.length > 0) {
         parts.push(renderNudge(stalled, payload)); // 催办文本独立于 staleness 注入
       }
 
-      if (injection && EMIT_STALENESS) {
+      if (injection && stalenessEmit) {
         logInjection(stateFile, injection, sessionId);
       }
       if (stalled.length > 0) {
@@ -155,7 +178,7 @@ function main() {
       }
     } else {
       writeState(stateFile, nextState);         // 催办关闭时只回写债状态
-      if (injection && EMIT_STALENESS) {
+      if (injection && stalenessEmit) {
         parts.push(renderInjection(injection, payload));
         logInjection(stateFile, injection, sessionId);
       }
