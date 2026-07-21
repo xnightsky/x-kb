@@ -1115,29 +1115,26 @@ git commit -m "docs(codex-hooks): 记录未接入仓静默保证"
 
 ## Evidence
 
-> 本分支的 43 个开发期提交在合入 main 时压缩为单个可交付提交，因此本节不再逐条引用分支内 SHA；
-> 下列结论以合入后的测试与审查记录为准。
-
 - [x] 书面设计已批准：`docs/design/2026-07-19-codex-hooks-adapter.md`。
-- [x] 初版设计规格两轮审查完成；flow 桶冲突已按复审意见修订并复审 Approved。
+- [x] 初版设计规格两轮审查完成；flow 桶冲突修订提交 `8e2eeda`、`278d9b4` 并复审 Approved。
 - [x] worktree：`feat/codex-hooks`，路径 `D:\workspace\project\x-kb\.worktrees\codex-hooks`。
 - [x] `.tmp`、`node_modules` Junction 指向主 checkout，状态为 kept。
 - [x] Codex manual 同日缓存确认 manifest 支持 `hooks`，plugin hooks 需 `/hooks` 信任。
-- [x] Chunk 1 runtime：事件协议纯函数、薄 wrapper 与真实 delegate 回归、plugin manifest/hooks 均已实现并通过对应测试。
-- [x] Chunk 2 installer：Codex 生命周期编排、Windows 命令保真执行、安装/信任提示、broadcast 与失败语义均已实现并通过 `test:setup-extension`。
-- [x] Chunk 3 integration/docs：隔离 `CODEX_HOME` 的真实 CLI 闭环、token 回放入口与进程回收边界、用户与维护者文档均已落地。
+- [x] Chunk 1 runtime commits：事件协议 `db845c7`、`f57e494`、`667ecd5`；薄 wrapper 与真实 delegate 回归 `e1113b7`、`929fec3`、`6d1c644`；plugin manifest/hooks `6416cc7`。
+- [x] Chunk 2 installer commits：生命周期与 Windows 命令执行 `edcd3fe`、`249b692`、`e463428`；安装提示、broadcast 与失败语义 `f2f4ff4`、`0997ff1`、`435afb9`、`6f75c16`。
+- [x] Chunk 3 integration/docs commits：隔离 CLI 闭环 `e5e06bc`、`5f50400`、`d75237d`、`9e6d156`；token 回放与回收边界 `a2bdd0b`、`a6a5660`、`0aead33`、`49c7a66`、`b120314`、`39fbe16`、`409712c`、`b7e9f4f`；用户与维护者文档 `023f323`、`5ed333b`。
 - [x] 无 token Codex CLI add/list/cache/remove：Codex CLI `0.144.6`，`11/11 PASS`；installed cache 来自独立 `CODEX_HOME`，真实 `C:\Users\summe\.codex` 快照不变。
 - [x] token 真机回放：确定性安全边界 `27/27 PASS`；真实三事件模型回放 `1 SKIP`，因为未提供 `CODEX_E2E_HOME` 与人工 `/hooks` 信任证据，明确未调用模型。
-- [x] 独立代码审查：Chunk 1–3 完整范围结论 `APPROVED / READY`，无 Critical、Important 或 Minor finding。
-- [x] Chunk 4 Task 10：无副作用私有 probe；symlink/junction 相对 `extends` 修复；私有参数闸门前置到 redirect/format 之前；probe 自身强制 runtime-only（不再依赖调用方 env）。
-- [x] Chunk 4 Task 10 独立复审：结论 `Ready to proceed: Yes`，无 Critical / Important；上一轮「probe 未强制 runtime-only」finding 经复审确认已完整闭合，仅 2 条 JSDoc 措辞类 Minor，已采纳。
-- [x] Chunk 4 Task 11：新增 `extension/codex/kb-codex-topology.mjs`（严格 Git 根定位 + 仓内 canonical containment + 无副作用探针握手），wrapper 在债务派生与 delegate 之前接线单一 deadline。
+- [x] 独立代码审查：完整范围 `9227e0b..5ed333b` 结论 `APPROVED / READY`，无 Critical、Important 或 Minor finding。
+- [x] Chunk 4 Task 10 commits：无副作用私有 probe `27e16fa`；symlink/junction 相对 `extends` 修复 `9de77d3`；私有参数闸门前置到 redirect/format 之前 `0f0c2dc`；probe 自身强制 runtime-only（不再依赖调用方 env）`ee534b9`。
+- [x] Chunk 4 Task 10 独立复审：范围 `f30d2be..ee534b9` 结论 `Ready to proceed: Yes`，无 Critical / Important；上一轮「probe 未强制 runtime-only」finding 经复审确认已被 `ee534b9` 完整闭合，仅 2 条 JSDoc 措辞类 Minor，已在 `82549dd` 采纳。
+- [x] Chunk 4 Task 11 commit：`39d5a8f`。新增 `extension/codex/kb-codex-topology.mjs`（严格 Git 根定位 + 仓内 canonical containment + 无副作用探针握手），wrapper 在债务派生与 delegate 之前接线单一 deadline。
 - [x] Chunk 4 Task 11 测试矩阵：`SessionStart / PreToolUse / Stop` × `missing / example-only / invalid / disabled` 全部静默；另覆盖非 Git cwd、仓外绝对 `X_KB_DIR`、sibling-prefix、symlink/junction 逃逸、旧 CLI 与 5 种协议偏差、preflight hang、delegate hang、共享预算与 preflight 后删除 topology 的授权线性化点。负例零 I/O 以预埋 `.sync`／停滞实例／债务 state／trace 的 bytes+mtime 快照与目录条目等长断言，fake delegate 哨兵保持未触发。
 - [x] Chunk 4 Task 11 路径正例：仓内相对 `X_KB_DIR`、仓内绝对 `X_KB_DIR` 均优先于仓根 runtime；override 缺失 topology 时回退仓根；每例断言 delegate 收到的 canonical `X_KB_DIR` 正好含被授权文件且 `X_KB_RUNTIME_TOPOLOGY_ONLY=1`。
 - [x] Chunk 4 Task 11 token fixture：回放 topology 从 `<workspace>/topology` 迁入临时 Git 仓内部 `<workspace>/repo/.x-kb`，并新增 `realpath(topology)` 位于 `realpath(repo)` 内的 containment 断言。
-- [x] Chunk 4 Task 11/12 独立复审：结论 `Ready to merge: Yes`，无 Critical / Important；判定协议 1–10 与验收增量 12–17 逐条核对全部「满足」，复审方独立复跑并核对了本节所有测试数字。两条可选 Minor（`.git` 为文件的 fixture、缺 `cwd` 回退分支）已补测，并对 `.git` 用例做变异检验确认非空转。
+- [x] Chunk 4 Task 11/12 独立复审：范围 `ee534b9..82549dd` 结论 `Ready to merge: Yes`，无 Critical / Important；判定协议 1–10 与验收增量 12–17 逐条核对全部「满足」，复审方独立复跑并核对了本节所有测试数字。两条可选 Minor（`.git` 为文件的 fixture、缺 `cwd` 回退分支）已补测，并对 `.git` 用例做变异检验确认非空转。
 - [x] Chunk 4 真机最小验证（2026-07-20，真实 `CODEX_HOME`，模型 `gpt-5.4-mini`）：同一临时 Git 仓两次 `codex exec`。无 topology → 无注入、无债务状态文件；放入有效 topology → rollout transcript 出现 `<x-kb cmd="hook" kind="bootstrap">` 与候选场景，且债务状态文件名与该次 thread id 逐字匹配。验证后已 `codex plugin remove` + `marketplace remove`，真实 home 恢复基线。
-- [x] Chunk 4 Task 12 文档：`docs/guide/cli/setup/codex.md` 新增「激活条件」表与「hooks 已信任但某个仓完全没反应」排障节；`extension/README.md` 补用户级安装 ≠ 处处生效的契约与目录树条目；两处 JSDoc 采纳 Task 10 复审 Minor。
+- [x] Chunk 4 Task 12 文档 commit：`82549dd`。`docs/guide/cli/setup/codex.md` 新增「激活条件」表与「hooks 已信任但某个仓完全没反应」排障节；`extension/README.md` 补用户级安装 ≠ 处处生效的契约与目录树条目；两处 JSDoc 采纳 Task 10 复审 Minor。
 
 ## Verify
 

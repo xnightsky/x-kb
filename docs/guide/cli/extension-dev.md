@@ -174,7 +174,6 @@ done | sort -rV | head -3     # 取第一行 = 实装版
 ```bash
 grep -n 'on(event: "' "$PKG/dist/core/extensions/types.d.ts"
 ```
-
 ## 两条 loop 怎么选
 
 | 你在干嘛 | 用 |
