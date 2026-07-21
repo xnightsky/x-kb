@@ -46,13 +46,13 @@ pi: {
   flowGate:  { supported: true,  configDriven: true,  allowedEvents: {…} },     // ⚙ 已迁
 },
 kimi: {
-  staleness: { supported: false, roadmap: 'unverified', allowedEvents: {} },      // 🚧° turns 待核
-  nudge:     { supported: false, roadmap: 'degraded',   allowedEvents: {} },      // 🚧° global 降级待接
+  staleness: { supported: true,  configDriven: true,  allowedEvents: {…} },     // ⚙ 已迁（turns 路径）
+  nudge:     { supported: true,  configDriven: true,  allowedEvents: {…} },     // ⚙ 已迁（global 降级）
 },
 ```
 
 - `roadmap ∈ { 'todo'（能力已核实、未接） | 'unverified'（待核） | 'degraded'（仅降级可行） | 'infeasible'（不可行） }`，**仅 `supported:false` 时有意义**。
-- `configDriven: bool`，**仅 `supported:true` 时有意义**；现 pi 五格与 kimi 三格为 `true`，claude 已接线格仍 `false`。
+- `configDriven: bool`，**仅 `supported:true` 时有意义**；现 claude/pi/kimi 三轨十五格全为 `true`。
 - 不变量（测试钉死）：`configDriven===true ⟹ supported===true`；`supported===true ⟹ roadmap 缺省`（已接线不谈 roadmap）；`supported===false ⟹ roadmap` 必填。
 - 进阶（让 flag 不撒谎）：`configDriven[<host>][*]===true` 当且仅当该 adapter 真读了投影（grep `loadInjectionKinds` / `kindPolicy`：pi 在 `extension/pi/index.mjs`、kimi 在 `extension/kimi/kb-kimi-hook.mjs`）。断链时对应文件会写 `WARN config-drive-broken <host>.<kind>`，使「声称 ⚙ 却没读到投影」不再静默。两者的告警都走无条件写日志、**不受 DEBUG 门控**（走 DEBUG 等于生产静默）。
 
@@ -66,16 +66,16 @@ kimi: {
 | --- | --- | --- | --- |
 | `bootstrap` | ⚙ | ⚙ | ⚙ |
 | `menu` | ⚙ | ⚙ | ⚙ |
-| `staleness` | ⚙ | ⚙ | 🚧° ¹ |
-| `nudge` | ⚙ | ⚙ | 🚧° ² |
+| `staleness` | ⚙ | ⚙ | ⚙ ¹ |
+| `nudge` | ⚙ | ⚙ | ⚙ ² |
 | `flowGate` | ⚙ | ⚙ | ⚙ |
 
-`🚧°` = 待核/降级（非直接可接）。脚注（依注入设计 §七路线图）：
+脚注（kimi 两格的接线形态，2026-07-21 收尾）：
 
-1. **kimi staleness**：`bytes` 靠 Stop transcript（拿不到）；`turns` 路径待核（P3）。
-2. **kimi nudge**：`default` 桶无法隔离，`global` 降级待接、默认关须显式 opt-in（P3）。
+1. **kimi staleness**：走 `turns`（Stop payload 无 transcript，`bytes` 不可行）；注入/记账同落 `Stop`（deny-JSON 阻断写回上下文）；骑 baseline `enabled:false` = shadow（照记账不推）。
+2. **kimi nudge**：`default` 桶无法按会话隔离 → `scope:global` 降级；kimi override `enabled:false` 默认关（shadow：照测不推），须显式 opt-in 开量。
 
-**现状：pi 已接线五格全 ⚙；kimi 已接线三格全 ⚙；claude 已接线五格全 ⚙——claude 成为第二个整列 ⚙ 的 adapter（pi 是第一个）。** 且有 2 格是 `🚧°`（kimi 待核/降级），不是「不可行」。
+**现状：claude / pi / kimi 三轨整列各五格全 ⚙（kimi 是第三个整列 ⚙ 的 adapter），全矩阵无 🔒 无 🚧。**
 
 （`codex` 未进 `INJECTION_HOSTS`，接线后加一列，现视作整列 `🚧°`。）
 

@@ -75,13 +75,13 @@ cli:
   router: kb-routing
 
   # 注入策略配置块（hook 投递层的确定性旋钮；语义见 injection-contract，取值见此）。
-  # 作 validate / injection-policy 投影 / policyVersion→trace 的真相源。adapter 迁移进行中：
-  # **pi staleness 已改读投影**（首个 ⚙，见 docs/plans/2026-07-20-pi-staleness-config-driven.md），
-  # 其余 kind/adapter 仍各自硬编码。override 选择器语义见 docs/design/2026-07-20-overrides-target-selector.md。
+  # 作 validate / injection-policy 投影 / policyVersion→trace 的真相源。adapter 迁移已收尾：
+  # 三轨（claude/pi/kimi）× 五格全部读投影驱动（⚙，见 docs/plans/2026-07-21-kimi-injection-migration.md）。
+  # override 选择器语义见 docs/design/2026-07-20-overrides-target-selector.md。
   # supported 是代码事实（extension/core/injection-capability.mjs），不进本块；validate 拦「给不支持点写 enabled」。
   hook:
     injection:
-      policyVersion: 2026-07-20.a
+      policyVersion: 2026-07-21.a
       bootstrap:
         enabled: true
       menu:
@@ -109,6 +109,9 @@ cli:
               armThreshold: 8192            #   = DEFAULT_CONFIG L1（pi 现状）
               hardThreshold: 24576          #   = DEFAULT_CONFIG L2（pi 现状）
               events: { inject: context, account: agent_end }
+          - when: { host: kimi }            # Kimi Stop 可阻断：turns 路径（Stop payload 无 transcript），注入/记账同落 Stop
+            then:
+              events: { inject: Stop, account: Stop }
       nudge:
         enabled: true
         stallTicks: 2
@@ -118,6 +121,10 @@ cli:
           - when: { host: pi }
             then:
               events: { check: agent_settled }
+          - when: { host: kimi }            # Kimi 默认关须显式 opt-in；无 per-session 桶隔离 → global 降级
+            then:
+              enabled: false
+              scope: global
       flowGate:
         enabled: true
         events: { gate: PreToolUse }

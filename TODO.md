@@ -12,7 +12,7 @@
 
 - **override `{when, then}` 形态 + 按-when 合并**：条目收敛 `{when, then}`；extends 按 when 键合并（同 when 整项替换 / 新 when 追加 / base 独有保留）；`injection-policy --explain`；schema 拒平铺残留护栏。设计 `docs/design/2026-07-20-override-when-then-merge.md`。
 - **注入配置驱动状态基建**：能力矩阵加 `configDriven`（supported 格）/`roadmap`（unsupported 格）字段；`deriveInjectionStatus()`；投影输出 `configDriven`；`injection-policy --explain`/`--status` 显阶梯（`— / 🚧 / 🔒 / ⚙`）；状态文档 + 表镜像测试。架构 `docs/architecture/injection-config-driven-status.md`；计划 `docs/plans/2026-07-20-injection-config-driven-status-infra.md`。
-  - **当前矩阵：pi 与 claude 两列各五格全 ⚙**（pi 首个整列 ⚙，claude 第二个）**+ kimi 列三格全 ⚙**（`bootstrap`/`menu`/`flowGate`）；余 2 格 `🚧°`（kimi `staleness`/`nudge`，待核/降级）。**已接线格已无 🔒**。`node cli/kb-cli.mjs injection-policy --status` 可看。
+  - **当前矩阵：claude / pi / kimi 三列各五格全 ⚙**（kimi `staleness`(turns)/`nudge`(global) 于 2026-07-21 收尾，见 `docs/plans/2026-07-21-kimi-injection-migration.md`）。**全矩阵无 🔒 无 🚧**。`node cli/kb-cli.mjs injection-policy --status` 可看。
 
 ### ✅ 已完成：P-Pi pilot —— `pi.staleness` 真配置驱动（首个翻 ⚙）
 
@@ -87,12 +87,12 @@ pi 成为**首个整列 ⚙** 的 adapter。两个 kind 一轮内走完 🚧→�
 
 > 欠账（非阻塞）：D 组的 attention 走 `KB_ATTENTION_JSON` seam，`tool_call` 内那次 attention CLI spawn 的活体路径未单独覆盖（与已覆盖路径同为 `fetchKbJson`）。
 
-### ▶ 下一条线：Kimi（2026-07-21 起）
+### ▶ 下一条线：Kimi（2026-07-21 起，当日收完）
 
-pi 列已收干净，切 Kimi。该列现状 `bootstrap 🔒 · menu 🔒 · staleness 🚧° · nudge 🚧° · flowGate 🔒`，分两轨：
+pi 列已收干净，切 Kimi。该列原状 `bootstrap 🔒 · menu 🔒 · staleness 🚧° · nudge 🚧° · flowGate 🔒`，分两轨：
 
 - ~~**迁移轨（🔒→⚙）P-Kimi-mig**~~ → 已走完（三格已翻 ⚙，见 `injection-policy --status`）。遗留两项转下方「待办」。
-- **待核轨（🚧°）**：`staleness`(turns 路径能否解锁) / `nudge`(global 降级)，需先核实载体，非纯接线。
+- ~~**待核轨（🚧°→⚙）**~~ → 已走完（2026-07-21，`docs/plans/2026-07-21-kimi-injection-migration.md`）：`staleness` 走 turns 解锁（Stop deny-JSON 注入/记账同落 Stop，默认 shadow）；`nudge` 以 `scope:global` 降级接线（默认 `enabled:false`=shadow 不推，须显式 opt-in）。kimi 列五格全 ⚙。
 
 两项 Kimi 真机欠账已于 2026-07-21 验完（flow 硬闸端到端 live、path 节点消费行为）；剩余只是把 path 节点场景补进 evals 种子库，见下方「待办」。
 
@@ -100,7 +100,7 @@ pi 列已收干净，切 Kimi。该列现状 `bootstrap 🔒 · menu 🔒 · sta
 
 - **validate 的 inert / 未实装 INFO 提示**（基建非目标；需给 `validateInjectionPolicy` 加独立 notices 通道、勿污染 errors[]）。状态文档 §六 末项 `- [ ]`。
 - ~~**其余 adapter 迁移轨**（🔒→⚙）~~ → 已走完：P-Pi、P-Kimi-mig、P-CC 三轨均已落地，已接线格无 🔒 剩余。遗留项转下方「待办」。
-- **接新行为轨**（🚧→🔒）：~~pi nudge/flowGate 接线~~（已走完，见下「P-Pi 接线轨」）、kimi staleness(turns)/nudge(global) 降级接线、Codex 整机。见注入设计 §七 P3/P4。
+- **接新行为轨**（🚧→🔒）：~~pi nudge/flowGate 接线~~（已走完，见下「P-Pi 接线轨」）、~~kimi staleness(turns)/nudge(global) 降级接线~~（已走完，⚙ 直翻——矩阵翻格与接线同计划落地）、Codex 整机。见注入设计 §七 P3/P4。
 - **pi turns 切换**：pilot 只镜像 bytes 现状；切 turns 是独立调优（迁移完成后一次 yaml 编辑）。
 
 ---
@@ -176,7 +176,8 @@ pi 列已收干净，切 Kimi。该列现状 `bootstrap 🔒 · menu 🔒 · sta
 - [ ] **210-WARN 断链首抓待排查**：2026-07-21 02:34–02:35 另一个 claude 环境打出 **210 行 `WARN config-drive-broken`**（42 次调用 × 5 格）——断链守卫真实首抓，说明某 claude 使用场景跑在投影不可用环境（疑似无拓扑/CLI 不可达 cwd），待排查是哪个入口。
 - [ ] **Codex 复用 claude 列未真机验**：已决策「codex 不单列、注入策略即 `host:claude` 投影」并写进 `injection-contract` §Codex；但 Codex 侧未跑隔离 `CODEX_HOME` 的端到端。风险点：`kb-codex-hook.mjs:57` 在 Stop 强开 `KB_DEBT_EMIT`，本轮已确认该 env 压过投影、故 Codex staleness 语义保住，但该结论来自读码 + claude 侧真机，非 Codex 真机。
 - [ ] **claude staleness 仍 shadow**：`base.yaml` 的 `host:claude` override 是 `enabled:false`（记账不推），与 pi 的默认开不对称。迁移只做了「配置驱动」不改取值，是否要开是独立的调优决策（现在改一行 yaml 即可，无需动码）。
-- [ ] **P-Kimi-mig 未验证**：配置驱动三格未经真 Kimi 宿主端到端。已验的是直喂 hook 的真实 spawn 路径（A/B/C/D 四组，含「只改 yaml 即改行为」）；「Kimi 真把 hook stdout 追加进上下文」沿用既有结论，未随本轮重测。
+- [ ] **P-Kimi-mig 未验证**：配置驱动五格（2026-07-21 由三格扩为五格，+staleness/nudge）未经真 Kimi 宿主端到端。已验的是直喂 hook 的真实 spawn 路径（A/B/C/D 四组，含「只改 yaml 即改行为」）与进程级测试（fake CLI seam）；「Kimi 真把 hook stdout 追加进上下文」沿用既有结论，未随本轮重测。**Stop deny-JSON 的「阻断 Stop、reason 写回上下文让模型继续」真机语义未验**（文档契约与 PreToolUse 已验证用法同款，但 Stop 上是否等同 CC block 继续未实测）。
+- [ ] **kimi staleness 开量与 nudge opt-in 是独立调优决策**：staleness 骑 baseline `enabled:false`=shadow（照记账不推）、nudge 加 kimi override `enabled:false`=shadow（照测不推）。开量（改 `enabled:true`）是后续独立调优，现在改一行 yaml 即可，无需动码（同 claude staleness 条目口径）。
 - [ ] **evals 种子库补 `resolved_path` path 节点专用场景**（`README` 标「待补 path-挑食」，现有种子全是内联 payload）。
   - 已知（2026-07-21 临时 fixture，**N=1**）：Kimi k3 对 path 节点**落 cc 档·完整 read**，非 pi 档挑食——探针文件埋校验码 + 标题计数，模型两项都答对。但那是 scratchpad 一次性 fixture，未进种子库、无 N=5 打分。
   - 与「path 节点是否 resolve 成内联以抗挑食」取舍联动决策。

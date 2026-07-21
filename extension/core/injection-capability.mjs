@@ -7,8 +7,8 @@
  * 「取值意图」正交（supported=能力事实、enabled=意图）。见
  * docs/design/2026-07-20-injection-policy-topologization-design.md §四。
  *
- * v1 只写实各 adapter 当前已接线的能力（pi nudge/flowGate 未接、kimi staleness/nudge 未接）；
- * 后续 adapter 迁移接线后同步翻正对应条目。纯常量、零依赖、Object.freeze 冻结。
+ * v1 只写实各 adapter 当前已接线的能力；adapter 迁移接线后同步翻正对应条目。
+ * 2026-07-21：三轨（claude/pi/kimi）× 五格全部接线且配置驱动（⚙），无 🚧/🔒 格。纯常量、零依赖、Object.freeze 冻结。
  */
 
 /** 注入 kind 全集（顺序即投影输出顺序）。 */
@@ -22,7 +22,7 @@ export const STATEFUL_KINDS = Object.freeze(new Set(['staleness', 'nudge']));
 /**
  * adapter × kind → 能力条目：
  * - supported: adapter 代码当前是否已接该 kind（🚧→🔒 轴）；
- * - configDriven: 仅 supported 时有意义——adapter 是否读投影驱动（🔒→⚙ 轴），现全 false；
+ * - configDriven: 仅 supported 时有意义——adapter 是否读投影驱动（🔒→⚙ 轴）；
  * - roadmap: 仅 !supported 时有意义——'todo'（能力已核实未接）｜'unverified'（待核）｜'degraded'（仅降级可行）｜'infeasible'（不可行）；
  * - allowedEvents: 角色 → 允许的宿主事件白名单（配置 events 须为其子集）；
  * - allowedScopes: 仅 nudge 有意义，允许的 scope 集。
@@ -46,8 +46,8 @@ export const INJECTION_CAPABILITY = Object.freeze({
   kimi: {
     bootstrap: { supported: true, configDriven: true, allowedEvents: { emit: ['UserPromptSubmit'] } },  // ⚙ 本次迁配置驱动
     menu: { supported: true, configDriven: true, allowedEvents: { emit: ['UserPromptSubmit'] } },       // ⚙ 同上（core 失败降级支路）
-    staleness: { supported: false, roadmap: 'unverified', allowedEvents: {} }, // 🚧° Stop 无 transcript；turns 路径待核（P3）
-    nudge: { supported: false, roadmap: 'degraded', allowedEvents: {} },       // 🚧° default 桶无法隔离；global 降级待接（P3）
+    staleness: { supported: true, configDriven: true, allowedEvents: { inject: ['Stop'], account: ['Stop'] } }, // ⚙ 已迁配置驱动（turns 路径）
+    nudge: { supported: true, configDriven: true, allowedEvents: { check: ['Stop'] }, allowedScopes: ['global'] },     // ⚙ 已迁配置驱动（default 桶 → global 降级）
     flowGate: { supported: true, configDriven: true, allowedEvents: { gate: ['PreToolUse'] } },        // ⚙ 本次迁配置驱动
   },
 });

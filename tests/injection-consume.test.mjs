@@ -42,7 +42,7 @@ try {
 // 5. 非 ⚙ 格（硬编码/未接/未知）投影缺失是常态，不得误报
 try {
   assert.equal(isConfigDriveBroken('claude', 'staleness', null), true, 'claude.staleness 已 ⚙ → 无投影即断链');
-  assert.equal(isConfigDriveBroken('kimi', 'nudge', null), false, 'kimi.nudge 未接(roadmap) → 不误报');
+  assert.equal(isConfigDriveBroken('kimi', 'nudge', null), true, 'kimi.nudge 已 ⚙（global 降级已接）→ 无投影即断链');
   assert.equal(isConfigDriveBroken('nosuchhost', 'staleness', null), false, '未知 host → 不炸不误报');
   assert.equal(isConfigDriveBroken('pi', 'nosuchkind', null), false, '未知 kind(能力矩阵无此键) → 不炸不误报');
   ok('isConfigDriveBroken：非 ⚙ 格不误报');
@@ -54,8 +54,8 @@ try {
   assert.equal(isConfigDriveBroken('pi', 'staleness', { mode: 'emit' }, false), true, 'pi.staleness 有投影但 configPresent=false → 断链');
   // ⚙ 格：有投影且 configPresent=true → 正常
   assert.equal(isConfigDriveBroken('pi', 'staleness', { mode: 'emit' }, true), false, 'pi.staleness 有投影且 configPresent=true → 正常');
-  // 非 ⚙ 格：即便 configPresent=false 也不误报
-  assert.equal(isConfigDriveBroken('kimi', 'nudge', null, false), false, 'kimi.nudge 非 ⚙，configPresent=false 不误报');
+  // ⚙ 格：configPresent=false 同样算断链（kimi.nudge 翻 ⚙ 后接替原反例位）
+  assert.equal(isConfigDriveBroken('kimi', 'nudge', null, false), true, 'kimi.nudge 已 ⚙，configPresent=false 也断链');
   ok('isConfigDriveBroken：configPresent 第4参真值表');
 } catch (e) { bad('isConfigDriveBroken configPresent', e); }
 
@@ -63,7 +63,7 @@ try {
 try {
   assert.equal(isConfigDriveBroken('pi', 'staleness', null), true, '向后兼容：pi.staleness null → 断链');
   assert.equal(isConfigDriveBroken('pi', 'staleness', { mode: 'emit' }), false, '向后兼容：pi.staleness 有投影 → 正常');
-  assert.equal(isConfigDriveBroken('kimi', 'nudge', null), false, '向后兼容：kimi.nudge 非 ⚙ → 不误报');
+  assert.equal(isConfigDriveBroken('kimi', 'nudge', null), true, '向后兼容：kimi.nudge 已 ⚙ → 无投影即断链');
   assert.equal(isConfigDriveBroken('nosuchhost', 'staleness', null), false, '向后兼容：未知 host → 不误报');
   ok('isConfigDriveBroken：不传第4参向后兼容');
 } catch (e) { bad('isConfigDriveBroken 向后兼容', e); }

@@ -42,7 +42,9 @@ try {
   assert.equal(INJECTION_CAPABILITY.pi.staleness.supported, true);
   assert.equal(INJECTION_CAPABILITY.pi.nudge.supported, true);       // ⚙ 已迁配置驱动
   assert.equal(INJECTION_CAPABILITY.pi.flowGate.supported, true);    // ⚙ 已迁配置驱动
-  assert.equal(INJECTION_CAPABILITY.kimi.staleness.supported, false); // P3 未接
+  assert.equal(INJECTION_CAPABILITY.kimi.staleness.supported, true);  // ⚙ 已迁配置驱动（turns 路径）
+  assert.equal(INJECTION_CAPABILITY.kimi.nudge.supported, true);      // ⚙ 已迁配置驱动（global 降级）
+  assert.deepEqual(INJECTION_CAPABILITY.kimi.nudge.allowedScopes, ['global']);
   assert.equal(INJECTION_CAPABILITY.kimi.flowGate.supported, true);
   assert.deepEqual(INJECTION_CAPABILITY.pi.staleness.allowedEvents, { inject: ['context'], account: ['agent_end'] });
   ok('能力矩阵形状与 v1 已接线真相');
@@ -94,7 +96,7 @@ try {
   assert.equal(pPi.kinds.nudge.supported, true);
   assert.equal(pPi.kinds.flowGate.mode, 'emit');                // pi flowGate 已接
   const pKimi = resolveInjectionPolicy(topoWith(BASE_INJECTION), { host: 'kimi' }, INJECTION_CAPABILITY);
-  assert.equal(pKimi.kinds.staleness.mode, 'off');              // kimi staleness 未接（有状态但 unsupported → off）
+  assert.equal(pKimi.kinds.staleness.mode, 'shadow');           // kimi staleness 已接：baseline enabled:false & 有状态 → shadow
   assert.equal(pKimi.kinds.flowGate.mode, 'emit');              // kimi flowGate 已接
   ok('解析器：能力求交，不支持点 → off');
 } catch (e) { bad('解析器能力求交', e); }
@@ -211,8 +213,11 @@ function fullTopo(injection) {
 
 // 8. 交叉校验经 validateTopologyExtended 生效：R1 不支持点 enabled:true
 try {
-  const bad1 = validateTopologyExtended(fullTopo({ nudge: { enabled: true, override: [{ when: { host: 'kimi' }, then: { enabled: true } }] } }));
-  assert.equal(hasErr(bad1, '不支持点 (kimi, nudge)'), true, 'R1：kimi nudge 未接却 override enabled:true');
+  // R1 反例迁移：kimi nudge 已接线（⚙）→ override enabled:true 不再被「不支持点」拦（迁移前此例报 R1）。
+  // 矩阵 15 格全 supported 后 R1 无可触发实例，此断言钉死「不误报」一侧。
+  const ok1 = validateTopologyExtended(fullTopo({ nudge: { enabled: true, override: [{ when: { host: 'kimi' }, then: { enabled: true, scope: 'global' } }] } }));
+  assert.equal(hasErr(ok1, '不支持点 (kimi, nudge)'), false, 'R1：kimi nudge 已接 → override enabled:true 不再误报');
+  assert.equal(ok1.some((e) => e.includes('hook.injection')), false, 'kimi nudge 合法 override（enabled:true + scope:global）零错误');
 
   // R2：已接点 events 越白名单
   const bad2 = validateTopologyExtended(fullTopo({ flowGate: { enabled: true, override: [{ when: { host: 'kimi' }, then: { events: { gate: 'Stop' } } }] } }));
@@ -226,8 +231,12 @@ try {
   const bad4 = validateTopologyExtended(fullTopo({ nudge: { enabled: true, scope: 'global', events: { check: 'Stop' } } }));
   assert.equal(hasErr(bad4, 'scope=global 不在允许集'), true, 'R4：claude nudge 仅 session');
 
-  // 合法块不报 hook 错误
-  const good = validateTopologyExtended(fullTopo({ staleness: { enabled: false, override: [{ when: { host: 'claude' }, then: { events: { inject: 'Stop', account: 'Stop' } } }, { when: { host: 'pi' }, then: { enabled: true, events: { inject: 'context', account: 'agent_end' } } }] } }));
+  // 合法块不报 hook 错误（nudge 块须带 kimi scope:global override——kimi allowedScopes=['global']，
+  // 缺省时 resolver 默认 scope=session 会触发 R4，与真实 base 拓扑同款写法）
+  const good = validateTopologyExtended(fullTopo({
+    staleness: { enabled: false, override: [{ when: { host: 'claude' }, then: { events: { inject: 'Stop', account: 'Stop' } } }, { when: { host: 'pi' }, then: { enabled: true, events: { inject: 'context', account: 'agent_end' } } }] },
+    nudge: { enabled: true, scope: 'session', override: [{ when: { host: 'kimi' }, then: { scope: 'global' } }] },
+  }));
   assert.equal(good.some((e) => e.includes('hook.injection')), false, '合法块无 hook 交叉校验错误');
   ok('validate 交叉校验：R1/R2/R3/R4 + 合法放行');
 } catch (e) { bad('validate 交叉校验', e); }
@@ -257,7 +266,7 @@ try {
   assert.equal(res.status, 0, res.stderr);
   const out = JSON.parse(res.stdout);
   assert.equal(out.adapter, 'pi');
-  assert.equal(out.policyVersion, '2026-07-20.a');       // 来自 base 块（Task 8）
+  assert.equal(out.policyVersion, '2026-07-21.a');       // 来自 base 块（Task 8）
   assert.equal(out.kinds.staleness.mode, 'emit');        // pi override enabled:true
   assert.equal(out.kinds.staleness.thresholds.volumeUnit, 'bytes', 'pi override 镜像 adapter 现状：bytes');
   assert.equal(out.kinds.staleness.thresholds.arm, 8192, 'pi 镜像 DEFAULT_CONFIG L1=8192');
@@ -272,8 +281,13 @@ try {
   const res = spawnSync(process.execPath, [cli, 'injection-policy', '--status'], { encoding: 'utf-8' });
   assert.equal(res.status, 0, res.stderr);
   assert.match(res.stdout, /staleness/);
-  assert.match(res.stdout, /🔒/, '含硬编码格');
-  assert.match(res.stdout, /🚧/, '含 TODO 格（pi nudge / kimi）');
+  // 图例行含全部字形（🔒/🚧 是图例不是格），只能断言数据行：迁移收尾后三轨十五格全 ⚙
+  const rows = res.stdout.split('\n').filter((l) => /^(bootstrap|menu|staleness|nudge|flowGate)\t/.test(l));
+  assert.equal(rows.length, 5, '五个 kind 数据行');
+  for (const r of rows) {
+    assert.match(r, /⚙/, '数据行含 ⚙');
+    assert.doesNotMatch(r, /🔒|🚧/, `数据行无硬编码/TODO 格: ${r}`);
+  }
   ok('CLI injection-policy --status：全矩阵字形');
 } catch (e) { bad('CLI --status', e); }
 
@@ -296,8 +310,8 @@ try {
   const loaded = loadTopology(baseTopologyPath);
   assert.equal(loaded.ok, true, (loaded.errors || []).join('; '));
   const inj = loaded.data.cli.hook.injection;
-  assert.equal(inj.policyVersion, '2026-07-20.a');
-  assert.equal(inj.staleness.override.length, 3);
+  assert.equal(inj.policyVersion, '2026-07-21.a');
+  assert.equal(inj.staleness.override.length, 4);
   const errs = validateTopologyExtended(loaded.data);
   assert.equal(errs.some((e) => e.includes('hook.injection')), false, `base 块交叉校验须通过: ${errs.join('; ')}`);
   ok('base .kb-topology.base.yaml 自带合法 hook.injection 块');
@@ -318,8 +332,11 @@ try {
   const badHost = validateTopologyExtended(fullTopo({ staleness: { enabled: false, override: [{ when: { host: 'cluade' }, then: { armThreshold: -5 } }] } }));
   assert.equal(hasErr(badHost, 'when.host=cluade 不是已知 host'), true, 'M2：拼错 host 被拒');
 
-  // 合法 model 维 override 不误报
-  const goodModel = validateTopologyExtended(fullTopo({ staleness: { enabled: false, override: [{ when: { host: 'claude' }, then: { events: { inject: 'Stop', account: 'Stop' } } }, { when: { host: 'claude', model: 'claude-haiku-4-5' }, then: { enabled: true } }] } }));
+  // 合法 model 维 override 不误报（nudge 块带 kimi scope:global override，同 Test 8 注）
+  const goodModel = validateTopologyExtended(fullTopo({
+    staleness: { enabled: false, override: [{ when: { host: 'claude' }, then: { events: { inject: 'Stop', account: 'Stop' } } }, { when: { host: 'claude', model: 'claude-haiku-4-5' }, then: { enabled: true } }] },
+    nudge: { enabled: true, scope: 'session', override: [{ when: { host: 'kimi' }, then: { scope: 'global' } }] },
+  }));
   assert.equal(goodModel.some((e) => e.includes('hook.injection')), false, '合法 model 维 override 不误报');
   ok('validate 闭合 model 维盲区（I1）+ 未知 host 拒绝（M2）');
 } catch (e) { bad('validate model 维 + 未知 host', e); }
@@ -346,12 +363,12 @@ try {
   assert.equal(st.kimi.bootstrap, 'config-driven', 'kimi bootstrap = ⚙（P-Kimi-mig 已迁）');
   assert.equal(st.kimi.menu, 'config-driven', 'kimi menu = ⚙');
   assert.equal(st.kimi.flowGate, 'config-driven', 'kimi flowGate = ⚙');
-  assert.equal(cells.filter((c) => c === 'config-driven').length, 13, 'pi/kimi/claude(bootstrap/menu/staleness/nudge/flowGate) 已接线各格全 ⚙');
+  assert.equal(cells.filter((c) => c === 'config-driven').length, 15, 'claude/pi/kimi 五格全接线已全 ⚙（迁移收尾）');
   assert.equal(st.claude.staleness, 'config-driven', 'claude staleness = ⚙（本次迁配置驱动）');
   assert.equal(st.pi.nudge, 'config-driven', 'pi nudge = ⚙（已迁配置驱动）');
   assert.equal(st.pi.flowGate, 'config-driven', 'pi flowGate = ⚙（已迁配置驱动）');
-  assert.equal(st.kimi.staleness, 'unverified', 'kimi staleness = 🚧° 待核');
-  assert.equal(st.kimi.nudge, 'degraded', 'kimi nudge = 🚧° 降级');
+  assert.equal(st.kimi.staleness, 'config-driven', 'kimi staleness = ⚙（turns 路径已接）');
+  assert.equal(st.kimi.nudge, 'config-driven', 'kimi nudge = ⚙（global 降级已接）');
   assert.equal(st.claude.flowGate, 'config-driven', 'claude flowGate = ⚙');
   assert.equal(INJECTION_STATUS_GLYPH.hardcoded, '🔒');
   assert.equal(INJECTION_STATUS_GLYPH.todo, '🚧');

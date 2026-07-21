@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /*
- * kb-kimi-hook.mjs — Kimi Code adapter：会话级 bootstrap 注入 + flow 硬闸。
+ * kb-kimi-hook.mjs — Kimi Code adapter：会话级 bootstrap 注入 + flow 硬闸 + Stop 路由债/催办。
  * @module extension/kimi/kb-kimi-hook
  *
  * 设计依据 docs/design/2026-07-17-kimi-code-extension-adapter.md；母设计（一份纯核心 + 每宿主一 adapter）
@@ -19,6 +19,11 @@
  *        └─ PreToolUse(Bash) → flow 硬闸
  *              命中未过闸的 x-kb flow next → stdout 出 {hookSpecificOutput:{permissionDecision:'deny',…}}
  *              （Kimi 阻断该工具并把 reason 写回上下文）；其它留白
+ *        └─ Stop → 回合末 staleness 路由债检查 + flow 停滞催办（nudge）
+ *              投影驱动：staleness 默认 shadow（照记账不推）、nudge 默认 off（需 opt-in）；无投影 → 不评估不记账不发
+ *              命中 → stdout 出同款 deny-JSON（Kimi 阻断 Stop 并把 reason 写回上下文让模型继续）；
+ *              staleness 走 turns（Stop payload 无 transcript，每检查点恒 1）；sync 标记与 flow 实例都读
+ *              default 桶（KB_FLOW_SESSION || 'default'，绝不用 session_id，见 runKbCliJson 长注释）
  *
  *   为何用 UserPromptSubmit「模拟」SessionStart 的一次性 bootstrap（关键机制，别看漏）：
  *     · Claude 的 SessionStart 一会话 fire 一次 = 天然的"注一次"落点；但 Kimi 的 SessionStart 只观察、
@@ -55,19 +60,32 @@
  *   Given injection-policy CLI 失败且能力矩阵声称配置驱动(kind) When 投影加载 Then KB_KIMI_LOG 含 WARN config-drive-broken（不受 DEBUG 门控）
  * @behavior 配置驱动-零误报
  *   Given 投影正常 When 投影加载 Then KB_KIMI_LOG 无 config-drive-broken
+ * @behavior Stop-staleness 越阈阻断
+ *   Given injection-policy kimi.staleness.mode=emit 且债越 arm 阈值 When Stop Then stdout 出 deny-JSON 含 <x-kb cmd=hook kind=staleness> 文案
+ * @behavior Stop-staleness shadow
+ *   Given kimi.staleness.mode=shadow When Stop Then 照记账（tick/kbDebt 递增）但 stdout 空
+ * @behavior Stop-kbSync 归零
+ *   Given default 桶 sync 标记 mtime 变化 When Stop Then armed/债归零、不注入
+ * @behavior Stop-nudge 催办
+ *   Given kimi.nudge.mode=emit 且 default 桶实例 mtime 连续 stallTicks 检查点未变 When Stop Then deny-JSON 含 <x-kb cmd=hook kind=nudge> 催办（严格相等只 fire 一次）
+ * @behavior Stop-无投影 fallback
+ *   Given 投影不可用 When Stop Then staleness/nudge 不评估不记账不发（fallback=现状无）
+ * @behavior Stop-state 幂等键保留
+ *   Given 会话已 bootstrap When Stop 落盘 Then state 保留 bootstrapped 键（writeState 全量覆盖须展开 prev）
  */
 
-import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync, statSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { resolve, dirname } from 'node:path';
+import { resolve, dirname, basename } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { buildBootstrapMessage, buildPreToolDecision, isFlowNextCommand } from './kb-kimi-events.mjs';
-import { isConfigDriveBroken } from '../core/kb-injection-consume.mjs';
+import { buildBootstrapMessage, buildPreToolDecision, isFlowNextCommand, buildStalenessMessage, buildNudgeMessage, buildStopDecision } from './kb-kimi-events.mjs';
+import { evaluateKbDebt, evaluateFlowStall } from '../core/kb-debt-core.mjs';
+import { isConfigDriveBroken, stalenessReducerConfig, stalenessVolume, nudgeConfig } from '../core/kb-injection-consume.mjs';
 
 const DEBUG = !!process.env.KB_KIMI_DEBUG;
 
-/** kimi adapter 已接线、需查配置驱动断链的 kind（staleness/nudge 未接，不在此列）。 */
-const KIMI_INJECTION_KINDS = Object.freeze(['bootstrap', 'menu', 'flowGate']);
+/** kimi adapter 已接线、需查配置驱动断链的 kind。 */
+const KIMI_INJECTION_KINDS = Object.freeze(['bootstrap', 'menu', 'flowGate', 'staleness', 'nudge']);
 /** 投影 kinds 进程内缓存：undefined=未载；null=载过但不可用→全 kind 退回现状（恒发）。 */
 let injectionKinds;
 
@@ -81,6 +99,7 @@ function main() {
 
     if (event === 'UserPromptSubmit') return handleUserPromptSubmit(payload);
     if (event === 'PreToolUse') return handlePreToolUse(payload);
+    if (event === 'Stop') return handleStop(payload);
     // 其它事件（含只观察的 SessionStart）→ 留白放行
   } catch (e) {
     dbg('error ' + (e && e.stack ? e.stack : e));
@@ -140,6 +159,63 @@ function handlePreToolUse(payload) {
   done();
 }
 
+/**
+ * Stop：回合末 staleness 检查（turns 路径）+ flow 实例停滞催办（nudge，scope=global）。
+ * Kimi Stop 可阻断：stdout 出 deny-JSON（buildStopDecision）即把文案塞回上下文让模型继续，
+ * 与 flowGate 在 PreToolUse 的已验证用法同款；无命中则留白。
+ *
+ * fallback 方向（关键，与 bootstrap/menu/flowGate 相反）：无投影 → 不评估不记账不发。
+ * kimi 此前根本没有 staleness/nudge，「现状」= 无；退回「恒发」会在投影失效时凭空打开新注入。
+ * 无 env 压制开关（pi 轨同款 minimal，拓扑是唯一旋钮；不引入 claude 的 KB_DEBT_EMIT/KB_FLOW_NUDGE 三态）。
+ *
+ * @param {{cwd?:string, session_id?:string}} payload
+ * @returns {void}
+ */
+function handleStop(payload) {
+  const sessionId = payload.session_id || process.env.KB_KIMI_SESSION || 'default';
+  const stateFile = resolveStateFile(sessionId);
+  const prev = readState(stateFile) || {};
+
+  const stalePolicy = kindPolicy(payload.cwd, 'staleness', 'Stop');
+  const staleMode = (stalePolicy && stalePolicy.mode) || null; // 无投影 → 不评估不记账不发
+  const nudgePolicy = kindPolicy(payload.cwd, 'nudge', 'Stop');
+  const nudgeMode = (nudgePolicy && nudgePolicy.mode) || null; // 无投影 → 不评估不记账不发（同 staleness）
+
+  let nextState = null;  // null=本回合无 active kind → 不落盘（off/无投影均不记账）
+  const parts = [];      // 本回合要注入的文本段（staleness/nudge 可拼接）
+
+  if (staleMode === 'emit' || staleMode === 'shadow') {
+    const { kbSync, markerMtime } = detectSyncMarker(prev.lastMarkerMtime);
+    // turns 路径：Kimi Stop payload 无 transcript（官方基础字段仅 hook_event_name/session_id/cwd），
+    // volume 每检查点恒 1——stalenessVolume 对 volumeUnit=turns 内建折算，此处传 0 字节即可。
+    const result = evaluateKbDebt(prev, { volume: stalenessVolume(stalePolicy, 0), kbSync }, stalenessReducerConfig(stalePolicy));
+    nextState = { ...prev, ...result.nextState }; // writeState 全量覆盖：展开 prev 保住 bootstrapped 幂等键
+    if (markerMtime != null) nextState.lastMarkerMtime = markerMtime;
+    if (result.injection && staleMode === 'emit') {
+      const digest = result.injection.level >= 2 ? runChainsStatus(payload.cwd) : ''; // L2 贴 chains 真状态
+      parts.push(buildStalenessMessage({ ...result.injection, digest }));
+    }
+  }
+
+  // nudge：扫描 default 桶 flow 实例目录，连续 stallTicks 个 Stop 检查点 mtime 未变则催办。
+  // 回环防护复用 reducer 语义：严格 staleTicks === stallTicks 只 fire 一次。
+  if (nudgeMode === 'emit' || nudgeMode === 'shadow') {
+    const stall = evaluateFlowStall(prev.flowSeen, readFlowInstances(), nudgeConfig(nudgePolicy));
+    nextState = nextState || { ...prev };
+    nextState.flowSeen = stall.nextSeen;
+    if (nudgeMode === 'emit' && stall.stalled.length > 0) {
+      parts.push(buildNudgeMessage({ stalled: stall.stalled, digest: runChainsStatus(payload.cwd) }));
+    }
+  }
+
+  if (nextState) writeState(stateFile, nextState);
+  if (parts.length > 0) {
+    process.stdout.write(JSON.stringify(buildStopDecision(parts.join('\n\n')))); // Stop 阻断：deny + reason 写回上下文
+    dbg('stop injected');
+  }
+  done();
+}
+
 /** 恒零退出。 @returns {never} */
 function done() { process.exit(0); }
 
@@ -171,7 +247,7 @@ function loadInjectionKinds(cwd, event) {
 /**
  * 取某 kind 的有效策略；进程内只 spawn 一次（模块级变量缓存，含 null）。
  * @param {string|undefined} cwd
- * @param {string} kind - bootstrap | menu | flowGate
+ * @param {string} kind - bootstrap | menu | flowGate | staleness | nudge
  * @param {string} event - 触发本次加载的 hook 事件名（仅首次真加载时用于归因）
  * @returns {object|null} 该 kind 的有效策略；null=投影不可用或未含该 kind（调用方退回现状）
  */
@@ -251,6 +327,72 @@ function runKbCliJson(cwd, args, event) {
       : spawnSync('x-kb', args, { cwd: base, encoding: 'utf-8', timeout: 8000, env, shell: process.platform === 'win32' });
     return r.status === 0 && r.stdout?.trim() ? JSON.parse(r.stdout) : null;
   } catch { return null; }
+}
+
+/**
+ * 读 CLI sync 标记的 mtime，作为 kbSync 信号（同 claude detectSyncMarker 逻辑）。
+ * 标记存在且 mtime 与上次记录不同（或首次见到）→ kbSync=true；随后把 mtime 写回状态。
+ *
+ * 桶键铁律：标记路径 = <KB_FLOW_DIR|tmpdir/kb-flow>/<KB_FLOW_SESSION||'default'>.sync，
+ * **绝不**用 payload.session_id——模型 bash 的 x-kb flow 操作与本 hook 同落 default 桶
+ * （理由见 runKbCliJson 长注释），用 session_id 会读到恒不存在的 kimi 私有标记 → 永不 arm。
+ *
+ * @param {number|undefined} lastMtime
+ * @returns {{kbSync:boolean, markerMtime:number|null}}
+ */
+function detectSyncMarker(lastMtime) {
+  const bucket = process.env.KB_FLOW_SESSION || 'default';
+  const markerPath = resolve(process.env.KB_FLOW_DIR || resolve(tmpdir(), 'kb-flow'), `${sanitize(bucket)}.sync`);
+  try {
+    const mtimeMs = statSync(markerPath).mtimeMs;
+    if (lastMtime == null || mtimeMs !== lastMtime) return { kbSync: true, markerMtime: mtimeMs };
+    return { kbSync: false, markerMtime: mtimeMs };
+  } catch { /* 标记不存在或不可读 → 不同步 */ }
+  return { kbSync: false, markerMtime: null };
+}
+
+/**
+ * 读 flow 实例目录，返回每个 .json 文件的实例名与 mtimeMs（同 claude readFlowInstances 逻辑）。
+ * 桶键铁律同 detectSyncMarker：目录 = <KB_FLOW_DIR|tmpdir/kb-flow>/<KB_FLOW_SESSION||'default'>/，
+ * 绝不用 payload.session_id（kimi 无 per-session flow 隔离，模型 bash 同落 default 桶 → scope=global）。
+ * 坏文件/读失败直接跳过。
+ * @returns {{name:string, mtimeMs:number}[]}
+ */
+function readFlowInstances() {
+  const instances = [];
+  const bucket = process.env.KB_FLOW_SESSION || 'default';
+  const dir = resolve(process.env.KB_FLOW_DIR || resolve(tmpdir(), 'kb-flow'), sanitize(bucket));
+  try {
+    if (!existsSync(dir)) return instances;
+    for (const f of readdirSync(dir)) {
+      if (!f.endsWith('.json')) continue;
+      try {
+        instances.push({ name: basename(f, '.json'), mtimeMs: statSync(resolve(dir, f)).mtimeMs });
+      } catch { /* 单个文件失败跳过 */ }
+    }
+  } catch { /* 目录读失败 → 返回空 */ }
+  return instances;
+}
+
+/**
+ * 按 payload.cwd 定位 CLI 跑 `chains --status` 取活跃链路状态（staleness L2 贴真状态用；raw 文本）。
+ * 与 runKbCliJson 同源定位（KB_CLI_PATH override 优先），只是取裸文本而非 JSON；
+ * 找不到/异常 → 空串（调用方降级文案）。
+ * @param {string|undefined} cwd
+ * @returns {string}
+ */
+function runChainsStatus(cwd) {
+  try {
+    const base = cwd || process.cwd();
+    const env = { ...process.env, X_KB_SOURCE: 'hook', X_KB_EVENT: 'Stop' };
+    const override = process.env.KB_CLI_PATH;
+    const cli = override
+      ? (existsSync(override) ? override : null)
+      : [resolve(base, 'cli', 'kb-cli.mjs'), resolve(base, 'skills-def', 'kb', 'cli', 'kb-cli.mjs')].find((p) => existsSync(p)) ?? null;
+    if (!cli) return '';
+    const r = spawnSync(process.execPath, [cli, 'chains', '--status'], { cwd: base, encoding: 'utf-8', timeout: 8000, env });
+    return (r.stdout || '').trim();
+  } catch { return ''; }
 }
 
 // ── 会话 bootstrap 状态（幂等键，仿 kb-debt 落盘）──────────────────────────
