@@ -48,7 +48,7 @@ export function nudgeConfig(nudge) {
 }
 
 /**
- * 配置驱动断链检测：能力矩阵声称 `<host>.<kind>` 已配置驱动（⚙），adapter 却没载到投影
+ * 配置驱动断链检测：能力矩阵声称 `<host>.<kind>` 已配置驱动（⚙），但实际无配置可驱动
  * → 该点正**静默**退回硬编码，矩阵在撒谎。
  *
  * 为什么需要它：adapter 载投影失败一律吞错退回硬编码（永不破环），于是「配置驱动在生产里
@@ -57,14 +57,27 @@ export function nudgeConfig(nudge) {
  * 变成可判定事实，供各 adapter 自行喊（日志/警告通道；本函数零 I/O）。
  * 真机佐证见 TODO「P-Pi pilot 真机验证」。
  *
+ * 断链有两种成因：
+ * ① policy 缺失（投影加载失败，adapter 没拿到策略数据）；
+ * ② configPresent === false（拓扑根本没有 cli.hook.injection 块——投影虽能加载空配置、
+ *    各 kind 全算出 off/shadow，但 ⚙ 格声称配置驱动却无配置可驱动）。
+ *
+ * 后者把「拓扑漏配」从「显式 enabled:false」中区分出来，避免断链守卫静默放过。
+ *
  * @param {string} host - 宿主 id（INJECTION_CAPABILITY 的键，如 'pi'）。
  * @param {string} kind - 注入 kind（如 'staleness'）。
  * @param {object|null|undefined} policy - adapter 实际载到的该 kind 有效策略（null=没载到）。
- * @returns {boolean} true=矩阵声称 ⚙ 但投影缺失（断链）；未知 host/kind 一律 false（不炸不误报）。
+ * @param {boolean} [configPresent=true] - 拓扑是否有 injection 配置块。不传时默认 true，
+ *   保持向后兼容：仅 policy 缺失触发断链，与旧行为一致。
+ * @returns {boolean} true=⚙ 格断链（条件① policy 缺失 或 ② configPresent===false）；
+ *   非 ⚙ 格、未知 host/kind 一律 false（不炸不误报）。
  */
-export function isConfigDriveBroken(host, kind, policy) {
-  if (policy) return false;
+export function isConfigDriveBroken(host, kind, policy, configPresent = true) {
   const byHost = INJECTION_CAPABILITY[host];
   const cap = byHost && byHost[kind];
-  return !!(cap && cap.configDriven === true);
+  if (cap && cap.configDriven === true) {
+    if (!policy) return true;
+    if (configPresent === false) return true;
+  }
+  return false;
 }

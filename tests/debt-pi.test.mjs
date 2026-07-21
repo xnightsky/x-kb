@@ -208,7 +208,7 @@ try {
 try {
   const entries = [];
   const { pi, ctx, handlers } = makePi(entries);
-  process.env.KB_INJECTION_POLICY_JSON = JSON.stringify({ kinds: { staleness: { mode: 'shadow', thresholds: { volumeUnit: 'bytes', arm: 500, hard: 1500, cooldown: 1 } } } });
+  process.env.KB_INJECTION_POLICY_JSON = JSON.stringify({ configPresent: true, kinds: { staleness: { mode: 'shadow', thresholds: { volumeUnit: 'bytes', arm: 500, hard: 1500, cooldown: 1 } } } });
   kbRoutingHook(pi);
   handlers.session_start({ type: 'session_start', reason: 'startup' }, ctx);
   handlers.agent_end(agentEnd([userMsg('读 kb'), asstToolCall('read', { file_path: 'skills-def/kb-recall/SKILLS.md' }), toolResult('x'), asstText('done')]), ctx);
@@ -224,7 +224,7 @@ try {
 try {
   const entries = [];
   const { pi, ctx, handlers } = makePi(entries);
-  process.env.KB_INJECTION_POLICY_JSON = JSON.stringify({ kinds: { staleness: { mode: 'off', thresholds: { volumeUnit: 'bytes', arm: 500, hard: 1500, cooldown: 1 } } } });
+  process.env.KB_INJECTION_POLICY_JSON = JSON.stringify({ configPresent: true, kinds: { staleness: { mode: 'off', thresholds: { volumeUnit: 'bytes', arm: 500, hard: 1500, cooldown: 1 } } } });
   kbRoutingHook(pi);
   handlers.session_start({ type: 'session_start', reason: 'startup' }, ctx);
   handlers.agent_end(agentEnd([userMsg('读 kb'), asstToolCall('read', { file_path: 'skills-def/kb-recall/SKILLS.md' }), toolResult('x'), asstText('done')]), ctx);
@@ -240,7 +240,7 @@ try {
   const entries = [];
   const { pi, ctx, handlers } = makePi(entries);
   delete process.env.KB_DEBT_THRESHOLDS;
-  process.env.KB_INJECTION_POLICY_JSON = JSON.stringify({ kinds: { staleness: { mode: 'emit', thresholds: { volumeUnit: 'turns', arm: 2, hard: 5, cooldown: 1 } } } });
+  process.env.KB_INJECTION_POLICY_JSON = JSON.stringify({ configPresent: true, kinds: { staleness: { mode: 'emit', thresholds: { volumeUnit: 'turns', arm: 2, hard: 5, cooldown: 1 } } } });
   kbRoutingHook(pi);
   handlers.session_start({ type: 'session_start', reason: 'startup' }, ctx);
   handlers.agent_end(agentEnd([userMsg('读 kb'), asstToolCall('read', { file_path: 'skills-def/kb-recall/SKILLS.md' }), toolResult('x'), asstText('done')]), ctx); // arm
@@ -278,7 +278,7 @@ try {
   const entries = [];
   const { pi, ctx, handlers } = makePi(entries);
   // fixture 须含**全部已接线 kind**：真实投影总是全给；只给一个 kind 会让守卫如实报另两格断链（那是对的）。
-  process.env.KB_INJECTION_POLICY_JSON = JSON.stringify({ kinds: {
+  process.env.KB_INJECTION_POLICY_JSON = JSON.stringify({ configPresent: true, kinds: {
     bootstrap: { mode: 'emit' },
     menu: { mode: 'emit' },
     staleness: { mode: 'emit', thresholds: { volumeUnit: 'bytes', arm: 500, hard: 1500, cooldown: 1 } },
@@ -294,6 +294,31 @@ try {
   ok('投影正常 → 不误报断链');
 } catch (e) { process.env.KB_INJECTION_POLICY_JSON = 'null'; bad('断链不误报', e); }
 
+// 11b. configPresent=false 断链：投影在手但拓扑无 injection 配置块 → 必须留痕（成因②）
+try {
+  const logPath = process.env.KB_DEBT_LOG;
+  rmSync(logPath, { force: true });
+  const entries = [];
+  const { pi, ctx, handlers } = makePi(entries);
+  process.env.KB_INJECTION_POLICY_JSON = JSON.stringify({ configPresent: false, kinds: {
+    bootstrap: { mode: 'emit' },
+    menu: { mode: 'emit' },
+    staleness: { mode: 'emit', thresholds: { volumeUnit: 'bytes', arm: 500, hard: 1500, cooldown: 1 } },
+    nudge: { mode: 'emit' },
+    flowGate: { mode: 'emit' },
+  } });
+  kbRoutingHook(pi);
+  handlers.session_start({ type: 'session_start', reason: 'startup' }, ctx);
+  handlers.agent_end(agentEnd([userMsg('hi'), asstText('done')]), ctx);
+  process.env.KB_INJECTION_POLICY_JSON = 'null';
+  assert.equal(existsSync(logPath), true, 'configPresent=false 断链时必须写日志');
+  const log = readFileSync(logPath, 'utf-8');
+  assert.match(log, /config-drive-broken/, '日志含机器可 grep 的断链标记');
+  assert.match(log, /无配置可驱动/, '日志区分成因②：无 injection 配置块');
+  assert.match(log, /pi\.staleness/, '标明是哪个格断链');
+  ok('configPresent=false 断链 → 无条件留痕（成因②）');
+} catch (e) { process.env.KB_INJECTION_POLICY_JSON = 'null'; bad('configPresent=false 断链', e); }
+
 // —— bootstrap / menu 配置驱动（契约：bootstrap 会话级一次；menu 是 core 失败的降级支路，非独立注入）——
 /** 起一个装好扩展、已 session_start 的 pi，返回首个 context 事件的注入结果。 */
 const firstContextText = (handlers, ctx) => {
@@ -305,7 +330,7 @@ const firstContextText = (handlers, ctx) => {
 // 12. 投影 bootstrap.mode=off → 首个 context 不注 bootstrap（core/scenarios 都健在也不注）
 try {
   const { pi, ctx, handlers } = makePi([]);
-  process.env.KB_INJECTION_POLICY_JSON = JSON.stringify({ kinds: { bootstrap: { mode: 'off' }, menu: { mode: 'emit' } } });
+  process.env.KB_INJECTION_POLICY_JSON = JSON.stringify({ configPresent: true, kinds: { bootstrap: { mode: 'off' }, menu: { mode: 'emit' } } });
   process.env.KB_CORE_JSON = JSON.stringify({ id: 'core', body: 'core 正文' });
   process.env.KB_MENU_SCENARIOS = JSON.stringify([{ id: 'fix-bug', label: '修 Bug' }]);
   kbRoutingHook(pi);
@@ -322,7 +347,7 @@ try {
 // 13. 投影 menu.mode=off + core 失败 → 静默（不退 menu-only）；★menu 是降级支路，关它只该掐降级、不该掐 bootstrap
 try {
   const { pi, ctx, handlers } = makePi([]);
-  process.env.KB_INJECTION_POLICY_JSON = JSON.stringify({ kinds: { bootstrap: { mode: 'emit' }, menu: { mode: 'off' } } });
+  process.env.KB_INJECTION_POLICY_JSON = JSON.stringify({ configPresent: true, kinds: { bootstrap: { mode: 'emit' }, menu: { mode: 'off' } } });
   process.env.KB_CORE_JSON = 'null';                                    // core 失败 → 本会走 menu-only 降级
   process.env.KB_MENU_SCENARIOS = JSON.stringify([{ id: 'fix-bug', label: '修 Bug' }]);
   kbRoutingHook(pi);
@@ -339,7 +364,7 @@ try {
 // 14. menu.mode=off 但 core 健在 → bootstrap 照发（关降级支路不得误伤主路）
 try {
   const { pi, ctx, handlers } = makePi([]);
-  process.env.KB_INJECTION_POLICY_JSON = JSON.stringify({ kinds: { bootstrap: { mode: 'emit' }, menu: { mode: 'off' } } });
+  process.env.KB_INJECTION_POLICY_JSON = JSON.stringify({ configPresent: true, kinds: { bootstrap: { mode: 'emit' }, menu: { mode: 'off' } } });
   process.env.KB_CORE_JSON = JSON.stringify({ id: 'core', body: 'core 正文' });
   process.env.KB_MENU_SCENARIOS = JSON.stringify([{ id: 'fix-bug', label: '修 Bug' }]);
   kbRoutingHook(pi);

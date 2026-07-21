@@ -106,7 +106,10 @@ export function deriveInjectionStatus(capability = INJECTION_CAPABILITY) {
  * @param {object} topology
  * @param {{host:string, model?:string, situation?:string}} target
  * @param {object} [capability=INJECTION_CAPABILITY]
- * @returns {{policyVersion:(string|null), kinds:Record<string,object>}}
+ * @returns {{configPresent:boolean, policyVersion:(string|null), kinds:Record<string,object>}}
+ *   configPresent — topology 中是否存在 cli.hook.injection 配置块（有键即 true）。
+ *   用于区分「拓扑无 injection 块」与「显式 enabled:false」：前者投影各 kind 全是 off/shadow，
+ *   但 configPresent=false 可让调用方感知到配置缺失，而非将其误认为刻意关闭。
  */
 export function resolveInjectionPolicy(topology, target, capability = INJECTION_CAPABILITY) {
   const cfg = getInjectionConfig(topology);
@@ -132,7 +135,7 @@ export function resolveInjectionPolicy(topology, target, capability = INJECTION_
     }
     kinds[kind] = out;
   }
-  return { policyVersion: cfg.policyVersion ?? null, kinds };
+  return { configPresent: Object.keys(cfg).length > 0, policyVersion: cfg.policyVersion ?? null, kinds };
 }
 
 /** 枚举需跑 R2/R3/R4 的校验目标：host 基线 + 各 override 声明的 (host, model) 元组（去重）。

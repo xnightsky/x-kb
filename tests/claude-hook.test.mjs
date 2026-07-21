@@ -64,6 +64,7 @@ if (command === 'scenarios') {
 } else if (command === 'injection-policy' && process.argv[3] === '--adapter' && process.argv[4] === 'claude') {
   if (process.env.FAKE_POLICY_SENTINEL) _af(process.env.FAKE_POLICY_SENTINEL, 'injection-policy-called' + String.fromCharCode(10));
   const proj = {
+    configPresent: true,
     adapter: 'claude',
     model: null,
     situation: null,
@@ -80,6 +81,7 @@ if (command === 'scenarios') {
   if (process.env.FAKE_POLICY_BOOTSTRAP_OFF === '1') proj.kinds.bootstrap.mode = 'off';
   if (process.env.FAKE_POLICY_MENU_OFF === '1') proj.kinds.menu.mode = 'off';
   if (process.env.FAKE_POLICY_FLOWGATE_OFF === '1') proj.kinds.flowGate.mode = 'off';
+  if (process.env.FAKE_POLICY_CONFIG_MISSING === '1') proj.configPresent = false;
   console.log(JSON.stringify(proj));
 } else if (command === 'attention') {
   if (process.env.FAKE_ATTENTION_GATE === '1') {
@@ -202,6 +204,19 @@ try {
   assert.match(log, /WARN.*config-drive-broken/, '投影失败 → 日志应有 WARN config-drive-broken（DEBUG 关闭态）');
   ok('配置驱动断链留痕（DEBUG 关闭态）');
 } catch (e) { bad('4 config drive broken log', e); }
+
+// ══════════════════════════════════════════════════════════════════
+//  行为 4b：configPresent=false 断链（成因②）
+//  投影在手但 configPresent=false → 日志必须出现 WARN config-drive-broken 且包含「无配置可驱动」。
+// ══════════════════════════════════════════════════════════════════
+try {
+  const cfgLog = join(workDir, 'claude-inject-cfgmiss.log');
+  sessionStart({ FAKE_POLICY_CONFIG_MISSING: '1', KB_DEBT_LOG: cfgLog, KB_DEBT_DEBUG: '' });
+  const log = existsSync(cfgLog) ? readFileSync(cfgLog, 'utf-8') : '';
+  assert.match(log, /WARN.*config-drive-broken/, 'configPresent=false 应有 WARN config-drive-broken');
+  assert.match(log, /无配置可驱动/, '日志区分成因②：无 injection 配置块');
+  ok('configPresent=false 断链留痕（成因②）');
+} catch (e) { bad('4b configPresent false broken', e); }
 
 // ══════════════════════════════════════════════════════════════════
 //  行为 5：零误报

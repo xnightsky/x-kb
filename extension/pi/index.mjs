@@ -321,19 +321,24 @@ function fetchKbJson(args, stubEnv) {
 }
 
 /**
- * 载注入投影的 staleness 有效策略：KB_INJECTION_POLICY_JSON stub 优先（测试 seam），
- * 否则 spawn `injection-policy --adapter pi --json`。返回 kinds.staleness 或 null
- * （null → 调用方退回现状硬编码；spawn 失败/无拓扑同样 null，永不破环）。
- * @returns {object|null}
+ * 载入 injection-policy 投影 kinds：KB_INJECTION_POLICY_JSON stub 优先（测试 seam），
+ * 否则 spawn `injection-policy --adapter pi --json`。
+ * 加载后遍历 PI_INJECTION_KINDS，对每个 isConfigDriveBroken 为 true 的写一行断链告警到日志（不受 DEBUG 门控）。
+ * 断链告警区分两种成因：投影不可用（kinds 缺失）与拓扑无 injection 配置块（configPresent===false）。
+ * @returns {object|null} 投影的 kinds 或 null（null → 调用方退回现状硬编码，永不破环）
  */
 function loadInjectionKinds() {
   const proj = fetchKbJson(['injection-policy', '--adapter', 'pi', '--json'], 'KB_INJECTION_POLICY_JSON');
   const kinds = (proj && proj.kinds) || null;
+  const configPresent = proj ? proj.configPresent !== false : true;
   // 断链留痕：矩阵声称某格是 ⚙ 却没载到该 kind 的投影 → 正静默退回硬编码。
   // 走 writeLog 而非 dbg：dbg 由 KB_DEBT_DEBUG 门控（生产默认关），那样等于没喊。
   for (const kind of PI_INJECTION_KINDS) {
-    if (isConfigDriveBroken('pi', kind, kinds && kinds[kind])) {
-      writeLog(`${new Date().toISOString()} [pi] WARN config-drive-broken pi.${kind} — 能力矩阵声称配置驱动(⚙)，但 injection-policy 投影不可用，本会话退回硬编码默认（改 .kb-topology.yaml 不会生效）。查：x-kb injection-policy --adapter pi --json`);
+    if (isConfigDriveBroken('pi', kind, kinds && kinds[kind], configPresent)) {
+      const cause = configPresent === false
+        ? '能力矩阵声称配置驱动(⚙)，但拓扑没有 cli.hook.injection 配置块，该格无配置可驱动，注入与硬闸按缺省全部不生效'
+        : '能力矩阵声称配置驱动(⚙)，但 injection-policy 投影不可用，本会话退回硬编码默认（改 .kb-topology.yaml 不会生效）';
+      writeLog(`${new Date().toISOString()} [pi] WARN config-drive-broken pi.${kind} — ${cause}。查：x-kb injection-policy --adapter pi --json`);
     }
   }
   return kinds;

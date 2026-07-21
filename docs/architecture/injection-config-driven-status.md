@@ -107,9 +107,29 @@ kimi: {
 
 落地后，各 adapter 接线/迁移 plan（pilot 起）只负责「把自己那一格往上翻」。
 
+## 七、「无 injection 块」≠「显式 enabled:false」
+
+`cli.hook.injection` 配置块缺失与块内各 kind 的 `enabled:false`，是两种语义不同的状态。
+本仓刻意区分二者，而非把缺配置静默等成 `enabled:false` 或回退 `enabled:true`。
+
+| 状态 | configPresent | 各 kind 投影 | 可观测性 |
+| --- | --- | --- | --- |
+| 拓扑无 `cli.hook.injection` 块 | `false` | 全 kind 缺省：非状态类(`bootstrap/menu/flowGate`) → `off` / 状态类(`staleness/nudge`) → `shadow` | ① `resolveInjectionPolicy` 输出 `configPresent:false`；② adapter 断链守卫写 **WARN config-drive-broken**（成因②：「无配置可驱动」）；③ `injection-policy --status/--explain` 人读末尾显式提示 |
+| 有 injection 块但某 kind `enabled:false` | `true` | 仅该 kind `off`/`shadow`，其余按配置 | 由投影各 kind 的 mode 字段正常表达 |
+
+### 设计取舍
+
+为什么要多花一层 `configPresent` 检测 + 断链守卫 + CLI 提示，而不是缺配置时直接回退 `enabled:true` 基线？
+
+- **手写极简拓扑不应被静默打开注入**。如果缺块等价于 `enabled:true`，一个只写了 `cli.hook.resync:10` 的手写拓扑就会在静默中启动 5 个注入点——未经用户同意。这与「被静默关闭」是同一种反模式在另一方向的镜像。
+- **本仓的主张是让二者可区分、可观测**。用户看到 `configPresent:false` → 知道投影跑了但缺配置；看到警告日志 → 知道哪格在断链；看到 CLI 提示 → 知道该补什么。每种状态都有对应的输出，不会静默做任何事。
+- 三个观测点覆盖三个角色：**adapter 日志**（开发者排错）、**CLI 输出**（operator 排查）、**投影 JSON**（自动化消费方），各取所需。
+
 ## 血缘
 
 - 能力矩阵（`supported`/`roadmap`/`configDriven` 真相源）：`extension/core/injection-capability.mjs`
+- 投影 `configPresent` 字段与 `isConfigDriveBroken` 第 4 参：`cli/lib/kb-injection-policy.mjs`、`extension/core/kb-injection-consume.mjs`
+- 「无 injection 块」CLI 提示：`cli/commands/kb-injection-policy.mjs`（`--status` / `--explain` 人读路径）
 - 何点注何物 / adapter 接线真相 + P1/P3/P4 路线图：[`injection-contract.md`](injection-contract.md)、[`../design/2026-07-20-injection-policy-topologization-design.md`](../design/2026-07-20-injection-policy-topologization-design.md) §七
 - 配置元编程（`enabled`/`override` 等 yaml 关键字）：[`config-meta-programming.md`](config-meta-programming.md)
 - 首个翻格 pilot：[`../plans/2026-07-20-pi-staleness-config-driven.md`](../plans/2026-07-20-pi-staleness-config-driven.md)

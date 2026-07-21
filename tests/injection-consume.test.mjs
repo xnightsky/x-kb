@@ -48,5 +48,25 @@ try {
   ok('isConfigDriveBroken：非 ⚙ 格不误报');
 } catch (e) { bad('isConfigDriveBroken 不误报', e); }
 
+// 6. configPresent 第4参：区分「有投影但无 injection 配置块」与「正常配置驱动」
+try {
+  // ⚙ 格：有投影但 configPresent=false → 仍算断链（拓扑根本没 injection 块）
+  assert.equal(isConfigDriveBroken('pi', 'staleness', { mode: 'emit' }, false), true, 'pi.staleness 有投影但 configPresent=false → 断链');
+  // ⚙ 格：有投影且 configPresent=true → 正常
+  assert.equal(isConfigDriveBroken('pi', 'staleness', { mode: 'emit' }, true), false, 'pi.staleness 有投影且 configPresent=true → 正常');
+  // 非 ⚙ 格：即便 configPresent=false 也不误报
+  assert.equal(isConfigDriveBroken('kimi', 'nudge', null, false), false, 'kimi.nudge 非 ⚙，configPresent=false 不误报');
+  ok('isConfigDriveBroken：configPresent 第4参真值表');
+} catch (e) { bad('isConfigDriveBroken configPresent', e); }
+
+// 7. 不传第4参时结果与旧断言一致（向后兼容）
+try {
+  assert.equal(isConfigDriveBroken('pi', 'staleness', null), true, '向后兼容：pi.staleness null → 断链');
+  assert.equal(isConfigDriveBroken('pi', 'staleness', { mode: 'emit' }), false, '向后兼容：pi.staleness 有投影 → 正常');
+  assert.equal(isConfigDriveBroken('kimi', 'nudge', null), false, '向后兼容：kimi.nudge 非 ⚙ → 不误报');
+  assert.equal(isConfigDriveBroken('nosuchhost', 'staleness', null), false, '向后兼容：未知 host → 不误报');
+  ok('isConfigDriveBroken：不传第4参向后兼容');
+} catch (e) { bad('isConfigDriveBroken 向后兼容', e); }
+
 console.log(`\ninjection-consume test: ${pass} ok, ${fail} failed`);
 process.exit(fail > 0 ? 1 : 0);

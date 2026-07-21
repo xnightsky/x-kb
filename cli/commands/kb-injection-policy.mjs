@@ -38,6 +38,14 @@ export function runInjectionPolicyCli(args, opts = {}) {
     for (const kind of INJECTION_KINDS) {
       console.log([kind, ...INJECTION_HOSTS.map((h) => INJECTION_STATUS_GLYPH[status[h][kind]])].join('\t'));
     }
+    // --status 人读路径额外提示：当前拓扑是否有 injection 块
+    const loaded = loadTopology(opts.topologyPath);
+    if (loaded.ok && loaded.data) {
+      const cfg = getInjectionConfig(loaded.data);
+      if (Object.keys(cfg).length === 0) {
+        console.log('\n⚠ 当前拓扑无 cli.hook.injection 块，所有 kind 按缺省投影（bootstrap/menu/flowGate 为 off、staleness/nudge 为 shadow），注入与硬闸实际不生效；若非本意，请 extends 基线拓扑或补该配置块。');
+      }
+    }
     return 0;
   }
   if (!host || !INJECTION_HOSTS.includes(host)) {
@@ -75,6 +83,10 @@ export function runInjectionPolicyCli(args, opts = {}) {
         : kind === 'nudge' ? `scope=${k.scope} stallTicks=${k.stallTicks}`
         : (k.events ? JSON.stringify(k.events) : '');
       console.log(`  = effective        mode=${k.mode.toUpperCase()}  ${effStr}`);
+    }
+    // --explain 人读路径额外提示：当前拓扑是否有 injection 块
+    if (Object.keys(cfg).length === 0) {
+      console.log('\n⚠ 当前拓扑无 cli.hook.injection 块，所有 kind 按缺省投影（bootstrap/menu/flowGate 为 off、staleness/nudge 为 shadow），注入与硬闸实际不生效；若非本意，请 extends 基线拓扑或补该配置块。');
     }
     return 0;
   }

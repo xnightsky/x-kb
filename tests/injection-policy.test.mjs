@@ -125,6 +125,25 @@ try {
   ok('resolveKindConfig：省略维=*、specificity 升序合并');
 } catch (e) { bad('resolveKindConfig', e); }
 
+// ————————————————————————————————————————————————————
+// configPresent 布尔字段：区分「拓扑有 injection 块」与「完全缺失」
+// ————————————————————————————————————————————————————
+try {
+  const withInj = resolveInjectionPolicy(topoWith(BASE_INJECTION), { host: 'pi' }, INJECTION_CAPABILITY);
+  assert.equal(withInj.configPresent, true, '有 injection 块 → configPresent true');
+
+  const noInj = resolveInjectionPolicy({}, { host: 'pi' }, INJECTION_CAPABILITY);
+  assert.equal(noInj.configPresent, false, '空拓扑 → configPresent false');
+
+  // 回归断言：空拓扑下各 kind mode 与改动前一致（只加字段不改语义）
+  assert.equal(noInj.kinds.bootstrap.mode, 'off', '空拓扑 bootstrap → off');
+  assert.equal(noInj.kinds.menu.mode, 'off', '空拓扑 menu → off');
+  assert.equal(noInj.kinds.staleness.mode, 'shadow', '空拓扑 staleness → shadow（有状态、无 enabled 仍是 shadow）');
+  assert.equal(noInj.kinds.nudge.mode, 'shadow', '空拓扑 nudge → shadow');
+  assert.equal(noInj.kinds.flowGate.mode, 'off', '空拓扑 flowGate → off');
+  ok('configPresent：有块 true／无块 false，且 mode 语义不变');
+} catch (e) { bad('configPresent', e); }
+
 // ── Task 3: cli.hook.injection 结构 schema 校验 ─────────────────────────
 
 /** 断言 errors 里有含 substr 的条目。 */

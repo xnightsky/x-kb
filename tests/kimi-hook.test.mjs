@@ -52,6 +52,7 @@ if (command === 'scenarios') {
   console.log(JSON.stringify({ id: 'core', description: 'CLI usage', body: '# 怎么用 x-kb\\n\\nCLI 当前权威协议。' }));
 } else if (command === 'injection-policy') {
   const proj = {
+    configPresent: true,
     adapter: 'kimi',
     model: null,
     situation: null,
@@ -68,6 +69,7 @@ if (command === 'scenarios') {
   if (process.env.FAKE_POLICY_BOOTSTRAP_OFF === '1') proj.kinds.bootstrap.mode = 'off';
   if (process.env.FAKE_POLICY_MENU_OFF === '1') proj.kinds.menu.mode = 'off';
   if (process.env.FAKE_POLICY_GATE_OFF === '1') proj.kinds.flowGate.mode = 'off';
+  if (process.env.FAKE_POLICY_CONFIG_MISSING === '1') proj.configPresent = false;
   console.log(JSON.stringify(proj));
 } else if (command === 'attention') {
   // 桶对齐探针：记下本次收到的 KB_FLOW_SESSION（证明 hook 继承而非合成 kimi-<sid>）
@@ -223,6 +225,17 @@ try {
   assert.match(log, /WARN.*config-drive-broken/, '投影不可用应记断链警告');
   ok('配置驱动断链留痕');
 } catch (e) { bad('policy fail log', e); }
+
+// 11b. configPresent=false 断链（成因②）：投影在手但拓扑无 injection 配置块
+//   [预期失败：当前 hook 不查 injection-policy → 不写 KB_KIMI_LOG]
+try {
+  const logPath = join(workDir, 'kimi-inject-cfgmiss.log');
+  ups('pol-cfgmiss', { FAKE_POLICY_CONFIG_MISSING: '1', KB_KIMI_LOG: logPath });
+  const log = existsSync(logPath) ? readFileSync(logPath, 'utf-8') : '';
+  assert.match(log, /WARN.*config-drive-broken/, 'configPresent=false 应有 WARN config-drive-broken');
+  assert.match(log, /无配置可驱动/, '日志区分成因②：无 injection 配置块');
+  ok('configPresent=false 断链留痕（成因②）');
+} catch (e) { bad('policy config missing log', e); }
 
 // 12. 零误报：投影正常时不写 config-drive-broken
 //   [当前通过：hook 不写 KB_KIMI_LOG。实现后须确认不误报]

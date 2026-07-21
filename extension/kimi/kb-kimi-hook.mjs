@@ -146,8 +146,9 @@ function done() { process.exit(0); }
 // ── 配置驱动投影（进程内缓存：每次 hook 触发都是全新进程，模块级变量即为一次调用缓存）─────
 
 /**
- * 载注入投影 kinds：spawn `injection-policy --adapter kimi --json` 取投影。
+ * 载入 injection-policy 投影 kinds：spawn `injection-policy --adapter kimi --json` 取投影。
  * 加载后遍历 KIMI_INJECTION_KINDS，对每个 isConfigDriveBroken 为 true 的写一行断链告警到日志（不受 DEBUG 门控）。
+ * 断链告警区分两种成因：投影不可用（kinds 缺失）与拓扑无 injection 配置块（configPresent===false）。
  * @param {string|undefined} cwd
  * @param {string} event - 触发本次加载的 hook 事件名（落 X_KB_EVENT 归因；两条路径都会加载，写死会记错事件）
  * @returns {object|null} 投影的 kinds 或 null（null → 调用方退回硬编码现状，永不破环）
@@ -155,9 +156,13 @@ function done() { process.exit(0); }
 function loadInjectionKinds(cwd, event) {
   const proj = runKbCliJson(cwd, ['injection-policy', '--adapter', 'kimi', '--json'], event);
   const kinds = (proj && proj.kinds) || null;
+  const configPresent = proj ? proj.configPresent !== false : true;
   for (const kind of KIMI_INJECTION_KINDS) {
-    if (isConfigDriveBroken('kimi', kind, kinds && kinds[kind])) {
-      writeLog(`${new Date().toISOString()} [kimi] WARN config-drive-broken kimi.${kind} — 能力矩阵声称配置驱动(⚙)，但 injection-policy 投影不可用，本次退回硬编码默认（改 .kb-topology.yaml 不会生效）。查：x-kb injection-policy --adapter kimi --json`);
+    if (isConfigDriveBroken('kimi', kind, kinds && kinds[kind], configPresent)) {
+      const cause = configPresent === false
+        ? '能力矩阵声称配置驱动(⚙)，但拓扑没有 cli.hook.injection 配置块，该格无配置可驱动，注入与硬闸按缺省全部不生效'
+        : '能力矩阵声称配置驱动(⚙)，但 injection-policy 投影不可用，本次退回硬编码默认（改 .kb-topology.yaml 不会生效）';
+      writeLog(`${new Date().toISOString()} [kimi] WARN config-drive-broken kimi.${kind} — ${cause}。查：x-kb injection-policy --adapter kimi --json`);
     }
   }
   return kinds;

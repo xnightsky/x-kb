@@ -230,6 +230,7 @@ function done() { process.exit(0); }
 /**
  * 载入 injection-policy 投影 kinds：spawn `injection-policy --adapter claude --json` 取投影。
  * 加载后遍历 CLAUDE_INJECTION_KINDS，对每个 isConfigDriveBroken 为 true 的写一行断链告警到日志（不受 DEBUG 门控）。
+ * 断链告警区分两种成因：投影不可用（kinds 缺失）与拓扑无 injection 配置块（configPresent===false）。
  * @param {string|undefined} cwd
  * @param {string|undefined} sessionId - CC 会话 id。注意：本 adapter 的 runKbCliJson 第三参是
  *   **sessionId**（→ KB_FLOW_SESSION），与 kimi adapter 的同名函数（第三参是 event）语义不同，
@@ -239,9 +240,13 @@ function done() { process.exit(0); }
 function loadInjectionKinds(cwd, sessionId) {
   const proj = runKbCliJson(cwd, ['injection-policy', '--adapter', 'claude', '--json'], sessionId);
   const kinds = (proj && proj.kinds) || null;
+  const configPresent = proj ? proj.configPresent !== false : true;
   for (const kind of CLAUDE_INJECTION_KINDS) {
-    if (isConfigDriveBroken('claude', kind, kinds && kinds[kind])) {
-      writeLog(`${new Date().toISOString()} [claude] WARN config-drive-broken claude.${kind} — 能力矩阵声称配置驱动(⚙)，但 injection-policy 投影不可用，本次退回硬编码默认（改 .kb-topology.yaml 不会生效）。查：x-kb injection-policy --adapter claude --json`);
+    if (isConfigDriveBroken('claude', kind, kinds && kinds[kind], configPresent)) {
+      const cause = configPresent === false
+        ? '能力矩阵声称配置驱动(⚙)，但拓扑没有 cli.hook.injection 配置块，该格无配置可驱动，注入与硬闸按缺省全部不生效'
+        : '能力矩阵声称配置驱动(⚙)，但 injection-policy 投影不可用，本次退回硬编码默认（改 .kb-topology.yaml 不会生效）';
+      writeLog(`${new Date().toISOString()} [claude] WARN config-drive-broken claude.${kind} — ${cause}。查：x-kb injection-policy --adapter claude --json`);
     }
   }
   return kinds;
