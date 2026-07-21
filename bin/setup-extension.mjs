@@ -197,6 +197,13 @@ export function hostSteps(host, xkbHome, targetRepo, scope = 'project', refresh 
           title: 'Codex：移除旧 plugin 强刷缓存',
           cmd: { bin: 'codex', args: ['plugin', 'remove', 'kb@x-kb'], cwd: targetRepo },
         },
+        {
+          // plugin add 依赖 marketplace 注册表解析源；refresh 时注册表可能已丢失/未登记
+          // （如只在隔离 CODEX_HOME 登记过），缺了它 add 报 plugin not found。
+          title: 'Codex：注册 extension marketplace（已存在则良性失败）',
+          cmd: { bin: 'codex', args: ['plugin', 'marketplace', 'add', ext], cwd: targetRepo },
+          allowFail: true,
+        },
         install,
       ];
     }
@@ -586,8 +593,11 @@ function resolveExecutablePath(bin, env = process.env, platform = process.platfo
   const pathEntries = /[\\/]/.test(bin)
     ? ['']
     : String(env.PATH ?? env.Path ?? '').split(isWin ? ';' : delimiter).filter(Boolean);
+  // win32 裸名排最后：npm 全局 shim 布局里无扩展名 POSIX shim 与 .cmd 兄弟同目录，
+  // 而 spawn(shell:false)/CreateProcess 无法执行无扩展名 shim（ENOENT），须优先命中
+  // .cmd/.exe 等 PATHEXT 兄弟（.cmd 由 resolveCommandLaunch 走 ComSpec 桥启动）。
   const extensions = isWin && extname(bin) === ''
-    ? ['', ...String(env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';').map((item) => item.trim()).filter(Boolean)]
+    ? [...String(env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';').map((item) => item.trim()).filter(Boolean), '']
     : [''];
 
   for (const directory of pathEntries) {

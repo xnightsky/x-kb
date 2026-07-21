@@ -249,16 +249,18 @@ test('codex 常规安装：marketplace add(allowFail) → plugin add，且不传
   assert.ok(commands.every((step) => !step.cmd.args.includes('--scope')));
 });
 
-test('codex refresh：warning → plugin remove(必须成功) → plugin add，且不传 --scope', () => {
+test('codex refresh：warning → plugin remove(必须成功) → marketplace add(allowFail) → plugin add，且不传 --scope', () => {
   const steps = hostSteps('codex', '/opt/x-kb', '/work/target', 'user', true);
   assert.deepEqual(steps[0], codexWriteWarningStep());
   const commands = steps.filter((step) => step.cmd);
   assert.deepEqual(commands.map((step) => step.cmd.args), [
     ['plugin', 'remove', 'kb@x-kb'],
+    ['plugin', 'marketplace', 'add', join('/opt/x-kb', 'extension')],
     ['plugin', 'add', 'kb@x-kb'],
   ]);
   assert.notEqual(commands[0].allowFail, true, 'Codex remove 对未知非零必须硬失败');
-  assert.notEqual(commands[1].allowFail, true);
+  assert.equal(commands[1].allowFail, true, 'marketplace 已注册时 add 是良性失败');
+  assert.notEqual(commands[2].allowFail, true);
   assert.ok(commands.every((step) => !step.cmd.args.includes('--scope')));
 });
 
@@ -556,6 +558,41 @@ test('executePlan：真实 .cmd/.bat 保真 argv/流/cwd/退出码，且不执�
         stdin: 'FAIL_STDIN',
       });
     }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('executePlan：win32 npm shim 布局（无扩展名 shim + .cmd 兄弟）优先 .cmd，不踩 spawn ENOENT', () => {
+  if (process.platform !== 'win32') return; // 仅 Windows 复现
+  const root = mkdtempSync(join(tmpdir(), 'kb exec-shim-'));
+  const cwd = join(root, 'cwd');
+  const binDir = join(root, 'bin');
+  const helperPath = join(root, 'record-args.mjs');
+  mkdirSync(cwd);
+  mkdirSync(binDir);
+  try {
+    writeFileSync(
+      helperPath,
+      [
+        "import { writeFileSync } from 'node:fs';",
+        'writeFileSync(process.env.FAKE_RECEIVED, JSON.stringify({ args: process.argv.slice(2) }));',
+        '',
+      ].join('\n'),
+    );
+    // npm 全局 shim 布局：无扩展名 POSIX shim 与 .cmd 兄弟同目录。
+    // spawn(shell:false) 无法执行无扩展名 shim（ENOENT），必须解析到 .cmd 走 ComSpec 桥。
+    writeFileSync(join(binDir, 'fake-host'), '#!/bin/sh\nexit 0\n');
+    writeFileSync(join(binDir, 'fake-host.cmd'), `@echo off\r\n"${process.execPath}" "${helperPath}" %*\r\nexit /b %ERRORLEVEL%\r\n`);
+    const receivedPath = join(root, 'received.json');
+    const ok = executePlan([{ title: 'npm shim 布局解析', cmd: {
+      bin: 'fake-host',
+      args: ['plain', 'with space'],
+      cwd,
+      env: { PATH: `${binDir};${process.env.PATH}`, FAKE_RECEIVED: receivedPath },
+    } }], { dryRun: false });
+    assert.equal(ok, true, '应解析到 .cmd 兄弟并执行成功');
+    assert.deepEqual(JSON.parse(readFileSync(receivedPath, 'utf-8')), { args: ['plain', 'with space'] });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
