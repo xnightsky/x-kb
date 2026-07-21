@@ -30,14 +30,27 @@
 
 即三格的**注入判定逻辑**已全部用真 adapter 代码坐实，只差「CC 真的调 hook 并把注入送进模型」这一层管道。
 
-## 未验证（live，需真 CC 宿主 + 授权 + token）
+## 已验证（live，真 Claude Code 2.1.206，2026-07-21）
 
-三条 `live · *` 子测已写就但**尚未在真 CC 执行**（本环境无 CC 授权/token）。correct-by-construction，依据已确认事实：`--output-format json` 的 `.result` = 最终文本、`--plugin-dir` 加载插件 hooks、`--resume` 累积 Stop、`payload.session_id` 决定 flow 桶。首跑可能撞两个未知：
+三条 `live · *` 子测**已在真 CC 各自跑绿**（授权走 `~/.claude/.credentials.json` OAuth，非 env 密钥）：
 
-1. **`--plugin-dir` 的 hook 是否需信任放行**（headless 下是否免 `/hooks` 交互信任）。
-2. **`--resume` 是否稳定复用同一 `session_id`**（nudge/flowGate 的 flow 桶对齐依赖它）。
+| live 子测 | 结果 | 证据 |
+| --- | --- | --- |
+| menu | ✅ 51s | core-fail shim → SessionStart 注入菜单 → 模型 `.result` 回显 fixture secret |
+| flowGate | ✅ 48s | 模型跑 `x-kb flow next --on gate-case` → PreToolUse deny → 事后 `attention` 仍 `gate`/未过（flow 未推进） |
+| nudge | ✅ 39s | warmup 拿 session_id → 以其播种 flow → 3 个 resume turn 停滞 → `inject.log` 出 `nudge` 行 |
 
-二者一旦成立，断言即生效；跑通前不得把 live 块当已验证证据。
+**首跑前标注的两个未知均已证成立**：
+
+1. **`--plugin-dir <extension>` 在 headless 下正常 fire hook**，无需 `/hooks` 交互信任即注入（menu 绿即证 SessionStart 管道通）。
+2. **`--resume <sid>` 稳定复用同一 `session_id`** → nudge/flowGate 的 `payload.session_id` flow 桶对齐成立。
+
+即 **P-CC 三格「在真 CC 宿主被真实触发一次」的债务闭合**：逻辑（确定性 7/7）与管道（live 3/3）双证。
+
+### live 跑出的两处修正（写死前的假设错）
+
+- **`--output-format json` 返回的是事件数组**（`system/init | assistant | rate_limit_event | result/success`），**非顶层 `{result,session_id}` 对象**——终文本/会话 id 取 `type==='result'` 事件的 `.result`/`.session_id`。`runClaudeJson` 据此修正。
+- **授权无需 `ANTHROPIC_API_KEY`**：`claude` 自行读 `~/.claude/.credentials.json`（OAuth）。prereq 放宽为「`CLAUDE_INJECTION_E2E=1` + `claude` 在 PATH」，不再硬卡 env 密钥。
 
 ## 复现命令
 

@@ -345,8 +345,8 @@ function claudeOnPath() {
 
 function inspectLivePrereq() {
   if (!process.env.CLAUDE_INJECTION_E2E) return { ready: false, reason: '未设 CLAUDE_INJECTION_E2E（未调用模型）' };
-  if (!process.env.ANTHROPIC_API_KEY) return { ready: false, reason: '缺 ANTHROPIC_API_KEY' };
   if (!claudeOnPath()) return { ready: false, reason: 'claude 不在 PATH' };
+  // 授权由 claude 自理（env 密钥 / OAuth ~/.claude/.credentials.json 均可）；不在此硬卡 ANTHROPIC_API_KEY。
   return { ready: true };
 }
 
@@ -361,14 +361,27 @@ function liveEnv(fixture, { cliOverride } = {}) {
   };
 }
 
-/** 跑一轮 claude -p --output-format json，返回 {result, sessionId}。 */
+/**
+ * 跑一轮 claude -p --output-format json，返回 {result, sessionId, ...}。
+ * v2.1.206 的 json 输出是**事件数组**（system/init … result/success），非顶层对象；
+ * 终文本/会话 id 取 type==='result' 事件的 .result / .session_id。
+ */
 function runClaudeJson(prompt, { cwd, env, resume } = {}) {
   const args = ['-p', prompt, '--output-format', 'json', '--plugin-dir', LIVE_PLUGIN_DIR];
   if (resume) args.unshift('--resume', resume);
   const r = spawnSync('claude', args, { cwd, encoding: 'utf8', env, timeout: 180_000 });
-  let json = null;
-  try { json = JSON.parse(r.stdout); } catch { /* 非 json */ }
-  return { status: r.status, stderr: r.stderr, result: json?.result ?? '', sessionId: json?.session_id ?? null };
+  let events = null;
+  try { events = JSON.parse(r.stdout); } catch { /* 非 json */ }
+  const resultEvent = Array.isArray(events) ? events.find((e) => e && e.type === 'result') : null;
+  return {
+    status: r.status,
+    stderr: r.stderr,
+    result: resultEvent?.result ?? '',
+    sessionId: resultEvent?.session_id ?? null,
+    isError: resultEvent?.is_error,
+    permissionDenials: resultEvent?.permission_denials ?? [],
+    events: events ?? [],
+  };
 }
 
 /** 以指定 session 键播种 gate flow（对齐 hook 的 payload.session_id 桶）。 */
