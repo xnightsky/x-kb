@@ -33,6 +33,7 @@ import {
   isKbEnabled,
   isTraceEnabled,
   getEnabledScenarios,
+  exampleFallbackNote,
 } from '../cli/lib/kb-topology.mjs';
 import { parse as parseYamlRaw } from 'yaml';
 import {
@@ -1254,6 +1255,52 @@ try {
   assert.ok(!errors.some((e) => e.includes('cli.trace')), errors.join('; '));
   ok('validateTopologySchema 合法 cli.trace 通过');
 } catch (e) { bad('schema cli.trace valid', e); }
+
+// ── exampleFallbackNote：无运行时拓扑、静默落回 example 模板的降级态检测（纯函数） ──
+// 与注入路径的 classifyInjectionLoad/configDriveBrokenNote 同族——让「静默落回」变可观测。
+
+// F1. 外部消费仓（hostRoot ≠ kbRoot）落回自带 example 模板 → 出准确 WARN
+try {
+  const note = exampleFallbackNote({
+    activePath: '/some/consumer/.kb-topology.example.yaml',
+    hostRoot: '/some/consumer',
+    kbRoot: '/opt/x-kb',
+  });
+  assert.ok(note, '外部仓 example 回退应出 WARN');
+  assert.match(note, /无运行时 \.kb-topology\.yaml/, 'WARN 点明缺运行时拓扑');
+  assert.match(note, /\/some\/consumer/, 'WARN 含具体 cwd 路径');
+  ok('exampleFallbackNote 外部仓 example 回退出准确 WARN');
+} catch (e) { bad('exampleFallbackNote foreign', e); }
+
+// F2. x-kb 自身仓落回自带 example（hostRoot === kbRoot）→ 不告警（正常 dev 态）
+try {
+  const note = exampleFallbackNote({
+    activePath: '/opt/x-kb/.kb-topology.example.yaml',
+    hostRoot: '/opt/x-kb',
+    kbRoot: '/opt/x-kb',
+  });
+  assert.equal(note, null, 'x-kb 自身仓落回自带 example 不应告警');
+  ok('exampleFallbackNote x-kb 自身仓 example 回退不告警');
+} catch (e) { bad('exampleFallbackNote self-repo', e); }
+
+// F3. 生效的是运行时/override 拓扑（非 example 回退）→ 不告警
+try {
+  const note = exampleFallbackNote({
+    activePath: '/some/consumer/.kb-topology.yaml',
+    hostRoot: '/some/consumer',
+    kbRoot: '/opt/x-kb',
+  });
+  assert.equal(note, null, '运行时拓扑生效时不应告警');
+  ok('exampleFallbackNote 运行时拓扑生效不告警');
+} catch (e) { bad('exampleFallbackNote runtime', e); }
+
+// F4. 缺参防御 → 返回 null，绝不抛错
+try {
+  assert.equal(exampleFallbackNote(), null);
+  assert.equal(exampleFallbackNote({ activePath: '/x/.kb-topology.example.yaml' }), null);
+  assert.equal(exampleFallbackNote({ hostRoot: '/x' }), null);
+  ok('exampleFallbackNote 缺参返回 null 不炸');
+} catch (e) { bad('exampleFallbackNote guard', e); }
 
 console.log(`\ntopology test: ${pass} ok, ${fail} failed`);
 process.exit(fail > 0 ? 1 : 0);

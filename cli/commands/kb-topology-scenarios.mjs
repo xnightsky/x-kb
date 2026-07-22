@@ -9,12 +9,26 @@
 
 import { resolve, dirname, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadTopology, getRouterId, isKbEnabled, getEnabledScenarios } from '../lib/kb-topology.mjs';
+import { loadTopology, resolveTopologyPath, exampleFallbackNote, getRouterId, isKbEnabled, getEnabledScenarios } from '../lib/kb-topology.mjs';
+import { findRepoRoot } from '../lib/kb-paths.mjs';
 import { resolveChainTemplate } from '../domain/kb-topology-resolve.mjs';
 import { wrapTag } from '../lib/kb-format.mjs';
 import { traceRecall } from '../lib/kb-trace.mjs';
 
 const KB_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+
+/**
+ * 无运行时拓扑、静默落回 example 模板时向 **stderr** 留一行准确 WARN（保 stdout/JSON 纯净）。
+ * 仅在**未显式传 topologyPath**（走回退链解析）时判定：显式路径是调用方/测试的选择，非静默落回。
+ * 让「给未接入的仓喂 x-kb 自家场景/知识」这条静默降级变可观测——与注入路径的断链 WARN 同族。
+ * @param {{ topologyPath?: string }} opts @param {string} activePath - 当前生效拓扑绝对路径
+ * @returns {void}
+ */
+function emitExampleFallbackWarn(opts, activePath) {
+  if (opts.topologyPath) return;
+  const note = exampleFallbackNote({ activePath, hostRoot: findRepoRoot(), kbRoot: KB_ROOT });
+  if (note) console.error(note);
+}
 
 /** 非短路型路由场景过滤：菜单/详情只关心可路由场景，短路型走 L0 短路面另计。
  * 先经 getEnabledScenarios 剔除 per-scenario enable:false 的场景。
@@ -33,7 +47,8 @@ function getRoutedScenarios(topology) {
 export function runScenariosCli(args, opts = {}) {
   const format = opts.format ?? (opts.wantJson ? 'json' : 'raw');
   const wantJson = format === 'json';
-  const loaded = loadTopology(opts.topologyPath);
+  const activePath = opts.topologyPath ?? resolveTopologyPath();
+  const loaded = loadTopology(activePath);
   if (!loaded.ok || !loaded.data) {
     if (wantJson) {
       console.log(JSON.stringify({ ok: false, errors: loaded.errors }, null, 2));
@@ -42,6 +57,9 @@ export function runScenariosCli(args, opts = {}) {
     }
     return 1;
   }
+
+  // 降级可观测：无运行时拓扑、静默落回 example（外部消费仓）时留 stderr WARN，stdout 菜单不受污染。
+  emitExampleFallbackWarn(opts, activePath);
 
   // 总闸：cli.enable:false 时零场景召回（human 无输出；json 打印空数组）。
   if (!isKbEnabled(loaded.data)) {
@@ -80,7 +98,8 @@ export function runScenarioCli(args, opts = {}) {
   const format = opts.format ?? (opts.wantJson ? 'json' : 'raw');
   const wantJson = format === 'json';
   const wantPrint = args.includes('--print');
-  const loaded = loadTopology(opts.topologyPath);
+  const activePath = opts.topologyPath ?? resolveTopologyPath();
+  const loaded = loadTopology(activePath);
   if (!loaded.ok || !loaded.data) {
     if (wantJson) {
       console.log(JSON.stringify({ ok: false, errors: loaded.errors }, null, 2));
@@ -91,6 +110,9 @@ export function runScenarioCli(args, opts = {}) {
   }
 
   const topology = loaded.data;
+
+  // 降级可观测：无运行时拓扑、静默落回 example（外部消费仓）时留 stderr WARN，stdout/JSON 不受污染。
+  emitExampleFallbackWarn(opts, activePath);
 
   // 总闸：cli.enable:false 时单场景定位不可用。
   if (!isKbEnabled(topology)) {

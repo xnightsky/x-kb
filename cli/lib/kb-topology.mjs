@@ -61,6 +61,9 @@ export function getVirtualNodes(topology) {
 /** 运行时拓扑实体文件名（config 目录内的固定入口；未来可在同目录追加更多配置文件）。 */
 export const TOPOLOGY_FILENAME = '.kb-topology.yaml';
 
+/** 提交模板文件名（消费方 copy 为 TOPOLOGY_FILENAME 后扩展；也是无运行时实体时的最后回退）。 */
+export const EXAMPLE_TOPOLOGY_FILENAME = '.kb-topology.example.yaml';
+
 /**
  * 调用方上下文覆盖：env `X_KB_DIR` 指定运行时配置**目录**（相对路径按宿主根解析），
  * 拓扑实体取该目录下的 `.kb-topology.yaml`。返回覆盖的绝对文件路径；未设置返回 null。
@@ -81,7 +84,7 @@ export function envTopologyOverride(root = repoRoot) {
 export const topologyPath = envTopologyOverride() ?? resolve(repoRoot, TOPOLOGY_FILENAME);
 
 /** `.kb-topology.example.yaml`（提交模板，消费方可 copy 为 topologyPath 后扩展） */
-export const exampleTopologyPath = resolve(repoRoot, '.kb-topology.example.yaml');
+export const exampleTopologyPath = resolve(repoRoot, EXAMPLE_TOPOLOGY_FILENAME);
 
 /** `.kb-topology.base.yaml`（基础生产真相源，被 example 与运行时实体通过 extends 继承） */
 export const baseTopologyPath = resolve(repoRoot, '.kb-topology.base.yaml');
@@ -420,7 +423,35 @@ export function resolveTopologyPath(start = process.cwd(), opts = {}) {
   if (override && (runtimeOnly || existsSync(override))) return override;
   const livePath = join(root, TOPOLOGY_FILENAME);
   if (runtimeOnly || existsSync(livePath)) return livePath;
-  return join(root, '.kb-topology.example.yaml');
+  return join(root, EXAMPLE_TOPOLOGY_FILENAME);
+}
+
+/**
+ * 「无运行时拓扑、静默落回 example 模板」降级态检测 → 准确 WARN 文案（纯函数、零 I/O）。
+ *
+ * 为什么需要它：消费仓有 `.git` + `.kb-topology.example.yaml`（extends x-kb base）但无运行时
+ * `.kb-topology.yaml` 时，`resolveTopologyPath()` 静默落回 example，`scenario`/`scenarios` 照样
+ * exit 0 吐 x-kb 自家 base 场景、`resolved_path` 直指 x-kb 安装根——消费方以为在用本仓拓扑，实则
+ * 召回的是 x-kb 自己的场景/知识，且零告警（比注入路径的断链更隐蔽：那个至少留 WARN）。本谓词把
+ * 这条静默落回变成可判定事实，供 scenario/scenarios CLI 向 stderr 留一行准确 WARN（保 stdout 纯净）。
+ * 与注入路径的 {@link classifyInjectionLoad}/`configDriveBrokenNote` 同族——「让静默变可观测」。
+ *
+ * 仅当 activePath 正是宿主根的 example 回退、且宿主根 ≠ x-kb 安装根（真外部消费仓）时告警：
+ * x-kb 自身仓落回自带 example 是正常 dev 态（base 场景就是它自己的），不告警。
+ *
+ * @param {{activePath?:string, hostRoot?:string, kbRoot?:string}} [p]
+ * @param {string} [p.activePath] - 当前生效拓扑文件绝对路径（resolveTopologyPath 的返回值）。
+ * @param {string} [p.hostRoot] - 宿主仓根（findRepoRoot(cwd)）。
+ * @param {string} [p.kbRoot] - x-kb 安装根（判定「是否外部消费仓」）。
+ * @returns {string|null} 降级态 → WARN 文案；非降级态或缺参 → null（绝不抛错）。
+ */
+export function exampleFallbackNote({ activePath, hostRoot, kbRoot } = {}) {
+  if (!activePath || !hostRoot) return null;
+  // 生效拓扑不是「宿主根的 example 回退」→ 走的是运行时/override 实体，非降级。
+  if (resolve(activePath) !== resolve(hostRoot, EXAMPLE_TOPOLOGY_FILENAME)) return null;
+  // x-kb 自身仓落回自带 example：base 场景即它自己的知识，正常 dev 态，不告警。
+  if (kbRoot && resolve(hostRoot) === resolve(kbRoot)) return null;
+  return `⚠ [x-kb] 此 cwd（${hostRoot}）无运行时 ${TOPOLOGY_FILENAME}，正静默落回 x-kb 自带模板 ${EXAMPLE_TOPOLOGY_FILENAME}（extends x-kb base）——本次召回的是 x-kb 自己的场景/知识，非本仓拓扑。若本仓已接入 x-kb，请在此建 ${TOPOLOGY_FILENAME}；若本仓未接入 x-kb，请忽略本次召回结果`;
 }
 
 /**
