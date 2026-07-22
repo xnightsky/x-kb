@@ -66,6 +66,7 @@ if (command === 'scenarios') {
     },
   };
   if (process.env.FAKE_POLICY_FAIL === '1') process.exit(1);
+  if (process.env.FAKE_POLICY_NO_TOPOLOGY === '1') { console.log(JSON.stringify({ ok: false, errors: ['拓扑文件不存在: /nowhere/.kb-topology.example.yaml'] })); process.exit(1); }
   if (process.env.FAKE_POLICY_BOOTSTRAP_OFF === '1') proj.kinds.bootstrap.mode = 'off';
   if (process.env.FAKE_POLICY_MENU_OFF === '1') proj.kinds.menu.mode = 'off';
   if (process.env.FAKE_POLICY_GATE_OFF === '1') proj.kinds.flowGate.mode = 'off';
@@ -267,6 +268,18 @@ try {
   assert.match(log, /无配置可驱动/, '日志区分成因②：无 injection 配置块');
   ok('configPresent=false 断链留痕（成因②）');
 } catch (e) { bad('policy config missing log', e); }
+
+// 11c. 无拓扑 cwd 断链（第三成因桶）：CLI 跑通但报「拓扑文件不存在」(exit≠0)
+//   → 准确文案「未接入 x-kb 拓扑」，不得再叫人「改 .kb-topology.yaml」（该文件不存在）。
+try {
+  const logPath = join(workDir, 'kimi-inject-notopo.log');
+  ups('pol-notopo', { FAKE_POLICY_NO_TOPOLOGY: '1', KB_KIMI_LOG: logPath });
+  const log = existsSync(logPath) ? readFileSync(logPath, 'utf-8') : '';
+  assert.match(log, /WARN.*config-drive-broken/, '无拓扑应记断链警告');
+  assert.match(log, /未接入 x-kb 拓扑/, '无拓扑成因用准确文案「未接入 x-kb 拓扑」');
+  assert.doesNotMatch(log, /改 .*\.kb-topology\.yaml/, '无拓扑不得再叫人「改 .kb-topology.yaml」');
+  ok('无拓扑 cwd 断链留痕（第三成因桶）');
+} catch (e) { bad('policy no-topology log', e); }
 
 // 12. 零误报：投影正常时不写 config-drive-broken
 //   [当前通过：hook 不写 KB_KIMI_LOG。实现后须确认不误报]

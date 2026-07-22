@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* injection-consume.test.mjs — 投影 staleness → reducer 输入的纯映射单测 */
 import assert from 'node:assert/strict';
-import { stalenessReducerConfig, stalenessVolume, isConfigDriveBroken } from '../extension/core/kb-injection-consume.mjs';
+import { stalenessReducerConfig, stalenessVolume, isConfigDriveBroken, classifyInjectionLoad, configDriveBrokenNote } from '../extension/core/kb-injection-consume.mjs';
 
 let pass = 0, fail = 0;
 const ok = (n) => { pass++; console.log(`OK   ${n}`); };
@@ -67,6 +67,48 @@ try {
   assert.equal(isConfigDriveBroken('nosuchhost', 'staleness', null), false, '向后兼容：未知 host → 不误报');
   ok('isConfigDriveBroken：不传第4参向后兼容');
 } catch (e) { bad('isConfigDriveBroken 向后兼容', e); }
+
+// 8. classifyInjectionLoad：把 injection-policy 加载原始信号分成断链成因桶
+//    （区分「无拓扑 cwd」与「真 CLI 失败」——210-WARN 首抓暴露的标签缺陷根因）
+try {
+  // spawn 抛错（ENOENT/超时）→ CLI 真不可达
+  assert.equal(classifyInjectionLoad({ spawnThrew: true }), 'cli-unreachable', 'spawn 抛错 → cli-unreachable');
+  // exit≠0 但 body 是 {ok:false, 拓扑文件不存在} → 此 cwd 未接入 x-kb
+  assert.equal(classifyInjectionLoad({ status: 1, parsed: { ok: false, errors: ['拓扑文件不存在: /x/.kb-topology.example.yaml'] } }), 'no-topology', '拓扑文件不存在 → no-topology');
+  // exit≠0 且 body 是其它 ok:false（schema 校验失败等）→ CLI 执行报错（非拓扑缺失）
+  assert.equal(classifyInjectionLoad({ status: 1, parsed: { ok: false, errors: ['schema 校验失败: cli.hook 非法'] } }), 'cli-error', '其它 ok:false → cli-error');
+  // exit≠0 且无可解析 body → CLI 真不可达（与 spawn 抛错同桶）
+  assert.equal(classifyInjectionLoad({ status: 1, parsed: null }), 'cli-unreachable', 'exit≠0 无 body → cli-unreachable');
+  // exit0 + 有投影 + configPresent=false → 有拓扑但无 injection 块（②）
+  assert.equal(classifyInjectionLoad({ status: 0, parsed: { kinds: { staleness: { mode: 'off' } }, configPresent: false } }), 'no-injection-block', 'configPresent=false → no-injection-block');
+  // exit0 + 有投影 + configPresent 缺省(视为存在) → 正常
+  assert.equal(classifyInjectionLoad({ status: 0, parsed: { kinds: { staleness: { mode: 'emit' } } } }), 'ok', 'configPresent 缺省 → ok');
+  assert.equal(classifyInjectionLoad({ status: 0, parsed: { kinds: {}, configPresent: true } }), 'ok', 'configPresent=true → ok');
+  ok('classifyInjectionLoad：五桶分类真值表');
+} catch (e) { bad('classifyInjectionLoad', e); }
+
+// 9. configDriveBrokenNote：成因 → 准确文案 + 是否投影级（决定 ×5 塌成 ×1）
+try {
+  assert.equal(configDriveBrokenNote('ok'), null, 'ok → 无告警');
+  const noTopo = configDriveBrokenNote('no-topology');
+  assert.equal(noTopo.projectionLevel, true, 'no-topology 是投影级失败 → 塌成一行');
+  assert.match(noTopo.message, /未接入 x-kb 拓扑/, 'no-topology 文案点明「未接入 x-kb 拓扑」');
+  assert.doesNotMatch(noTopo.message, /改 .*\.kb-topology\.yaml/, 'no-topology 文案不得再叫人「改 .kb-topology.yaml」（无此文件）');
+  const unreach = configDriveBrokenNote('cli-unreachable');
+  assert.equal(unreach.projectionLevel, true, 'cli-unreachable 是投影级失败');
+  assert.match(unreach.message, /不可达|无法执行/, 'cli-unreachable 文案点明 CLI 不可达');
+  const cliErr = configDriveBrokenNote('cli-error');
+  assert.equal(cliErr.projectionLevel, true, 'cli-error 是投影级失败');
+  assert.match(cliErr.message, /报错/, 'cli-error 文案点明执行报错');
+  const noBlock = configDriveBrokenNote('no-injection-block');
+  assert.equal(noBlock.projectionLevel, false, 'no-injection-block 按格报（非投影级）');
+  assert.match(noBlock.message, /cli\.hook\.injection 配置块/, 'no-injection-block 文案点明缺 injection 配置块');
+  // projection-partial：投影已加载但缺某格（adapter 按格兜底用；非 classifyInjectionLoad 产出）
+  const partial = configDriveBrokenNote('projection-partial');
+  assert.equal(partial.projectionLevel, false, 'projection-partial 按格报');
+  assert.match(partial.message, /投影已加载/, 'projection-partial 文案点明投影已加载但缺该格');
+  ok('configDriveBrokenNote：成因→文案+投影级');
+} catch (e) { bad('configDriveBrokenNote', e); }
 
 console.log(`\ninjection-consume test: ${pass} ok, ${fail} failed`);
 process.exit(fail > 0 ? 1 : 0);

@@ -271,6 +271,26 @@ try {
   ok('配置驱动断链 → 无条件留痕（不被 KB_DEBT_DEBUG 门控）');
 } catch (e) { bad('config-drive-broken 告警', e); }
 
+// 10b. 无拓扑 cwd 断链：CLI 跑通但报「拓扑文件不存在」(exit≠0) → 准确文案，不得再叫人「改 .kb-topology.yaml」。
+//      走原始信号 stub seam KB_INJECTION_PROBE_JSON（喂 exit-1 body，parsed-stub 表达不了 exit 码）。
+try {
+  const logPath = process.env.KB_DEBT_LOG;
+  rmSync(logPath, { force: true });
+  const entries = [];
+  const { pi, ctx, handlers } = makePi(entries);
+  process.env.KB_INJECTION_PROBE_JSON = JSON.stringify({ status: 1, parsed: { ok: false, errors: ['拓扑文件不存在: /somewhere/.kb-topology.example.yaml'] } });
+  kbRoutingHook(pi);
+  handlers.session_start({ type: 'session_start', reason: 'startup' }, ctx);
+  handlers.agent_end(agentEnd([userMsg('hi'), asstText('done')]), ctx);
+  delete process.env.KB_INJECTION_PROBE_JSON;
+  assert.equal(existsSync(logPath), true, '无拓扑断链时必须写日志');
+  const log = readFileSync(logPath, 'utf-8');
+  assert.match(log, /config-drive-broken/, '日志含机器可 grep 的断链标记');
+  assert.match(log, /未接入 x-kb 拓扑/, '无拓扑成因用准确文案「未接入 x-kb 拓扑」');
+  assert.doesNotMatch(log, /改 .*\.kb-topology\.yaml/, '无拓扑不得再叫人「改 .kb-topology.yaml」（该文件不存在）');
+  ok('无拓扑 cwd 断链 → 准确文案（第三成因桶）');
+} catch (e) { delete process.env.KB_INJECTION_PROBE_JSON; bad('no-topology 断链文案', e); }
+
 // 11. 投影正常时不得误报（避免告警疲劳把真信号淹掉）
 try {
   const logPath = process.env.KB_DEBT_LOG;
