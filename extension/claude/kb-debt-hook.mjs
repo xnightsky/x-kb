@@ -67,7 +67,7 @@ import {
   isFlowNextCommand,
 } from './kb-hook-events.mjs';
 import { wrapTag } from '../core/kb-tag.mjs';
-import { isConfigDriveBroken, stalenessReducerConfig, stalenessVolume, nudgeConfig } from '../core/kb-injection-consume.mjs';
+import { isConfigDriveBroken, stalenessReducerConfig, stalenessVolume, nudgeConfig, classifyInjectionLoad, configDriveBrokenNote } from '../core/kb-injection-consume.mjs';
 
 const DEBUG = !!process.env.KB_DEBT_DEBUG;     // 置任意值 → 把内部决策/异常打到 stderr（不影响 stdout 注入契约）
 const STATE_TTL_MS = 24 * 60 * 60 * 1000;      // 24h 未改动即惰性淘汰（仿 kb-flow）
@@ -238,18 +238,56 @@ function done() { process.exit(0); }
  * @returns {object|null} 投影的 kinds 或 null（null → 调用方退回硬编码现状，永不破环）
  */
 function loadInjectionKinds(cwd, sessionId) {
-  const proj = runKbCliJson(cwd, ['injection-policy', '--adapter', 'claude', '--json'], sessionId);
-  const kinds = (proj && proj.kinds) || null;
-  const configPresent = proj ? proj.configPresent !== false : true;
+  const probe = loadInjectionProbe(cwd, ['injection-policy', '--adapter', 'claude', '--json'], sessionId);
+  const loadKind = classifyInjectionLoad(probe);
+  const kinds = (probe.parsed && probe.parsed.kinds) || null;
+  const configPresent = probe.parsed ? probe.parsed.configPresent !== false : true;
+  const note = configDriveBrokenNote(loadKind);  // null when 'ok'
   for (const kind of CLAUDE_INJECTION_KINDS) {
     if (isConfigDriveBroken('claude', kind, kinds && kinds[kind], configPresent)) {
-      const cause = configPresent === false
-        ? '能力矩阵声称配置驱动(⚙)，但拓扑没有 cli.hook.injection 配置块，该格无配置可驱动，注入与硬闸按缺省全部不生效'
-        : '能力矩阵声称配置驱动(⚙)，但 injection-policy 投影不可用，本次退回硬编码默认（改 .kb-topology.yaml 不会生效）';
-      writeLog(`${new Date().toISOString()} [claude] WARN config-drive-broken claude.${kind} — ${cause}。查：x-kb injection-policy --adapter claude --json`);
+      const message = note ? note.message : configDriveBrokenNote('projection-partial').message;
+      writeLog(`${new Date().toISOString()} [claude] WARN config-drive-broken claude.${kind} — ${message}。查：x-kb injection-policy --adapter claude --json`);
     }
   }
   return kinds;
+}
+
+/**
+ * 载入 injection-policy 的**原始信号**（供 classifyInjectionLoad 分成因桶）。
+ * 与 runKbCliJson 不同：exit≠0 时**保留** stdout body（CLI 的 `{ok:false, errors}` 就在里面），
+ * 才能把「此 cwd 无拓扑」（CLI 报「拓扑文件不存在」exit 1）与「CLI 真不可达」分开——否则二者
+ * 都塌成 proj===null、只能报「投影不可用·改 .kb-topology.yaml」（该文件根本不存在，误导）。
+ * CLI 解析与 runKbCliJson 同源（KB_CLI_PATH 覆盖 → 本仓 candidates → 全局 x-kb）。
+ * @param {string|undefined} cwd
+ * @param {string[]} args
+ * @param {string|undefined} sessionId
+ * @returns {{spawnThrew?:boolean, status?:number|null, parsed:object|null}}
+ */
+function loadInjectionProbe(cwd, args, sessionId) {
+  try {
+    const base = cwd || process.cwd();
+    const env = hookSpawnEnv(sessionId);
+    const override = process.env.KB_CLI_PATH;
+    let result;
+    if (override) {
+      if (!existsSync(override)) return { spawnThrew: true, status: null, parsed: null };
+      result = spawnSync(process.execPath, [override, ...args], { cwd: base, encoding: 'utf-8', timeout: 8000, env });
+    } else {
+      const candidates = [
+        resolve(base, 'cli', 'kb-cli.mjs'),
+        resolve(base, 'skills-def', 'kb', 'cli', 'kb-cli.mjs'),
+      ];
+      const localCli = candidates.find((candidate) => existsSync(candidate));
+      result = localCli
+        ? spawnSync(process.execPath, [localCli, ...args], { cwd: base, encoding: 'utf-8', timeout: 8000, env })
+        : spawnSync('x-kb', args, { cwd: base, encoding: 'utf-8', timeout: 8000, env, shell: process.platform === 'win32' });
+    }
+    let parsed = null;
+    try { parsed = result.stdout && result.stdout.trim() ? JSON.parse(result.stdout) : null; } catch { parsed = null; }
+    return { spawnThrew: false, status: result.status, parsed };
+  } catch {
+    return { spawnThrew: true, status: null, parsed: null };
+  }
 }
 
 /**

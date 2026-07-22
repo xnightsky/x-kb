@@ -81,3 +81,71 @@ export function isConfigDriveBroken(host, kind, policy, configPresent = true) {
   }
   return false;
 }
+
+/**
+ * 把 `injection-policy --adapter <host> --json` 的一次加载**原始信号**分成断链成因桶。
+ *
+ * 为什么需要它：加载失败时 `runKbCliJson`/`fetchKbJson` 一律在 `status !== 0` 返 null，
+ * 于是「此 cwd 根本没接入 x-kb 拓扑」（CLI 跑通但报「拓扑文件不存在」exit 1）与
+ * 「CLI 真不可达/超时」在守卫层**塌成同一个 `proj===null`**，只能报断链①、且文案叫人
+ * 「改 .kb-topology.yaml」——但那个文件根本不存在。本函数吃保留下来的 exit-1 body，
+ * 把两者分开（210-WARN 首抓暴露的标签缺陷根因；见 TODO）。
+ *
+ * @param {object} raw - 加载原始信号。
+ * @param {boolean} [raw.spawnThrew] - spawnSync 抛错（ENOENT/超时等）→ CLI 真不可达。
+ * @param {number} [raw.status] - 子进程退出码。
+ * @param {object|null} [raw.parsed] - stdout 解析出的 JSON（**含 exit≠0 时的 `{ok:false}` body**），无则 null。
+ * @returns {'ok'|'no-topology'|'cli-error'|'cli-unreachable'|'no-injection-block'}
+ *   - `cli-unreachable`：spawn 抛错，或 exit≠0 且无可解析 body（CLI 真跑不起来）；
+ *   - `no-topology`：exit≠0 且 body 为 `{ok:false}` 且错误含「拓扑文件不存在」（此 cwd 未接入 x-kb）；
+ *   - `cli-error`：exit≠0 且 body 为其它 `{ok:false}`（schema 校验失败等，CLI 跑通但报错）；
+ *   - `no-injection-block`：exit0 且投影有效但 `configPresent===false`（有拓扑、无 injection 块）；
+ *   - `ok`：exit0 且投影有效、`configPresent` 非 false（正常配置驱动）。
+ */
+export function classifyInjectionLoad({ spawnThrew, status, parsed } = {}) {
+  if (spawnThrew) return 'cli-unreachable';
+  if (parsed && parsed.ok === false) {
+    const errs = (parsed.errors || []).join(' ');
+    return /拓扑文件不存在/.test(errs) ? 'no-topology' : 'cli-error';
+  }
+  if (status !== 0 || !parsed) return 'cli-unreachable';
+  return parsed.configPresent === false ? 'no-injection-block' : 'ok';
+}
+
+/**
+ * 成因桶 → 断链告警文案 + 是否投影级（供各 adapter 生成准确 WARN，替代三宿主各自硬编码的文案）。
+ *
+ * `projectionLevel: true` 表示整份投影加载失败（非某一格的事）——adapter 应**塌成一行** WARN，
+ * 而非按 ⚙ 每格各刷一行（210-WARN 里同一次触发 ×5 的噪声来源）。
+ * `no-injection-block` 是唯一按格报的成因（列出各 ⚙ 格分别丢了配置，信息量在于枚举）。
+ *
+ * @param {string} loadKind - {@link classifyInjectionLoad} 的返回值。
+ * @returns {{ message: string, projectionLevel: boolean }|null} `ok` → null（无告警）。
+ */
+export function configDriveBrokenNote(loadKind) {
+  return CONFIG_DRIVE_NOTES[loadKind] || null;
+}
+
+const CONFIG_DRIVE_NOTES = {
+  'no-topology': {
+    projectionLevel: true,
+    message: '能力矩阵声称配置驱动(⚙)，但此 cwd 未接入 x-kb 拓扑（injection-policy 报「拓扑文件不存在」）——注入与硬闸在此目录全部不生效。若非预期，检查是否在未接入 x-kb 的目录启用了扩展',
+  },
+  'cli-unreachable': {
+    projectionLevel: true,
+    message: '能力矩阵声称配置驱动(⚙)，但 injection-policy 无法执行（CLI 不可达或超时），本次退回硬编码默认',
+  },
+  'cli-error': {
+    projectionLevel: true,
+    message: '能力矩阵声称配置驱动(⚙)，但 injection-policy 执行报错（非拓扑缺失），本次退回硬编码默认',
+  },
+  'no-injection-block': {
+    projectionLevel: false,
+    message: '能力矩阵声称配置驱动(⚙)，但拓扑没有 cli.hook.injection 配置块，该格无配置可驱动，注入与硬闸按缺省全部不生效',
+  },
+  // 投影已加载成功，但独缺该 ⚙ 格的策略（正常投影总是全给；缺格多为 fixture/投影不完整）——按格兜底。
+  'projection-partial': {
+    projectionLevel: false,
+    message: '能力矩阵声称配置驱动(⚙)，但投影已加载却缺该格策略（投影不完整），本次退回硬编码默认',
+  },
+};

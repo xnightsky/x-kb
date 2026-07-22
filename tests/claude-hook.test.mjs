@@ -78,6 +78,7 @@ if (command === 'scenarios') {
     },
   };
   if (process.env.FAKE_POLICY_FAIL === '1') process.exit(1);
+  if (process.env.FAKE_POLICY_NO_TOPOLOGY === '1') { console.log(JSON.stringify({ ok: false, errors: ['拓扑文件不存在: /nowhere/.kb-topology.example.yaml'] })); process.exit(1); }
   if (process.env.FAKE_POLICY_BOOTSTRAP_OFF === '1') proj.kinds.bootstrap.mode = 'off';
   if (process.env.FAKE_POLICY_MENU_OFF === '1') proj.kinds.menu.mode = 'off';
   if (process.env.FAKE_POLICY_FLOWGATE_OFF === '1') proj.kinds.flowGate.mode = 'off';
@@ -217,6 +218,21 @@ try {
   assert.match(log, /无配置可驱动/, '日志区分成因②：无 injection 配置块');
   ok('configPresent=false 断链留痕（成因②）');
 } catch (e) { bad('4b configPresent false broken', e); }
+
+// ══════════════════════════════════════════════════════════════════
+//  行为 4c：无拓扑 cwd 断链（第三成因桶）
+//  CLI 跑通但报「拓扑文件不存在」(exit≠0) → 准确文案「未接入 x-kb 拓扑」，
+//  不得再叫人「改 .kb-topology.yaml」（该文件根本不存在）。210-WARN 首抓的真实成因。
+// ══════════════════════════════════════════════════════════════════
+try {
+  const ntLog = join(workDir, 'claude-inject-notopo.log');
+  sessionStart({ FAKE_POLICY_NO_TOPOLOGY: '1', KB_DEBT_LOG: ntLog, KB_DEBT_DEBUG: '' });
+  const log = existsSync(ntLog) ? readFileSync(ntLog, 'utf-8') : '';
+  assert.match(log, /WARN.*config-drive-broken/, '无拓扑应有 WARN config-drive-broken');
+  assert.match(log, /未接入 x-kb 拓扑/, '无拓扑成因用准确文案「未接入 x-kb 拓扑」');
+  assert.doesNotMatch(log, /改 .*\.kb-topology\.yaml/, '无拓扑不得再叫人「改 .kb-topology.yaml」（该文件不存在）');
+  ok('无拓扑 cwd 断链留痕（第三成因桶）');
+} catch (e) { bad('4c no-topology broken', e); }
 
 // ══════════════════════════════════════════════════════════════════
 //  行为 5：零误报

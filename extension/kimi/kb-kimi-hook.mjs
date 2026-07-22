@@ -80,7 +80,7 @@ import { resolve, dirname, basename } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { buildBootstrapMessage, buildPreToolDecision, isFlowNextCommand, buildStalenessMessage, buildNudgeMessage, buildStopDecision } from './kb-kimi-events.mjs';
 import { evaluateKbDebt, evaluateFlowStall } from '../core/kb-debt-core.mjs';
-import { isConfigDriveBroken, stalenessReducerConfig, stalenessVolume, nudgeConfig } from '../core/kb-injection-consume.mjs';
+import { isConfigDriveBroken, stalenessReducerConfig, stalenessVolume, nudgeConfig, classifyInjectionLoad, configDriveBrokenNote } from '../core/kb-injection-consume.mjs';
 
 const DEBUG = !!process.env.KB_KIMI_DEBUG;
 
@@ -230,18 +230,53 @@ function done() { process.exit(0); }
  * @returns {object|null} 投影的 kinds 或 null（null → 调用方退回硬编码现状，永不破环）
  */
 function loadInjectionKinds(cwd, event) {
-  const proj = runKbCliJson(cwd, ['injection-policy', '--adapter', 'kimi', '--json'], event);
-  const kinds = (proj && proj.kinds) || null;
-  const configPresent = proj ? proj.configPresent !== false : true;
+  const probe = loadInjectionProbe(cwd, ['injection-policy', '--adapter', 'kimi', '--json'], event);
+  const loadKind = classifyInjectionLoad(probe);
+  const kinds = (probe.parsed && probe.parsed.kinds) || null;
+  const configPresent = probe.parsed ? probe.parsed.configPresent !== false : true;
+  const note = configDriveBrokenNote(loadKind);  // null when 'ok'
   for (const kind of KIMI_INJECTION_KINDS) {
     if (isConfigDriveBroken('kimi', kind, kinds && kinds[kind], configPresent)) {
-      const cause = configPresent === false
-        ? '能力矩阵声称配置驱动(⚙)，但拓扑没有 cli.hook.injection 配置块，该格无配置可驱动，注入与硬闸按缺省全部不生效'
-        : '能力矩阵声称配置驱动(⚙)，但 injection-policy 投影不可用，本次退回硬编码默认（改 .kb-topology.yaml 不会生效）';
-      writeLog(`${new Date().toISOString()} [kimi] WARN config-drive-broken kimi.${kind} — ${cause}。查：x-kb injection-policy --adapter kimi --json`);
+      const message = note ? note.message : configDriveBrokenNote('projection-partial').message;
+      writeLog(`${new Date().toISOString()} [kimi] WARN config-drive-broken kimi.${kind} — ${message}。查：x-kb injection-policy --adapter kimi --json`);
     }
   }
   return kinds;
+}
+
+/**
+ * 载入 injection-policy 的**原始信号**（供 classifyInjectionLoad 分成因桶）。
+ * 与 runKbCliJson 不同：exit≠0 时**保留** stdout body（CLI 的 `{ok:false, errors}` 就在里面），
+ * 才能把「此 cwd 无拓扑」（CLI 报「拓扑文件不存在」exit 1）与「CLI 真不可达」分开——否则二者
+ * 都塌成 proj===null、只能报「投影不可用·改 .kb-topology.yaml」（该文件根本不存在，误导）。
+ * CLI 解析与 runKbCliJson 同源（KB_CLI_PATH 覆盖 → 会话项目目录 candidates → 全局 x-kb）。
+ * @param {string|undefined} cwd
+ * @param {string[]} args
+ * @param {string} event - 本次 hook 事件名（落 X_KB_EVENT 归因）。
+ * @returns {{spawnThrew?:boolean, status?:number|null, parsed:object|null}}
+ */
+function loadInjectionProbe(cwd, args, event) {
+  try {
+    const base = cwd || process.cwd();
+    const env = { ...process.env, X_KB_SOURCE: 'hook', X_KB_EVENT: event || '' };
+    const override = process.env.KB_CLI_PATH;
+    let r;
+    if (override) {
+      if (!existsSync(override)) return { spawnThrew: true, status: null, parsed: null };
+      r = spawnSync(process.execPath, [override, ...args], { cwd: base, encoding: 'utf-8', timeout: 8000, env });
+    } else {
+      const local = [
+        resolve(base, 'cli', 'kb-cli.mjs'),
+        resolve(base, 'skills-def', 'kb', 'cli', 'kb-cli.mjs'),
+      ].find((p) => existsSync(p));
+      r = local
+        ? spawnSync(process.execPath, [local, ...args], { cwd: base, encoding: 'utf-8', timeout: 8000, env })
+        : spawnSync('x-kb', args, { cwd: base, encoding: 'utf-8', timeout: 8000, env, shell: process.platform === 'win32' });
+    }
+    let parsed = null;
+    try { parsed = r.stdout && r.stdout.trim() ? JSON.parse(r.stdout) : null; } catch { parsed = null; }
+    return { spawnThrew: false, status: r.status, parsed };
+  } catch { return { spawnThrew: true, status: null, parsed: null }; }
 }
 
 /**

@@ -50,7 +50,7 @@ import { resolve, dirname, basename } from 'node:path';
 import { appendFileSync, mkdirSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { evaluateKbDebt, evaluateFlowStall, KB_MARKER_RE, isKbDoctorCommand, isKbSkillPath } from '../core/kb-debt-core.mjs';
-import { stalenessReducerConfig, stalenessVolume, nudgeConfig, isConfigDriveBroken } from '../core/kb-injection-consume.mjs';
+import { stalenessReducerConfig, stalenessVolume, nudgeConfig, isConfigDriveBroken, classifyInjectionLoad, configDriveBrokenNote } from '../core/kb-injection-consume.mjs';
 import { buildPreToolDecision } from '../core/kb-gate.mjs';
 import { wrapTag } from '../core/kb-tag.mjs';
 import { renderBootstrap, renderScenarioMenu } from '../core/kb-menu.mjs';
@@ -321,24 +321,49 @@ function fetchKbJson(args, stubEnv) {
 }
 
 /**
- * 载入 injection-policy 投影 kinds：KB_INJECTION_POLICY_JSON stub 优先（测试 seam），
- * 否则 spawn `injection-policy --adapter pi --json`。
- * 加载后遍历 PI_INJECTION_KINDS，对每个 isConfigDriveBroken 为 true 的写一行断链告警到日志（不受 DEBUG 门控）。
- * 断链告警区分两种成因：投影不可用（kinds 缺失）与拓扑无 injection 配置块（configPresent===false）。
+ * 载入 injection-policy 的**原始信号**（供 classifyInjectionLoad 分成因桶）。
+ * 与 fetchKbJson 不同：exit≠0 时**保留** stdout body（CLI 的 `{ok:false, errors}` 就在里面），
+ * 才能把「此 cwd 无拓扑」（CLI 报「拓扑文件不存在」exit 1）与「CLI 真不可达」分开——否则二者
+ * 在守卫层都塌成 proj===null、只能报「投影不可用·改 .kb-topology.yaml」（该文件根本不存在，误导）。
+ * 测试 seam：KB_INJECTION_PROBE_JSON 直喂原始信号；兼容既有 KB_INJECTION_POLICY_JSON（投影 stub → 包成信号）。
+ * @param {string[]} args
+ * @returns {{spawnThrew?:boolean, status?:number|null, parsed:object|null}}
+ */
+function loadInjectionProbe(args) {
+  const rawStub = process.env.KB_INJECTION_PROBE_JSON;
+  if (rawStub !== undefined) { try { return JSON.parse(rawStub); } catch { return { spawnThrew: true, parsed: null }; } }
+  const projStub = process.env.KB_INJECTION_POLICY_JSON;
+  if (projStub !== undefined) {
+    let parsed = null; try { parsed = JSON.parse(projStub); } catch {}
+    return parsed === null ? { status: 1, parsed: null } : { status: 0, parsed };
+  }
+  try {
+    const base = process.cwd();                    // pi 跑在仓库里，cwd = 仓根
+    const env = { ...process.env, X_KB_SOURCE: 'hook', X_KB_EVENT: 'context' };
+    const { cmd, pre, shell } = resolveKbCli(base);
+    const r = spawnSync(cmd, [...pre, ...args], { cwd: base, encoding: 'utf-8', timeout: 8000, env, shell });
+    let parsed = null; try { parsed = r.stdout && r.stdout.trim() ? JSON.parse(r.stdout) : null; } catch {}
+    return { spawnThrew: false, status: r.status, parsed };
+  } catch { return { spawnThrew: true, status: null, parsed: null }; }
+}
+
+/**
+ * 载入 injection-policy 投影 kinds，并把加载失败按成因桶留痕（不受 DEBUG 门控）。
+ * 成因：no-topology（此 cwd 未接入 x-kb）/ cli-unreachable（CLI 跑不起来）/ cli-error（CLI 报错）/
+ * no-injection-block（有拓扑无 injection 块，②）/ projection-partial（投影缺某格）——各出准确文案。
  * @returns {object|null} 投影的 kinds 或 null（null → 调用方退回现状硬编码，永不破环）
  */
 function loadInjectionKinds() {
-  const proj = fetchKbJson(['injection-policy', '--adapter', 'pi', '--json'], 'KB_INJECTION_POLICY_JSON');
-  const kinds = (proj && proj.kinds) || null;
-  const configPresent = proj ? proj.configPresent !== false : true;
-  // 断链留痕：矩阵声称某格是 ⚙ 却没载到该 kind 的投影 → 正静默退回硬编码。
+  const probe = loadInjectionProbe(['injection-policy', '--adapter', 'pi', '--json']);
+  const loadKind = classifyInjectionLoad(probe);
+  const kinds = (probe.parsed && probe.parsed.kinds) || null;
+  const configPresent = probe.parsed ? probe.parsed.configPresent !== false : true;
+  const note = configDriveBrokenNote(loadKind);  // null when 'ok'
   // 走 writeLog 而非 dbg：dbg 由 KB_DEBT_DEBUG 门控（生产默认关），那样等于没喊。
   for (const kind of PI_INJECTION_KINDS) {
     if (isConfigDriveBroken('pi', kind, kinds && kinds[kind], configPresent)) {
-      const cause = configPresent === false
-        ? '能力矩阵声称配置驱动(⚙)，但拓扑没有 cli.hook.injection 配置块，该格无配置可驱动，注入与硬闸按缺省全部不生效'
-        : '能力矩阵声称配置驱动(⚙)，但 injection-policy 投影不可用，本会话退回硬编码默认（改 .kb-topology.yaml 不会生效）';
-      writeLog(`${new Date().toISOString()} [pi] WARN config-drive-broken pi.${kind} — ${cause}。查：x-kb injection-policy --adapter pi --json`);
+      const message = note ? note.message : configDriveBrokenNote('projection-partial').message;
+      writeLog(`${new Date().toISOString()} [pi] WARN config-drive-broken pi.${kind} — ${message}。查：x-kb injection-policy --adapter pi --json`);
     }
   }
   return kinds;
