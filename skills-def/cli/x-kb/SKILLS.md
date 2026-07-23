@@ -5,8 +5,11 @@ description: >-
   (where running `x-kb scenarios` lists scenarios): about to recall repo-internal knowledge /
   docs / design rationale, land a plan / TODO / roadmap entry, verify something
   against external sources (web, a library's API, a GitHub repo deep-read), do
-  risk / confidence assessment, a stage summary / retrospective, or a doc health
-  check. Skip only if `x-kb scenarios` errors or the command is absent (do not gate on a repo-root `.kb-topology.yaml` file — the topology may live elsewhere).
+  risk / confidence assessment, a stage summary / retrospective, a doc health
+  check, or — as a task wraps up (before handoff or commit) — weigh whether this
+  session exposed structural gaps worth evolving back into the topology itself
+  (拓扑自进化; distinct from a stage summary, which accounts for content and never
+  rewrites routing). Skip only if `x-kb scenarios` errors or the command is absent (do not gate on a repo-root `.kb-topology.yaml` file — the topology may live elsewhere).
 ---
 
 # x-kb
