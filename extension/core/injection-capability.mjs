@@ -9,6 +9,10 @@
  *
  * v1 只写实各 adapter 当前已接线的能力；adapter 迁移接线后同步翻正对应条目。
  * 2026-07-21：三轨（claude/pi/kimi）× 五格全部接线且配置驱动（⚙），无 🚧/🔒 格。纯常量、零依赖、Object.freeze 冻结。
+ * 2026-08-03：codex 单列（injection-contract §Codex 反悔条件触发：staleness 降频阈值与 claude 不同）。
+ *   codex 是薄 wrapper 委托 claude adapter（kb-codex-hook.mjs → kb-debt-hook.mjs），宿主事件面与 claude
+ *   完全一致，allowedEvents/allowedScopes 同 claude 列；分叉走 DSL `when:{host:codex}` override（delegate
+ *   经 KB_DEBT_ADAPTER=codex 读投影），不再走 wrapper env 强开。
  */
 
 /** 注入 kind 全集（顺序即投影输出顺序）。 */
@@ -49,6 +53,14 @@ export const INJECTION_CAPABILITY = Object.freeze({
     staleness: { supported: true, configDriven: true, allowedEvents: { inject: ['Stop'], account: ['Stop'] } }, // ⚙ 已迁配置驱动（turns 路径）
     nudge: { supported: true, configDriven: true, allowedEvents: { check: ['Stop'] }, allowedScopes: ['global'] },     // ⚙ 已迁配置驱动（default 桶 → global 降级）
     flowGate: { supported: true, configDriven: true, allowedEvents: { gate: ['PreToolUse'] } },        // ⚙ 本次迁配置驱动
+  },
+  codex: {
+    // 薄 wrapper 委托 claude adapter，事件面同 claude 列；2026-08-03 起经 KB_DEBT_ADAPTER=codex 读 host:codex 投影
+    bootstrap: { supported: true, configDriven: true, allowedEvents: { emit: ['SessionStart'] } },
+    menu: { supported: true, configDriven: true, allowedEvents: { emit: ['SessionStart'] } },
+    staleness: { supported: true, configDriven: true, allowedEvents: { inject: ['Stop'], account: ['Stop'] } },
+    nudge: { supported: true, configDriven: true, allowedEvents: { check: ['Stop'] }, allowedScopes: ['session'] },
+    flowGate: { supported: true, configDriven: true, allowedEvents: { gate: ['PreToolUse'] } },
   },
 });
 

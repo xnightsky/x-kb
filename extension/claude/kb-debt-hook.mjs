@@ -39,6 +39,9 @@
  *   状态落盘仿 kb-flow.mjs：<os.tmpdir>/kb-debt/<session_id>.json，按会话隔离、TTL 自然淘汰
  *   测试 seam：KB_DEBT_STATE（单文件）/ KB_DEBT_DIR（基目录）/ KB_DEBT_SESSION（会话键）
  *   demo/标定 seam：KB_DEBT_THRESHOLDS="L1,L2"（字节，调低即易触发，如 `KB_DEBT_THRESHOLDS=2048 claude`）
+ *   adapter seam：KB_DEBT_ADAPTER（缺省 'claude'）——本脚本同时是 Codex 的 delegate
+ *   （extension/codex/kb-codex-hook.mjs 委托本文件并下发 KB_DEBT_ADAPTER=codex），
+ *   投影查询（injection-policy --adapter）与断链告警归属列（WARN <adapter>.<kind>）都跟随该值。
  *   观测 seam：KB_DEBT_DEBUG（stderr 打决策）；每次注入追加一行到 <stateDir>/inject.log（走查 tail 它）
  *
  *   官方硬约束（实读 CC hooks 文档）：additionalContext ≤10,000 字符；必须陈述句不可命令式；
@@ -78,8 +81,10 @@ const TAG_OVERHEAD = 64;                        // <x-kb …>\n … \n</x-kb> �
 // 模块级而非层层传参：两个 spawn 助手（runKbCliJson / runChainsStatus）都要读，且只在 main 内一次性置值。
 let HOOK_EVENT = null;
 
-/** claude adapter 已接、需查配置驱动断链的 kind。 */
-const CLAUDE_INJECTION_KINDS = Object.freeze(['bootstrap', 'menu', 'flowGate', 'staleness', 'nudge']);
+/** 本 delegate 服务的注入 adapter：claude 宿主直跑缺省 'claude'；codex wrapper 下发 'codex'。 */
+const DEBT_ADAPTER = process.env.KB_DEBT_ADAPTER || 'claude';
+/** 本 delegate（claude 直跑 / codex 委托共用）已接、需查配置驱动断链的 kind。 */
+const DELEGATE_INJECTION_KINDS = Object.freeze(['bootstrap', 'menu', 'flowGate', 'staleness', 'nudge']);
 /** 投影 kinds 进程内缓存：undefined=未载；null=载过但不可用→全 kind 退回现状（恒发）。 */
 let injectionKinds;
 
@@ -228,9 +233,11 @@ function done() { process.exit(0); }
 // ── 配置驱动投影（进程内缓存：每次 hook 触发都是全新进程，模块级变量即为一次调用缓存）─────
 
 /**
- * 载入 injection-policy 投影 kinds：spawn `injection-policy --adapter claude --json` 取投影。
- * 加载后遍历 CLAUDE_INJECTION_KINDS，对每个 isConfigDriveBroken 为 true 的写一行断链告警到日志（不受 DEBUG 门控）。
+ * 载入 injection-policy 投影 kinds：spawn `injection-policy --adapter <DEBT_ADAPTER> --json` 取投影。
+ * adapter 列由 env KB_DEBT_ADAPTER 决定（缺省 'claude'；codex wrapper 下发 'codex'）。
+ * 加载后遍历 DELEGATE_INJECTION_KINDS，对每个 isConfigDriveBroken 为 true 的写一行断链告警到日志（不受 DEBUG 门控）。
  * 断链告警区分两种成因：投影不可用（kinds 缺失）与拓扑无 injection 配置块（configPresent===false）。
+ * 告警归属列跟随 DEBT_ADAPTER（WARN <adapter>.<kind>），不再一律记为 claude.*。
  * @param {string|undefined} cwd
  * @param {string|undefined} sessionId - CC 会话 id。注意：本 adapter 的 runKbCliJson 第三参是
  *   **sessionId**（→ KB_FLOW_SESSION），与 kimi adapter 的同名函数（第三参是 event）语义不同，
@@ -238,15 +245,15 @@ function done() { process.exit(0); }
  * @returns {object|null} 投影的 kinds 或 null（null → 调用方退回硬编码现状，永不破环）
  */
 function loadInjectionKinds(cwd, sessionId) {
-  const probe = loadInjectionProbe(cwd, ['injection-policy', '--adapter', 'claude', '--json'], sessionId);
+  const probe = loadInjectionProbe(cwd, ['injection-policy', '--adapter', DEBT_ADAPTER, '--json'], sessionId);
   const loadKind = classifyInjectionLoad(probe);
   const kinds = (probe.parsed && probe.parsed.kinds) || null;
   const configPresent = probe.parsed ? probe.parsed.configPresent !== false : true;
   const note = configDriveBrokenNote(loadKind);  // null when 'ok'
-  for (const kind of CLAUDE_INJECTION_KINDS) {
-    if (isConfigDriveBroken('claude', kind, kinds && kinds[kind], configPresent)) {
+  for (const kind of DELEGATE_INJECTION_KINDS) {
+    if (isConfigDriveBroken(DEBT_ADAPTER, kind, kinds && kinds[kind], configPresent)) {
       const message = note ? note.message : configDriveBrokenNote('projection-partial').message;
-      writeLog(`${new Date().toISOString()} [claude] WARN config-drive-broken claude.${kind} — ${message}。查：x-kb injection-policy --adapter claude --json`);
+      writeLog(`${new Date().toISOString()} [${DEBT_ADAPTER}] WARN config-drive-broken ${DEBT_ADAPTER}.${kind} — ${message}。查：x-kb injection-policy --adapter ${DEBT_ADAPTER} --json`);
     }
   }
   return kinds;
