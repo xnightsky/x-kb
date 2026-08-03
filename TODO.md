@@ -41,7 +41,7 @@
 ## 待办
 
 - [ ] 设计取舍：path 节点是否 resolve 成内联以抗挑食（token 权衡）
-- [ ] **Codex 复用 claude 列未真机验**：已决策「codex 不单列、注入策略即 `host:claude` 投影」并写进 `injection-contract` §Codex；但 Codex 侧未跑隔离 `CODEX_HOME` 的端到端。风险点：`kb-codex-hook.mjs:57` 在 Stop 强开 `KB_DEBT_EMIT`，本轮已确认该 env 压过投影、故 Codex staleness 语义保住，但该结论来自读码 + claude 侧真机，非 Codex 真机。
+- [x] **Codex host:codex 列真机验（2026-08-03 已验）**：真实 CODEX_HOME（plugin 已装+hooks 已信任）跑 `codex exec "hi"` ×2——rollout history 含 `<x-kb cmd="hook" kind="bootstrap">` developer 注入；Stop delegate 落盘债务状态（session id 与 rollout 一致，armed/tick 正常）；spy CLI（KB_CLI_PATH 记录 argv 透传）抓到真实会话里 `injection-policy --adapter codex --json` 多次调用、零 `--adapter claude`。残余：staleness emit 行为面（>16384 字节触发降频提醒）未真机触发过；`*.token.ittest.*` 未随本轮重跑。
 - [ ] **claude staleness 仍 shadow**：`base.yaml` 的 `host:claude` override 是 `enabled:false`（记账不推），与 pi 的默认开不对称。迁移只做了「配置驱动」不改取值，是否要开是独立的调优决策（现在改一行 yaml 即可，无需动码）。
 - [ ] **P-Kimi-mig 未验证**：配置驱动五格（2026-07-21 由三格扩为五格，+staleness/nudge）未经真 Kimi 宿主端到端。已验的是直喂 hook 的真实 spawn 路径（A/B/C/D 四组，含「只改 yaml 即改行为」）与进程级测试（fake CLI seam）；「Kimi 真把 hook stdout 追加进上下文」沿用既有结论，未随本轮重测。**Stop deny-JSON 的「阻断 Stop、reason 写回上下文让模型继续」真机语义未验**（文档契约与 PreToolUse 已验证用法同款，但 Stop 上是否等同 CC block 继续未实测）。
 - [ ] **kimi staleness 开量与 nudge opt-in 是独立调优决策**：staleness 骑 baseline `enabled:false`=shadow（照记账不推）、nudge 加 kimi override `enabled:false`=shadow（照测不推）。开量（改 `enabled:true`）是后续独立调优，现在改一行 yaml 即可，无需动码（同 claude staleness 条目口径）。

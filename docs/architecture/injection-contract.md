@@ -1,7 +1,7 @@
 ---
 title: 注入契约 —— 投递层「何事件注入何物」跨 adapter 校准
 date: 2026-07-13
-updated: 2026-07-21
+updated: 2026-08-03
 status: active
 ---
 
@@ -10,7 +10,7 @@ status: active
 
 ## 一句话
 
-投递层有**三个已实现 adapter**——Claude Code 走进程外 command hook，Pi 走进程内 extension，Kimi Code 走插件内进程外 command hook。Codex 宿主已经提供 lifecycle hooks、插件 hooks 和 `AGENTS.md`，但 x-kb 当前没有 Codex adapter。各宿主可以共享 `bootstrap / staleness / nudge / flow-gate` 这组**策略词汇**，不能据此宣称它们观察到相同事实、理解相同语义；宿主“能做”与 x-kb“已做”必须分栏记录。
+投递层有**四个已实现 adapter**——Claude Code 走进程外 command hook，Pi 走进程内 extension，Kimi Code 走插件内进程外 command hook，Codex 走薄 wrapper 复用 Claude adapter（用户级 plugin，`SessionStart` / `PreToolUse(Bash)` / `Stop` 已覆盖）。各宿主可以共享 `bootstrap / staleness / nudge / flow-gate` 这组**策略词汇**，不能据此宣称它们观察到相同事实、理解相同语义；宿主“能做”与 x-kb“已做”必须分栏记录。
 
 投递层曾有一条 **slash command 面**（用户敲 `/kb-*` 主动 pull 动作），已于 2026-07 全部移除，改为 CLI 动词直接调用（见下文[「已移除：slash command」](#已移除slash-command)）。本体讲注入（push）。
 
@@ -188,13 +188,14 @@ flow 状态按会话键存于 `tmpdir/kb-flow/<会话键>/`；`x-kb flow list --
 
 | kind | Claude Code | Pi | Kimi Code | Codex |
 | --- | --- | --- | --- | --- |
-| `bootstrap` | `SessionStart` ⚙ | 首个 `context` 一次 | 首个 `UserPromptSubmit` 一次 | 复用 claude 列（见下） |
-| `menu`（降级） | `SessionStart` core 失败 ⚙ | 首个 `context` core 失败 | 首个 `UserPromptSubmit` core 失败 | 复用 claude 列（见下） |
-| `staleness` | `Stop` ⚙（投影 `shadow`，env 可压） | `context`（arm 后越阈；`agent_end` 记账） | 无 | 复用 claude 列（见下） |
-| `nudge` | `Stop` ⚙ | `agent_settled` ✅（`sendMessage` deliverAs:`followUp`） | 无 | 复用 claude 列（见下） |
-| flow-gate | `PreToolUse` ⚙ | `tool_call` ✅（`block`） | `PreToolUse(Bash)` ✅ | 复用 claude 列（见下） |
+| `bootstrap` | `SessionStart` ⚙ | 首个 `context` 一次 | 首个 `UserPromptSubmit` 一次 | `SessionStart` ⚙（薄 wrapper 委托 claude adapter，`KB_DEBT_ADAPTER=codex`） |
+| `menu`（降级） | `SessionStart` core 失败 ⚙ | 首个 `context` core 失败 | 首个 `UserPromptSubmit` core 失败 | `SessionStart` core 失败 ⚙（同上） |
+| `staleness` | `Stop` ⚙（投影 `shadow`，env 可压） | `context`（arm 后越阈；`agent_end` 记账） | 无 | `Stop` ⚙（`host:codex` 投影 `emit`，降频 16384/49152） |
+| `nudge` | `Stop` ⚙ | `agent_settled` ✅（`sendMessage` deliverAs:`followUp`） | 无 | `Stop` ⚙ |
+| flow-gate | `PreToolUse` ⚙ | `tool_call` ✅（`block`） | `PreToolUse(Bash)` ✅ | `PreToolUse` ⚙ |
 
 > **claude 列已整列 ⚙**（2026-07-21，P-CC 迁移轨走完）：五个 kind 全部读 `injection-policy --adapter claude --json` 投影，改 `.kb-topology.yaml` 即改行为、无需动码。pi 是首个整列 ⚙ 的 adapter，claude 是第二个。
+> **codex 列 2026-08-03 单列**：五格 ⚙ 复用 claude 的事件面与 delegate，策略读 `injection-policy --adapter codex --json` 投影（见下 §Codex）。
 
 ## 已移除：slash command
 
@@ -209,33 +210,34 @@ flow 状态按会话键存于 `tmpdir/kb-flow/<会话键>/`；`x-kb flow list --
 
 所有开关与状态查询改用对应 CLI 动词直接调用（`x-kb enable` / `disable` / `trace-on` / `trace-off` / `flow list --mine`）。详情见 [`docs/guide/cli/commands.md`](../guide/cli/commands.md)。
 
-## Codex 的注入策略来源：显式复用 claude 列（2026-07-21 决策）
+## Codex 的注入策略来源：已单列 `host:codex`（2026-08-03，反悔条件触发）
 
-Codex adapter 是薄 wrapper（`extension/codex/kb-codex-hook.mjs:60` 委托 `../claude/kb-debt-hook.mjs`），
-而 `codex` **不在** `INJECTION_HOSTS`（`extension/core/injection-capability.mjs`）里，故 `x-kb
-injection-policy --adapter codex` 不存在。本次 P-CC 迁移轨明确决策：**不给 codex 单列**，
-Codex 会话的注入策略**就是 `host:claude` 那一列的投影**。
+2026-07-21 曾决策「不给 codex 单列、Codex 注入策略就是 `host:claude` 列的投影」，并写下反悔条件：
+当 Codex 需要**第二个**与 claude 不同的策略维度时给它单列。2026-08-03 该条件触发——behavior-replay
+标定要求 Codex 按当前最弱基准模型档（Flash）对 staleness **降频**（arm 16384 / hard 49152），
+而 claude 列保持 8192/24576 不动。env 单点分叉（只能压开关、表达不了第二组阈值）不再够用，codex
+正式单列：
 
-这条不是实现细节而是语义承诺，必须显式记账，否则它会退化成「改 claude 的 yaml 悄悄改了 Codex 行为、
-而 `--adapter codex` 连查都查不出来」的静默漂移。承诺内容：
+1. **DSL 列生效**：`codex` 已进入 `INJECTION_HOSTS`（`extension/core/injection-capability.mjs`，
+   五格 ⚙，allowedEvents/allowedScopes 与 claude 列一致），`x-kb injection-policy --adapter codex`
+   存在；`.kb-topology.yaml` 写 `when:{host:codex}` override 只影响 Codex，改 claude 列不再影响
+   Codex——配置层彻底分列。
+2. **adapter 机制**：Codex 仍是薄 wrapper 委托 claude adapter（`extension/codex/kb-codex-hook.mjs`
+   → `extension/claude/kb-debt-hook.mjs`），wrapper 在 delegate env 固定下发 `KB_DEBT_ADAPTER=codex`；
+   delegate 读该 env（缺省 `claude`）决定投影查询列与断链告警归属。共享的是执行代码，分开的是策略列。
+3. **env 强开退役**：原 `kb-codex-hook.mjs:57` 的 `if (Stop) env.KB_DEBT_EMIT = '1'` 已删除——
+   Codex staleness 的「开」改由 base.yaml `when:{host:codex}` override 的 `enabled:true`（+ 降频阈值）
+   表达。**用户手动设置的 `KB_DEBT_EMIT` 原样透传，仍在 delegate 内压过投影**（env 优先契约不变）。
+4. **断链守卫**（`isConfigDriveBroken`）按 `host='codex'` 查——Codex 会话的断链告警记为
+   `codex.<kind>`，不再混入 `claude.<kind>`。
 
-1. **改 `.kb-topology.yaml` 里 `host:claude` 的 override，同时改变 Codex 的注入行为**——这是被接受的
-   已知后果，不是 bug。反过来说，任何针对 Codex 的策略调整都必须经由 claude 列表达。
-2. **唯一的合法分叉点是 env 层**：`kb-codex-hook.mjs:57` 的
-   `if (payload.hook_event_name === 'Stop') env.KB_DEBT_EMIT = '1'`——Codex 强开 staleness，
-   而 claude 默认关。该差异**故意**由 env 承载而非投影，因为 Codex 无独立列可写。
-3. 由此推出 `KB_DEBT_EMIT` 与投影的优先级（见下「已知分歧」）：**env 已置位时压过投影**。
-   若反过来让投影独占判定，Codex 只能拿到 claude 的 `mode:shadow`，其 staleness 会**静默变关**。
-4. 断链守卫（`isConfigDriveBroken`）按 `host='claude'` 查——Codex 会话里的断链告警也记为
-   `claude.<kind>`，日志读者需知这一条，不要误判为「claude 会话出的问题」。
-
-何时应该反悔并给 codex 单列：当 Codex 需要**第二个**与 claude 不同的策略维度时（即 env 单点分叉
-不再够用）。届时 `kb-codex-hook.mjs:57` 那行可退役成 yaml 的 `enabled: true`。
+何时再演进：Codex 需要与 claude 不同的事件面（而非同一事件面上的不同取值）时，才考虑脱离
+delegate 复用、自立 adapter 文件。
 
 ## 已知分歧 & 演进
 
 - **staleness 默认开关不对称**：CC 侧 `base.yaml` 的 `host:claude` override 是 `enabled:false` → 投影 `shadow`（记账不推）；pi 侧 `enabled:true` → `emit`（arm 后越阈即注）。P-CC 迁移只把这条差异从**硬编码**变成**配置**，未改取值；现在要对齐只需改一行 yaml。
-- **env 与投影的优先级（P-CC 定，两个 adapter 共用心智）**：`KB_DEBT_EMIT` / `KB_FLOW_NUDGE` / `KB_DEBT_THRESHOLDS` / `KB_DEBT_STALL_TICKS` 这些 env **已置位时一律压过投影**，未置位才跟随投影。保留 env 优先不是历史包袱，而是 Codex 唯一的分叉手段（见上 §Codex）。
+- **env 与投影的优先级（P-CC 定，两个 adapter 共用心智）**：`KB_DEBT_EMIT` / `KB_FLOW_NUDGE` / `KB_DEBT_THRESHOLDS` / `KB_DEBT_STALL_TICKS` 这些 env **已置位时一律压过投影**，未置位才跟随投影。env 优先曾是 Codex 唯一的分叉手段；2026-08-03 codex 单列后分叉已迁 DSL 列，env 优先仍保留为**用户手动压投影**的覆盖面（见上 §Codex）。
 - **fallback 方向按 kind 而异，不可统一**：投影加载失败时「退回现状」对 `bootstrap`/`menu`/`flowGate`/`nudge` 是**恒发**（四者迁移前默认开），对 `staleness` 是**不发**（迁移前默认关，原 `EMIT_STALENESS = KB_DEBT_EMIT === '1'`）。若给 staleness 也 fallback 到 emit，断链时反会把关了很久的提醒悄悄打开——恰在投影已失效、最不该有惊喜的场景。
 - **claude `nudge` 防回环与 pi 不同源，禁止互相移植**：claude 挂 `Stop`、用 `decision:block` 强制续跑，靠宿主给的 `stop_hook_active` 标志防循环；pi 挂 `agent_settled`、靠 `evaluateFlowStall` 的 `staleTicks === stallTicks` **严格相等**（`kb-debt-core.mjs:121`）。两者机制不同、各自成立。该严格相等是共享纯函数里的红线：改成 `>=` 会让同一次停滞每拍都触发。`tests/claude-hook.test.mjs` 用例 27 为回归守卫（mtime 不变连跑 4 拍，催办有且只有一次）。
 - **pi `nudge` / flow-gate 已接线（🔒），尚未配置驱动（⚙）**：2026-07-21 接线完成。所依据的三项宿主 API（实装 pi 0.80.6，读 `<nvm>/node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/types.d.ts`）：
@@ -274,7 +276,7 @@ Codex 会话的注入策略**就是 `host:claude` 那一列的投影**。
 2. Claude `SessionStart`、Pi 首个 `context` 与 Kimi 首个 `UserPromptSubmit` 都读取 core + scenarios；Pi 保留 push+return 双保险，Kimi 以临时 state 守每会话一次。
 3. `menu` 只作为 core 获取失败的可观测降级，不等价于完整支持。
 4. Claude/Pi 不用 `UserPromptSubmit` 注册启动上下文；Kimi 因 `SessionStart` 只观察而例外，但必须用 `session_id` 守卫避免每轮重注。
-5. Codex 经薄 wrapper 复用 Claude adapter，只转换 `Stop` 输出协议并隔离债务状态；接入、信任与激活条件以 [Codex 接入指南](../guide/cli/setup/codex.md)为准。
+5. Codex 经薄 wrapper 复用 Claude adapter，只转换 `Stop` 输出协议并隔离债务状态；注入策略经 `KB_DEBT_ADAPTER=codex` 读 `host:codex` 投影（staleness 降频阈值 16384/49152），接入、信任与激活条件以 [Codex 接入指南](../guide/cli/setup/codex.md)为准。
 
 ## 血缘
 

@@ -31,7 +31,7 @@ extension/
 └── package.json            # pi.extensions 入口（包根=extension/ 使 core 随包入缓存）
 ```
 
-路由债核心语义：计数器休眠到 CLI sync marker 首次出现才 arm；之后每个 Stop 检查点按上下文体量累加，marker mtime 变化即归零再武装。文本中的 `**[kb-*]**`、Skill 调用或文档示例不会触发归零，避免回显误判。staleness 注入默认关闭（`KB_DEBT_EMIT=1` 可开启），停滞 flow 催办默认开启。
+路由债核心语义：计数器休眠到 CLI sync marker 首次出现才 arm；之后每个 Stop 检查点按上下文体量累加，marker mtime 变化即归零再武装。文本中的 `**[kb-*]**`、Skill 调用或文档示例不会触发归零，避免回显误判。staleness 注入按宿主投影决定：Claude 默认 shadow（只记账不推，`KB_DEBT_EMIT=1` 可压过投影强开），Codex 默认 emit（`host:codex` 列，降频阈值 16384/49152）；停滞 flow 催办默认开启。
 
 ---
 
@@ -129,7 +129,7 @@ node bin/setup-extension.mjs --host kimi --uninstall
 
 | 变量 | 作用 |
 |---|---|
-| `KB_DEBT_THRESHOLDS="L1,L2"` | 覆盖触发阈值（字节，默认 `8192,24576`）。演示时调低即易触发，如 `KB_DEBT_THRESHOLDS=2048` |
+| `KB_DEBT_THRESHOLDS="L1,L2"` | 覆盖触发阈值（字节），置位即压过宿主投影（claude 默认 `8192,24576`；codex 默认 `16384,49152`）。演示时调低即易触发，如 `KB_DEBT_THRESHOLDS=2048` |
 | `KB_DEBT_DEBUG=1` | 把每个检查点的决策（volume/kbSync/armed/debt/level/inject）打到日志，便于排查 |
 | `KB_DEBT_LOG=<path>` | Pi 的注入／调试日志路径；Claude/Codex 固定写在各自债务状态目录的 `inject.log` |
 
