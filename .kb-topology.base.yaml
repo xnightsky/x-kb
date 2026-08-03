@@ -76,12 +76,12 @@ cli:
 
   # 注入策略配置块（hook 投递层的确定性旋钮；语义见 injection-contract，取值见此）。
   # 作 validate / injection-policy 投影 / policyVersion→trace 的真相源。adapter 迁移已收尾：
-  # 三轨（claude/pi/kimi）× 五格全部读投影驱动（⚙，见 docs/plans/2026-07-21-kimi-injection-migration.md）。
+  # 四轨（claude/pi/kimi/codex）× 五格全部读投影驱动（⚙；codex 2026-08-03 单列，见 injection-contract §Codex）。
   # override 选择器语义见 docs/design/2026-07-20-overrides-target-selector.md。
   # supported 是代码事实（extension/core/injection-capability.mjs），不进本块；validate 拦「给不支持点写 enabled」。
   hook:
     injection:
-      policyVersion: 2026-07-21.a
+      policyVersion: 2026-08-03.a
       bootstrap:
         enabled: true
       menu:
@@ -111,6 +111,13 @@ cli:
               events: { inject: context, account: agent_end }
           - when: { host: kimi }            # Kimi Stop 可阻断：turns 路径（Stop payload 无 transcript），注入/记账同落 Stop
             then:
+              events: { inject: Stop, account: Stop }
+          - when: { host: codex }           # 2026-08-03 behavior-replay 标定：按当前最弱基准模型档（Flash）降频
+            then:                           #   claude 列保持 8192/24576 不动；bootstrap/menu/nudge/flowGate 继承 baseline（emit），无需 codex override
+              enabled: true
+              volumeUnit: bytes
+              armThreshold: 16384
+              hardThreshold: 49152
               events: { inject: Stop, account: Stop }
       nudge:
         enabled: true

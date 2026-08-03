@@ -29,10 +29,10 @@ let pass = 0, fail = 0;
 const ok = (n) => { pass++; console.log(`OK   ${n}`); };
 const bad = (n, e) => { fail++; console.log(`FAIL ${n}: ${e.message}`); };
 
-// 1. 能力矩阵形状：三 host、五 kind；v1 已接线断言写死
+// 1. 能力矩阵形状：四 host、五 kind；已接线断言写死
 try {
   assert.deepEqual(INJECTION_KINDS, ['bootstrap', 'menu', 'staleness', 'nudge', 'flowGate']);
-  assert.deepEqual(INJECTION_HOSTS, ['claude', 'pi', 'kimi']);
+  assert.deepEqual(INJECTION_HOSTS, ['claude', 'pi', 'kimi', 'codex']);
   assert.equal(STATEFUL_KINDS.has('staleness'), true);
   assert.equal(STATEFUL_KINDS.has('nudge'), true);
   assert.equal(STATEFUL_KINDS.has('bootstrap'), false);
@@ -47,6 +47,11 @@ try {
   assert.deepEqual(INJECTION_CAPABILITY.kimi.nudge.allowedScopes, ['global']);
   assert.equal(INJECTION_CAPABILITY.kimi.flowGate.supported, true);
   assert.deepEqual(INJECTION_CAPABILITY.pi.staleness.allowedEvents, { inject: ['context'], account: ['agent_end'] });
+  assert.equal(INJECTION_CAPABILITY.codex.staleness.supported, true);      // ⚙ 2026-08-03 单列（wrapper 委托 claude adapter）
+  assert.equal(INJECTION_CAPABILITY.codex.staleness.configDriven, true);
+  assert.deepEqual(INJECTION_CAPABILITY.codex.staleness.allowedEvents, { inject: ['Stop'], account: ['Stop'] });
+  assert.deepEqual(INJECTION_CAPABILITY.codex.nudge.allowedScopes, ['session']);
+  assert.deepEqual(INJECTION_CAPABILITY.codex.flowGate.allowedEvents, { gate: ['PreToolUse'] });
   ok('能力矩阵形状与 v1 已接线真相');
 } catch (e) { bad('能力矩阵形状', e); }
 
@@ -266,7 +271,7 @@ try {
   assert.equal(res.status, 0, res.stderr);
   const out = JSON.parse(res.stdout);
   assert.equal(out.adapter, 'pi');
-  assert.equal(out.policyVersion, '2026-07-21.a');       // 来自 base 块（Task 8）
+  assert.equal(out.policyVersion, '2026-08-03.a');       // 来自 base 块（Task 8）
   assert.equal(out.kinds.staleness.mode, 'emit');        // pi override enabled:true
   assert.equal(out.kinds.staleness.thresholds.volumeUnit, 'bytes', 'pi override 镜像 adapter 现状：bytes');
   assert.equal(out.kinds.staleness.thresholds.arm, 8192, 'pi 镜像 DEFAULT_CONFIG L1=8192');
@@ -276,12 +281,30 @@ try {
   ok('CLI injection-policy：--adapter 校验 + JSON 投影');
 } catch (e) { bad('CLI injection-policy', e); }
 
+// 9b. CLI 动词：codex 单列投影（2026-08-03，host:codex override 生效，Flash 档降频阈值）
+try {
+  const res = runInjectionCli(['injection-policy', '--adapter', 'codex', '--json']);
+  assert.equal(res.status, 0, res.stderr);
+  const out = JSON.parse(res.stdout);
+  assert.equal(out.adapter, 'codex');
+  assert.equal(out.kinds.staleness.mode, 'emit');            // codex override enabled:true
+  assert.equal(out.kinds.staleness.thresholds.volumeUnit, 'bytes');
+  assert.equal(out.kinds.staleness.thresholds.arm, 16384, 'codex 降频 L1（Flash 档标定）');
+  assert.equal(out.kinds.staleness.thresholds.hard, 49152, 'codex 降频 L2');
+  assert.deepEqual(out.kinds.staleness.events, { inject: 'Stop', account: 'Stop' });
+  assert.equal(out.kinds.bootstrap.mode, 'emit');            // 其余四格继承 baseline
+  assert.equal(out.kinds.menu.mode, 'emit');
+  assert.equal(out.kinds.nudge.mode, 'emit');
+  assert.equal(out.kinds.flowGate.mode, 'emit');
+  ok('CLI injection-policy：codex 单列投影');
+} catch (e) { bad('CLI codex 投影', e); }
+
 // —— --status 全矩阵（纯常量派生，无需拓扑）——
 try {
   const res = spawnSync(process.execPath, [cli, 'injection-policy', '--status'], { encoding: 'utf-8' });
   assert.equal(res.status, 0, res.stderr);
   assert.match(res.stdout, /staleness/);
-  // 图例行含全部字形（🔒/🚧 是图例不是格），只能断言数据行：迁移收尾后三轨十五格全 ⚙
+  // 图例行含全部字形（🔒/🚧 是图例不是格），只能断言数据行：四轨二十格全 ⚙
   const rows = res.stdout.split('\n').filter((l) => /^(bootstrap|menu|staleness|nudge|flowGate)\t/.test(l));
   assert.equal(rows.length, 5, '五个 kind 数据行');
   for (const r of rows) {
@@ -310,8 +333,8 @@ try {
   const loaded = loadTopology(baseTopologyPath);
   assert.equal(loaded.ok, true, (loaded.errors || []).join('; '));
   const inj = loaded.data.cli.hook.injection;
-  assert.equal(inj.policyVersion, '2026-07-21.a');
-  assert.equal(inj.staleness.override.length, 4);
+  assert.equal(inj.policyVersion, '2026-08-03.a');
+  assert.equal(inj.staleness.override.length, 5);
   const errs = validateTopologyExtended(loaded.data);
   assert.equal(errs.some((e) => e.includes('hook.injection')), false, `base 块交叉校验须通过: ${errs.join('; ')}`);
   ok('base .kb-topology.base.yaml 自带合法 hook.injection 块');
@@ -363,7 +386,7 @@ try {
   assert.equal(st.kimi.bootstrap, 'config-driven', 'kimi bootstrap = ⚙（P-Kimi-mig 已迁）');
   assert.equal(st.kimi.menu, 'config-driven', 'kimi menu = ⚙');
   assert.equal(st.kimi.flowGate, 'config-driven', 'kimi flowGate = ⚙');
-  assert.equal(cells.filter((c) => c === 'config-driven').length, 15, 'claude/pi/kimi 五格全接线已全 ⚙（迁移收尾）');
+  assert.equal(cells.filter((c) => c === 'config-driven').length, 20, 'claude/pi/kimi/codex 四轨五格全接线已全 ⚙（codex 2026-08-03 单列）');
   assert.equal(st.claude.staleness, 'config-driven', 'claude staleness = ⚙（本次迁配置驱动）');
   assert.equal(st.pi.nudge, 'config-driven', 'pi nudge = ⚙（已迁配置驱动）');
   assert.equal(st.pi.flowGate, 'config-driven', 'pi flowGate = ⚙（已迁配置驱动）');

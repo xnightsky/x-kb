@@ -54,7 +54,10 @@ async function main() {
       const debtDir = env.KB_DEBT_DIR || join(tmpdir(), 'kb-debt', 'codex');
       env.KB_DEBT_STATE = join(debtDir, `${sanitize(debtSession)}.json`);
     }
-    if (payload.hook_event_name === 'Stop') env.KB_DEBT_EMIT = '1';
+    // 注入策略列：delegate 经 KB_DEBT_ADAPTER 读 host:codex 投影（staleness 降频阈值等）。
+    // 2026-08-03 起 codex 在 DSL 单列，退役原「Stop 强开 KB_DEBT_EMIT=1」的 env 分叉；
+    // 用户手动设的 KB_DEBT_EMIT 原样透传，仍在 delegate 内压过投影（契约语义不变）。
+    env.KB_DEBT_ADAPTER = 'codex';
 
     const delegate = env.KB_CODEX_DELEGATE_PATH
       || resolve(here, '..', 'claude', 'kb-debt-hook.mjs');

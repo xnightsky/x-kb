@@ -46,6 +46,7 @@ if (process.env.FAKE_RECORD_PATH) {
       debtDir: process.env.KB_DEBT_DIR ?? null,
       debtSession: process.env.KB_DEBT_SESSION ?? null,
       debtEmit: process.env.KB_DEBT_EMIT ?? null,
+      debtAdapter: process.env.KB_DEBT_ADAPTER ?? null,
       flowSession: process.env.KB_FLOW_SESSION ?? null,
       claudeSession: process.env.CLAUDE_CODE_SESSION_ID ?? null,
       xkbDir: process.env.X_KB_DIR ?? null,
@@ -126,6 +127,20 @@ if (command === 'scenarios') {
   }
 } else if (command === 'chains' && process.argv[3] === '--status') {
   console.log('[fake-chains] active: main@health-check');
+} else if (command === 'injection-policy') {
+  // 全 ⚙ 投影：staleness emit（阈值由用例 KB_DEBT_THRESHOLDS env 压过），其余 kind emit。
+  console.log(JSON.stringify({
+    ok: true,
+    configPresent: true,
+    policyVersion: 'fake',
+    kinds: {
+      bootstrap: { supported: true, configDriven: true, mode: 'emit', events: { emit: 'SessionStart' } },
+      menu: { supported: true, configDriven: true, mode: 'emit', events: { emit: 'SessionStart' } },
+      staleness: { supported: true, configDriven: true, mode: 'emit', thresholds: { volumeUnit: 'bytes', arm: 16384, hard: 49152, cooldown: 1 }, events: { inject: 'Stop', account: 'Stop' } },
+      nudge: { supported: true, configDriven: true, mode: 'emit', stallTicks: 2, scope: 'session', events: { check: 'Stop' } },
+      flowGate: { supported: true, configDriven: true, mode: 'emit', events: { gate: 'PreToolUse' } },
+    },
+  }));
 } else {
   process.exit(1);
 }
@@ -250,6 +265,7 @@ function assertResidueUntouched(residue) {
 after(() => rmSync(workDir, { recursive: true, force: true }));
 
 const ISOLATED_ENV_KEYS = [
+  'KB_DEBT_ADAPTER',
   'KB_DEBT_DEBUG',
   'KB_CODEX_DELEGATE_PATH',
   'KB_CODEX_DELEGATE_TIMEOUT_MS',
@@ -566,19 +582,24 @@ test('相同 flow 桶不合并不同原始 Codex session 的债务状态', () =>
   assert.notEqual(first.record.env.debtState, second.record.env.debtState);
 });
 
-test('Stop 强制 emit，非 Stop 完整保留 ambient emit', () => {
+test('wrapper 固定下发 KB_DEBT_ADAPTER=codex，KB_DEBT_EMIT 全事件原样透传', () => {
+  // 2026-08-03 起 codex 在 DSL 单列：分叉由 KB_DEBT_ADAPTER 承载，Stop 不再强开 KB_DEBT_EMIT；
+  // 用户手动设的 KB_DEBT_EMIT 原样透传，仍在 delegate 内压过投影。
   const stop = runRecorded({
     hook_event_name: 'Stop',
     session_id: 'stop',
   }, { KB_DEBT_EMIT: '0' });
-  assert.equal(stop.record.env.debtEmit, '1');
+  assert.equal(stop.record.env.debtAdapter, 'codex');
+  assert.equal(stop.record.env.debtEmit, '0', 'Stop 不再强开 emit，ambient 值透传');
 
   const absent = runRecorded({ hook_event_name: 'SessionStart' });
+  assert.equal(absent.record.env.debtAdapter, 'codex');
   assert.equal(absent.record.env.debtEmit, null);
 
   const ambient = runRecorded({ hook_event_name: 'PreToolUse' }, {
     KB_DEBT_EMIT: 'ambient',
   });
+  assert.equal(ambient.record.env.debtAdapter, 'codex');
   assert.equal(ambient.record.env.debtEmit, 'ambient');
 });
 
@@ -752,6 +773,14 @@ test('真实 delegate 的 Stop 路由债提醒转换为 Codex block 且状态仍
   assert.equal(output.decision, 'block');
   assert.match(output.reason, /^<x-kb cmd="hook" kind="staleness" v="1">/);
   assert.match(output.reason, /kb-routing/);
+
+  const policyCalls = readCliRecords(fixture).filter((record) => record.command === 'injection-policy');
+  assert.ok(policyCalls.length > 0, 'delegate 应查询 injection-policy 投影');
+  assert.deepEqual(
+    policyCalls[0].args,
+    ['injection-policy', '--adapter', 'codex', '--json'],
+    'codex wrapper 应让 delegate 读 host:codex 投影（KB_DEBT_ADAPTER=codex）',
+  );
 
   assert.equal(existsSync(join(fixture.debtDir, 'codex-staleness.json')), true);
   assert.equal(existsSync(join(fixture.debtDir, `${flowSession}.json`)), false);
