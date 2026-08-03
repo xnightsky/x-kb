@@ -33,6 +33,24 @@ x-kb 的配置写动词**只有两个族**：`x-kb chain add|edit|rm`（改 `cli
 
 > 结论：消费方的运行时文件是 `extends` 增量，天生不适配「就地全量校验」的写动词。统一手编。
 
+## 坑 4 · override 是「全部命中后合并」，不是「先命中先赢」
+
+规则间合并的机制（排序、深合并、示例）见 [`config-model.md`](config-model.md) 与[设计标准](../../design/2026-07-20-overrides-target-selector.md) §六；这里只留消费方要记的三个后果：
+
+- 更具体的规则即使**声明在前面**，也排在链尾、赢同名 key；
+- 粗规则（如 `{host:'*', model:'weak'}`）没被细规则覆盖的字段会「继承」下来；
+- 想验证自己写的规则实际命中成什么样：`x-kb injection-policy --adapter claude --model weak --explain`（逐条列出命中规则与合并顺序）。
+
+## 坑 5 · override 三个暗坑：不能撤销、同级相交无告警、拼错 when 键变全局
+
+1. **不能撤销字段**：`deepMerge` 对 `undefined` 直接保留 base 值（`cli/lib/kb-injection-policy.mjs` 第 25 行），没有 unset 语义。粗规则设了的字段，细规则只能改成别的值、删不掉；想删只能改 base 或整条替换。
+2. **同级相交无告警**：两条具体度相同且都命中的规则（如 `{host:'claude'}` 与 `{host:'*', model:'weak'}` 对 `(claude, weak)`）按声明顺序后赢，但 validate **不报歧义**（设计承诺的告警登记为低优先未落地）。写这种组合要自己排顺序。
+3. **`when` 键拼错 = 全局规则**：schema 只校验 `when` 是对象、不校验维度键名（`cli/lib/kb-topology.mjs` 第 293–294 行）；匹配器只遍历 `host/model/situation`（`kb-injection-policy.mjs` 第 41–46 行）。`when: {hosts: 'claude'}` 这种拼错不会报错，而是静默变成 spec 0 的全局规则，命中所有 host。
+
+## 坑 6 · `when.model` 目前只在手动投影里生效
+
+三个 adapter 调投影都只传 `--adapter <host>`、不传 `--model`（claude：`extension/claude/kb-debt-hook.mjs` 第 241 行；pi：`extension/pi/index.mjs` 第 357 行；kimi：`extension/kimi/kb-kimi-hook.mjs` 第 233 行）。所以 `when: {model: ...}`（含 `{host:'*', model:...}`）在真实 hook 会话里**不会命中**，只有手动 `x-kb injection-policy --adapter X --model Y` 看得到。model 维策略要等 hook→投影的 model 传递打通后才生效。
+
 ## 操作纪律 · 手编 + 快照备份 + 只读校验
 
 固定三步走：

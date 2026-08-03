@@ -61,6 +61,10 @@ cli:                    # 增量几乎都落 cli：节点注册表 + flow + 场�
 
 **推论**：你在增量里写的每个新 id 都是纯追加，不动 base；填实同名槽是「补字段」不是「改 kind」；场景同 id 才替换、新 id 只追加。手编一份加法式 YAML 不会静默破坏 base——真出错（如改了 kind、引了不存在的成员）会在 `x-kb validate` 挡下。
 
+### override 规则之间：合并，不是短路
+
+上面表格管的是 extends **跨文件**合并；**同一份文件里 override 规则之间也是合并**——所有命中的规则都参与，按「具体度升序 → 同具体度按声明顺序」逐条深合并，越具体越后合并、后合并者赢同名 key。例如 `{host:'*', model:'weak'}`（具体度 1）设 `enabled:true`，`{host:'claude', model:'weak'}`（具体度 2）只改 `armThreshold`：claude 上最终 `enabled:true` 被继承、阈值来自细规则。完整语义与暗坑见 [`2026-07-20-overrides-target-selector.md`](../../design/2026-07-20-overrides-target-selector.md) §六 与 [`mechanics-gotchas.md`](mechanics-gotchas.md)。
+
 ## 校验走哪条路
 
 改完只跑一条只读命令：

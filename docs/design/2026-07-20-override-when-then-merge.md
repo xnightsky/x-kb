@@ -1,6 +1,6 @@
 ---
 title: override 条目形态与合并 —— {when, then} 收敛形 + 按-when 键合并（设计文档）
-status: draft（后续 plan；implementation: not-started）
+status: active（P1 {when, then} 形态、P2 按 when 键合并、P3 --explain 均已落地）
 date: 2026-07-20
 ---
 
@@ -10,6 +10,8 @@ date: 2026-07-20
 > 三者都是 [`2026-07-20-overrides-target-selector.md`](2026-07-20-overrides-target-selector.md) 通用标准的细化，注入策略是首个落地点
 > （[`2026-07-20-injection-policy-topologization-design.md`](2026-07-20-injection-policy-topologization-design.md)、已并入 main 的 CLI 基建切片
 > `docs/plans/2026-07-20-injection-policy-cli-infra.md`）。**本文不含 adapter 运行时改动。**
+
+**落地状态**：P1/P2/P3 均已实现——base 与测试 fixture 已采 `{when, then}` 形态；`mergeHook`/`mergeInjectionOverrides` 已进 `cli/lib/kb-topology-extends.mjs`；`--explain` 已进 `cli/commands/kb-injection-policy.mjs`。行为证据见 `tests/injection-policy.test.mjs` 与 `tests/topology-extends.test.mjs`。
 
 ## 一句话
 

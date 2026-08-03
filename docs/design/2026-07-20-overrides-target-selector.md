@@ -39,6 +39,8 @@ date: 2026-07-20
 
 **默认规则：任一维省略即 `*`（匹配全部）。** 故 `when: {host: claude}` ≡ `{host: claude, model: "*", situation: "*"}`。
 
+**运行时注意（2026-08-03 现状）**：注入消费方（claude/pi/kimi adapter）调用投影时均未传 `model`，`when.model`（含 `host:"*" + model` 的写法）当前只在手动 `x-kb injection-policy --adapter X --model Y` 时命中，真实 hook 会话里 model 维是盲区。打通 hook→投影的 model 传递后本条作废。
+
 ## 五、situation 词表（调研结果）
 
 `situation` **不是扁平枚举，是若干条"轴"**，每轴一个小值集；**可检测性逐 (host, situation) 不同**——测不到就当不了确定性 gate。
@@ -57,18 +59,73 @@ date: 2026-07-20
 - **x-kb 场景是最稳一轴**：与宿主无关、全确定。唯一 caveat：bootstrap 时还没选场景，场景门控在选定后生效。
 - **弱轴（信任/交互性）默认不进 v1 词表**：标为「登记、detectable 矩阵按宿主填、暂缓」，避免测不到却当真门控。
 
-## 六、解析：最具体者胜
+## 六、解析：合并，不是路由
 
-有效策略 = 从 `defaults` 起，把**所有命中的 override 按具体度从低到高依次深合并**：
+先给直觉：`override` 不是「第一个命中的规则生效、其余跳过」的路由表，而是**把所有命中的规则按固定顺序排成一条链、逐条深合并**。链上靠后的规则同名 key 赢，靠前规则的独有 key 全部保留。排序只看两个键：**先比具体度（非 `*` 维数，少者先合并），同具体度才比声明顺序（先声明者先合并）**。所以「写在后面」不保证赢，「更具体」才保证赢。
 
-1. 命中 = 每一维要么等于当前运行时值、要么是 `*`。
+有效策略 = 从 `defaults`（baseline）起，把**所有命中的 override 按具体度从低到高依次深合并**（实现：`cli/lib/kb-injection-policy.mjs` `resolveKindConfigTraced`）：
+
+1. 命中 = 每一维要么等于当前运行时值、要么是 `*`；**命中即参与，无短路**。
 2. **具体度 = `when` 里非 `*` 维的数量**；具体度高的后合并、覆盖低的。
-3. 同具体度冲突：以**声明顺序靠后者胜**；`validate` 对「同具体度且集合相交」的规则发歧义告警。
+3. 同具体度：以**声明顺序靠后者胜**（先声明者先合并，后被覆盖）。设计承诺的「同具体度且集合相交 → 歧义告警」**尚未实现**（低优先登记，见 [`2026-07-20-override-when-then-merge.md`](2026-07-20-override-when-then-merge.md) §四），当前静默按顺序决胜。
 
 ```text
-defaults ──▶ 命中的 0-维 override ──▶ 1-维 ──▶ 2-维 ──▶ 3-维（全指定）
-（越具体越靠右、越后合并、越覆盖左侧）
+defaults ──▶ 命中的 0-维 ──▶ 1-维 ──▶ 2-维 ──▶ 3-维（全指定）
+（越具体越靠右、越后合并、越覆盖左侧；每一级内部按声明顺序）
 ```
+
+### 6.1 深合并细则：继承 + 覆盖 + 新增
+
+合并是逐 key 的 `deepMerge`（`cli/lib/kb-injection-policy.mjs` 第 24–33 行）：
+
+- **普通对象递归逐 key 合并**（如 `events`）：同名子 key 由后合并者赢，异名子 key 共存；
+- **数组与标量整体替换**（通用规则；注入配置当前无数组字段，未来其它消费者适用）：后者给什么就是什么，不逐元素；
+- **`undefined` 不能删除字段**：`over === undefined` 时保留 base 值——没有 unset/delete 语义，粗规则设过的字段只能被覆盖、不能被撤销。
+
+### 6.2 工作示例：粗规则（`host: "*"`）与细规则并存
+
+```yaml
+staleness:
+  enabled: false                                  # baseline
+  armThreshold: 6
+  hardThreshold: 15
+  override:
+    - when: { host: '*', model: 'weak' }          # 粗规则 · 具体度 1
+      then:
+        enabled: true
+        events: { inject: Stop, account: Stop }
+        armThreshold: 8192
+        hardThreshold: 24576
+    - when: { host: 'claude', model: 'weak' }     # 细规则 · 具体度 2
+      then:
+        events: { inject: Context }
+        armThreshold: 42
+```
+
+对 target `(host: claude, model: weak)`，两条都命中，合并链 = 粗（spec 1）→ 细（spec 2），结果：
+
+```json
+{
+  "enabled": true,                                       // 继承：细规则没写，粗规则的值生效
+  "events": { "inject": "Context", "account": "Stop" },  // 嵌套对象递归合并：inject 被细覆盖、account 保留
+  "armThreshold": 42,                                    // 覆盖：细规则比粗规则的 8192 更具体，赢
+  "hardThreshold": 24576                                 // 继承：细规则没写，粗规则的值生效
+}
+```
+
+要点：细规则即使**声明在前也照样后合并**（排序先比具体度），`inject: Context` 赢；粗规则没被细规则碰过的字段以「继承」形式留在结果里。
+
+### 6.3 同级相交：声明顺序是唯一胜负键
+
+```yaml
+override:
+  - when: { host: 'claude' }                # spec 1，先声明
+    then: { armThreshold: 999 }
+  - when: { host: '*', model: 'weak' }      # spec 1，后声明
+    then: { armThreshold: 1 }
+```
+
+对 `(claude, weak)` 两条同为 spec 1、同时命中：后声明者赢（结果 `1`）；交换声明顺序结果变 `999`，且 validate **不报任何歧义**。想表达「claude 下的 weak 例外」，应写成 `{host: 'claude', model: 'weak'}`（spec 2），与任何单维规则都不再同级相交。
 
 ## 七、负向门控（`disable`）
 
