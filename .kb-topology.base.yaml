@@ -81,7 +81,7 @@ cli:
   # supported 是代码事实（extension/core/injection-capability.mjs），不进本块；validate 拦「给不支持点写 enabled」。
   hook:
     injection:
-      policyVersion: 2026-08-03.a
+      policyVersion: 2026-08-03.b
       bootstrap:
         enabled: true
       menu:
@@ -119,6 +119,15 @@ cli:
               armThreshold: 16384
               hardThreshold: 49152
               events: { inject: Stop, account: Stop }
+          - when: { host: '*', model: deepseek-v4-flash }   # 2026-08-03 Flash 统一档：跨宿主弱模型降频（标定同 codex 列）
+            then:                           #   不写 events/volumeUnit：各 host 单维规则经深合并保留（防伤 pi 的 context/agent_end、kimi 的 turns）
+              enabled: true                 #   model 维经通用层 KB_MODEL env → injection-policy --model 生效（codex wrapper 已喂入，其余宿主探测待接）
+              armThreshold: 16384
+              hardThreshold: 49152
+          - when: { host: kimi, model: deepseek-v4-flash }  # spec 2：kimi 走 turns 路径，bytes 阈值在 turns 下永不触发（静默死亡）→ 恢复 turns 基线
+            then:
+              armThreshold: 6
+              hardThreshold: 15
       nudge:
         enabled: true
         stallTicks: 2
@@ -132,6 +141,9 @@ cli:
             then:
               enabled: false
               scope: global
+          - when: { host: '*', model: deepseek-v4-flash }   # Flash 不自发下一跳，停滞提醒价值高 → 跨宿主显式开
+            then:                           #   只写 enabled：stallTicks/scope/events 继承 baseline 与各 host 单维规则
+              enabled: true                 #   唯一实效：kimi+Flash 从 shadow 翻 emit（其余宿主 nudge 本已开）
       flowGate:
         enabled: true
         events: { gate: PreToolUse }

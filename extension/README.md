@@ -130,6 +130,7 @@ node bin/setup-extension.mjs --host kimi --uninstall
 | 变量 | 作用 |
 |---|---|
 | `KB_DEBT_THRESHOLDS="L1,L2"` | 覆盖触发阈值（字节），置位即压过宿主投影（claude 默认 `8192,24576`；codex 默认 `16384,49152`）。演示时调低即易触发，如 `KB_DEBT_THRESHOLDS=2048` |
+| `KB_MODEL=<slug>` | 注入策略的 model 维：置位即让 `injection-policy` 投影带 `--model`，使 `when:{host:'*',model:...}` 统一档对该会话生效（如 `deepseek-v4-flash` 降频档）。Codex wrapper 已从官方 hooks payload 自动喂入；其余宿主原生探测待接，可手动设此 env 顶位 |
 | `KB_DEBT_DEBUG=1` | 把每个检查点的决策（volume/kbSync/armed/debt/level/inject）打到日志，便于排查 |
 | `KB_DEBT_LOG=<path>` | Pi 的注入／调试日志路径；Claude/Codex 固定写在各自债务状态目录的 `inject.log` |
 
