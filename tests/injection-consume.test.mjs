@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* injection-consume.test.mjs — 投影 staleness → reducer 输入的纯映射单测 */
 import assert from 'node:assert/strict';
-import { stalenessReducerConfig, stalenessVolume, isConfigDriveBroken, classifyInjectionLoad, configDriveBrokenNote } from '../extension/core/kb-injection-consume.mjs';
+import { stalenessReducerConfig, stalenessVolume, isConfigDriveBroken, classifyInjectionLoad, configDriveBrokenNote, injectionModelArgs } from '../extension/core/kb-injection-consume.mjs';
 
 let pass = 0, fail = 0;
 const ok = (n) => { pass++; console.log(`OK   ${n}`); };
@@ -109,6 +109,14 @@ try {
   assert.match(partial.message, /投影已加载/, 'projection-partial 文案点明投影已加载但缺该格');
   ok('configDriveBrokenNote：成因→文案+投影级');
 } catch (e) { bad('configDriveBrokenNote', e); }
+
+// 10. injectionModelArgs：KB_MODEL 通用 seam → --model 参数（未置位零变化）
+try {
+  assert.deepEqual(injectionModelArgs({}), [], 'KB_MODEL 未置位 → 不加参数（默认行为零变化）');
+  assert.deepEqual(injectionModelArgs({ KB_MODEL: '' }), [], 'KB_MODEL 空串 → 不加参数');
+  assert.deepEqual(injectionModelArgs({ KB_MODEL: 'deepseek-v4-flash' }), ['--model', 'deepseek-v4-flash'], 'KB_MODEL 置位 → --model <slug>');
+  ok('injectionModelArgs：KB_MODEL seam 真值表');
+} catch (e) { bad('injectionModelArgs', e); }
 
 console.log(`\ninjection-consume test: ${pass} ok, ${fail} failed`);
 process.exit(fail > 0 ? 1 : 0);

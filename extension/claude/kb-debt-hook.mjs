@@ -70,7 +70,7 @@ import {
   isFlowNextCommand,
 } from './kb-hook-events.mjs';
 import { wrapTag } from '../core/kb-tag.mjs';
-import { isConfigDriveBroken, stalenessReducerConfig, stalenessVolume, nudgeConfig, classifyInjectionLoad, configDriveBrokenNote } from '../core/kb-injection-consume.mjs';
+import { isConfigDriveBroken, stalenessReducerConfig, stalenessVolume, nudgeConfig, classifyInjectionLoad, configDriveBrokenNote, injectionModelArgs } from '../core/kb-injection-consume.mjs';
 
 const DEBUG = !!process.env.KB_DEBT_DEBUG;     // 置任意值 → 把内部决策/异常打到 stderr（不影响 stdout 注入契约）
 const STATE_TTL_MS = 24 * 60 * 60 * 1000;      // 24h 未改动即惰性淘汰（仿 kb-flow）
@@ -245,7 +245,7 @@ function done() { process.exit(0); }
  * @returns {object|null} 投影的 kinds 或 null（null → 调用方退回硬编码现状，永不破环）
  */
 function loadInjectionKinds(cwd, sessionId) {
-  const probe = loadInjectionProbe(cwd, ['injection-policy', '--adapter', DEBT_ADAPTER, '--json'], sessionId);
+  const probe = loadInjectionProbe(cwd, ['injection-policy', '--adapter', DEBT_ADAPTER, ...injectionModelArgs(), '--json'], sessionId);
   const loadKind = classifyInjectionLoad(probe);
   const kinds = (probe.parsed && probe.parsed.kinds) || null;
   const configPresent = probe.parsed ? probe.parsed.configPresent !== false : true;

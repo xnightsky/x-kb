@@ -50,7 +50,7 @@ import { resolve, dirname, basename } from 'node:path';
 import { appendFileSync, mkdirSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { evaluateKbDebt, evaluateFlowStall, KB_MARKER_RE, isKbDoctorCommand, isKbSkillPath } from '../core/kb-debt-core.mjs';
-import { stalenessReducerConfig, stalenessVolume, nudgeConfig, isConfigDriveBroken, classifyInjectionLoad, configDriveBrokenNote } from '../core/kb-injection-consume.mjs';
+import { stalenessReducerConfig, stalenessVolume, nudgeConfig, isConfigDriveBroken, classifyInjectionLoad, configDriveBrokenNote, injectionModelArgs } from '../core/kb-injection-consume.mjs';
 import { buildPreToolDecision } from '../core/kb-gate.mjs';
 import { wrapTag } from '../core/kb-tag.mjs';
 import { renderBootstrap, renderScenarioMenu } from '../core/kb-menu.mjs';
@@ -354,7 +354,7 @@ function loadInjectionProbe(args) {
  * @returns {object|null} 投影的 kinds 或 null（null → 调用方退回现状硬编码，永不破环）
  */
 function loadInjectionKinds() {
-  const probe = loadInjectionProbe(['injection-policy', '--adapter', 'pi', '--json']);
+  const probe = loadInjectionProbe(['injection-policy', '--adapter', 'pi', ...injectionModelArgs(), '--json']);
   const loadKind = classifyInjectionLoad(probe);
   const kinds = (probe.parsed && probe.parsed.kinds) || null;
   const configPresent = probe.parsed ? probe.parsed.configPresent !== false : true;

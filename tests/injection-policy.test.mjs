@@ -271,7 +271,7 @@ try {
   assert.equal(res.status, 0, res.stderr);
   const out = JSON.parse(res.stdout);
   assert.equal(out.adapter, 'pi');
-  assert.equal(out.policyVersion, '2026-08-03.a');       // 来自 base 块（Task 8）
+  assert.equal(out.policyVersion, '2026-08-03.b');       // 来自 base 块（Task 8）
   assert.equal(out.kinds.staleness.mode, 'emit');        // pi override enabled:true
   assert.equal(out.kinds.staleness.thresholds.volumeUnit, 'bytes', 'pi override 镜像 adapter 现状：bytes');
   assert.equal(out.kinds.staleness.thresholds.arm, 8192, 'pi 镜像 DEFAULT_CONFIG L1=8192');
@@ -298,6 +298,47 @@ try {
   assert.equal(out.kinds.flowGate.mode, 'emit');
   ok('CLI injection-policy：codex 单列投影');
 } catch (e) { bad('CLI codex 投影', e); }
+
+// 9c. Flash 统一档（when:{host:'*',model:deepseek-v4-flash}）：跨宿主投影生效，host 单维规则经深合并保留
+try {
+  // claude+flash：统一档降频阈值生效，events 继承 claude 单维规则
+  const claudeFlash = JSON.parse(runInjectionCli(['injection-policy', '--adapter', 'claude', '--model', 'deepseek-v4-flash', '--json']).stdout);
+  assert.equal(claudeFlash.kinds.staleness.mode, 'emit');
+  assert.equal(claudeFlash.kinds.staleness.thresholds.volumeUnit, 'bytes');
+  assert.equal(claudeFlash.kinds.staleness.thresholds.arm, 16384, 'claude+flash 统一档 L1');
+  assert.equal(claudeFlash.kinds.staleness.thresholds.hard, 49152, 'claude+flash 统一档 L2');
+  assert.deepEqual(claudeFlash.kinds.staleness.events, { inject: 'Stop', account: 'Stop' });
+
+  // pi+flash：统一档阈值生效，但 pi 的 events（context/agent_end）不被统一档覆盖
+  const piFlash = JSON.parse(runInjectionCli(['injection-policy', '--adapter', 'pi', '--model', 'deepseek-v4-flash', '--json']).stdout);
+  assert.equal(piFlash.kinds.staleness.mode, 'emit');
+  assert.equal(piFlash.kinds.staleness.thresholds.arm, 16384);
+  assert.equal(piFlash.kinds.staleness.thresholds.hard, 49152);
+  assert.deepEqual(piFlash.kinds.staleness.events, { inject: 'context', account: 'agent_end' }, 'pi 跨事件接线保留');
+
+  // kimi+flash：spec-2 恢复 turns 基线（bytes 阈值在 turns 路径下永不触发）；nudge 从 shadow 翻 emit
+  const kimiFlash = JSON.parse(runInjectionCli(['injection-policy', '--adapter', 'kimi', '--model', 'deepseek-v4-flash', '--json']).stdout);
+  assert.equal(kimiFlash.kinds.staleness.mode, 'emit');
+  assert.equal(kimiFlash.kinds.staleness.thresholds.volumeUnit, 'turns', 'kimi spec-2 压过统一档 bytes 阈值');
+  assert.equal(kimiFlash.kinds.staleness.thresholds.arm, 6);
+  assert.equal(kimiFlash.kinds.staleness.thresholds.hard, 15);
+  assert.equal(kimiFlash.kinds.nudge.mode, 'emit', 'kimi+flash nudge 经统一档翻开');
+  assert.equal(kimiFlash.kinds.nudge.scope, 'global', 'kimi 单维规则 scope 保留');
+
+  // codex+flash：与 codex 单列现状一致（同阈值，事件不变）
+  const codexFlash = JSON.parse(runInjectionCli(['injection-policy', '--adapter', 'codex', '--model', 'deepseek-v4-flash', '--json']).stdout);
+  assert.equal(codexFlash.kinds.staleness.mode, 'emit');
+  assert.equal(codexFlash.kinds.staleness.thresholds.arm, 16384);
+  assert.equal(codexFlash.kinds.staleness.thresholds.hard, 49152);
+  assert.deepEqual(codexFlash.kinds.staleness.events, { inject: 'Stop', account: 'Stop' });
+
+  // 回归守卫：claude 不带 --model → 现状零变化（shadow + 8192/24576）
+  const claudeDefault = JSON.parse(runInjectionCli(['injection-policy', '--adapter', 'claude', '--json']).stdout);
+  assert.equal(claudeDefault.kinds.staleness.mode, 'shadow', 'claude 无 model 仍 shadow');
+  assert.equal(claudeDefault.kinds.staleness.thresholds.arm, 8192);
+  assert.equal(claudeDefault.kinds.staleness.thresholds.hard, 24576);
+  ok('CLI injection-policy：Flash 统一档跨宿主投影');
+} catch (e) { bad('CLI Flash 统一档', e); }
 
 // —— --status 全矩阵（纯常量派生，无需拓扑）——
 try {
@@ -333,8 +374,8 @@ try {
   const loaded = loadTopology(baseTopologyPath);
   assert.equal(loaded.ok, true, (loaded.errors || []).join('; '));
   const inj = loaded.data.cli.hook.injection;
-  assert.equal(inj.policyVersion, '2026-08-03.a');
-  assert.equal(inj.staleness.override.length, 5);
+  assert.equal(inj.policyVersion, '2026-08-03.b');
+  assert.equal(inj.staleness.override.length, 7);
   const errs = validateTopologyExtended(loaded.data);
   assert.equal(errs.some((e) => e.includes('hook.injection')), false, `base 块交叉校验须通过: ${errs.join('; ')}`);
   ok('base .kb-topology.base.yaml 自带合法 hook.injection 块');
@@ -354,6 +395,11 @@ try {
   // M2: 未知/拼错 host → 被拒（即便不带 enabled:true）
   const badHost = validateTopologyExtended(fullTopo({ staleness: { enabled: false, override: [{ when: { host: 'cluade' }, then: { armThreshold: -5 } }] } }));
   assert.equal(hasErr(badHost, 'when.host=cluade 不是已知 host'), true, 'M2：拼错 host 被拒');
+
+  // I1 闭合：host:'*' + model 的坏值藏在通配背后 → 展开全已知 host 投影校验后被抓
+  const badStarEvt = validateTopologyExtended(fullTopo({ staleness: { enabled: false, override: [{ when: { host: '*' , model: 'weak' }, then: { events: { inject: 'BOGUS' } } }] } }));
+  assert.equal(hasErr(badStarEvt, 'events.inject=BOGUS 不在允许集'), true, "I1：host:'*'+model 坏 event 被抓");
+  assert.equal(hasErr(badStarEvt, '/weak'), true, "I1：host:'*' 展开后错误串标注 model 维");
 
   // 合法 model 维 override 不误报（nudge 块带 kimi scope:global override，同 Test 8 注）
   const goodModel = validateTopologyExtended(fullTopo({

@@ -80,7 +80,7 @@ import { resolve, dirname, basename } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { buildBootstrapMessage, buildPreToolDecision, isFlowNextCommand, buildStalenessMessage, buildNudgeMessage, buildStopDecision } from './kb-kimi-events.mjs';
 import { evaluateKbDebt, evaluateFlowStall } from '../core/kb-debt-core.mjs';
-import { isConfigDriveBroken, stalenessReducerConfig, stalenessVolume, nudgeConfig, classifyInjectionLoad, configDriveBrokenNote } from '../core/kb-injection-consume.mjs';
+import { isConfigDriveBroken, stalenessReducerConfig, stalenessVolume, nudgeConfig, classifyInjectionLoad, configDriveBrokenNote, injectionModelArgs } from '../core/kb-injection-consume.mjs';
 
 const DEBUG = !!process.env.KB_KIMI_DEBUG;
 
@@ -230,7 +230,7 @@ function done() { process.exit(0); }
  * @returns {object|null} 投影的 kinds 或 null（null → 调用方退回硬编码现状，永不破环）
  */
 function loadInjectionKinds(cwd, event) {
-  const probe = loadInjectionProbe(cwd, ['injection-policy', '--adapter', 'kimi', '--json'], event);
+  const probe = loadInjectionProbe(cwd, ['injection-policy', '--adapter', 'kimi', ...injectionModelArgs(), '--json'], event);
   const loadKind = classifyInjectionLoad(probe);
   const kinds = (probe.parsed && probe.parsed.kinds) || null;
   const configPresent = probe.parsed ? probe.parsed.configPresent !== false : true;

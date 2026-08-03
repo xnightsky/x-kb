@@ -139,7 +139,8 @@ export function resolveInjectionPolicy(topology, target, capability = INJECTION_
 }
 
 /** 枚举需跑 R2/R3/R4 的校验目标：host 基线 + 各 override 声明的 (host, model) 元组（去重）。
- *  闭合 model 维盲区（藏在 when.model 背后的坏值也被投影校验）；situation 维照 D5 缓做，不枚举。 */
+ *  闭合 model 维盲区（藏在 when.model 背后的坏值也被投影校验）；when.host='*' 且带 model 时展开全已知 host；
+ *  situation 维照 D5 缓做，不枚举。 */
 function collectValidationTargets(cfg) {
   const seen = new Set();
   const targets = [];
@@ -159,7 +160,10 @@ function collectValidationTargets(cfg) {
     const kc = cfg[kind];
     for (const o of (Array.isArray(kc?.override) ? kc.override : [])) {
       const h = o?.when?.host;
-      if (h !== undefined && h !== '*') add(h, o?.when?.model);
+      const m = o?.when?.model;
+      if (h !== undefined && h !== '*') { add(h, m); continue; }
+      // host:'*' + model：展开全已知 host 校验（统一档的坏 events/阈值藏在通配背后也跑投影校验，闭合 I1 盲区）
+      if (h === '*' && m !== undefined) for (const known of INJECTION_HOSTS) add(known, m);
     }
   }
   return targets;

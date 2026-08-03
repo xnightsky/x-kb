@@ -58,6 +58,9 @@ async function main() {
     // 2026-08-03 起 codex 在 DSL 单列，退役原「Stop 强开 KB_DEBT_EMIT=1」的 env 分叉；
     // 用户手动设的 KB_DEBT_EMIT 原样透传，仍在 delegate 内压过投影（契约语义不变）。
     env.KB_DEBT_ADAPTER = 'codex';
+    // model 维：官方 hooks payload 公共字段含 model（active model slug），喂入通用层 KB_MODEL seam，
+    // 让 when:{host:'*',model:...} 统一档对 codex 运行时生效；显式 KB_MODEL 优先，不覆盖。
+    if (payload.model && !env.KB_MODEL) env.KB_MODEL = String(payload.model);
 
     const delegate = env.KB_CODEX_DELEGATE_PATH
       || resolve(here, '..', 'claude', 'kb-debt-hook.mjs');

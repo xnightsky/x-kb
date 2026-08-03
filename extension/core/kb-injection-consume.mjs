@@ -10,6 +10,21 @@
 import { INJECTION_CAPABILITY } from './injection-capability.mjs';
 
 /**
+ * 通用 model 维 seam：显式 `KB_MODEL` env → injection-policy 的 `--model` 参数片段。
+ * 四 adapter（claude delegate / codex wrapper 委托 / pi / kimi）共用同一约定：
+ * `KB_MODEL` 置位即拼 `--model <slug>`（显式 env 压过宿主原生探测，与 KB_DEBT_EMIT 等
+ * env 优先哲学一致）；未置位返回空数组 → 投影退回 host-only，与 model 维接通前行为一致。
+ * 宿主原生喂入（如 codex wrapper 把 payload.model 写入 KB_MODEL）发生在各自薄层，
+ * 通用层只认 env；model slug 归一（别名表）后续独立做。
+ * @param {NodeJS.ProcessEnv} [env=process.env]
+ * @returns {string[]} `['--model', slug]` 或 `[]`
+ */
+export function injectionModelArgs(env = process.env) {
+  const slug = env.KB_MODEL;
+  return slug ? ['--model', String(slug)] : [];
+}
+
+/**
  * 投影 staleness → reducer config：仅在 arm/hard/cooldown 为有限数时设入，
  * 否则留空让 evaluateKbDebt 用 DEFAULT_CONFIG 兜底（避免用 undefined 覆盖默认）。
  * @param {object|null|undefined} staleness - 投影的 kinds.staleness（含 thresholds:{volumeUnit,arm,hard,cooldown}）。

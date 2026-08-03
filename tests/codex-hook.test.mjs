@@ -47,6 +47,7 @@ if (process.env.FAKE_RECORD_PATH) {
       debtSession: process.env.KB_DEBT_SESSION ?? null,
       debtEmit: process.env.KB_DEBT_EMIT ?? null,
       debtAdapter: process.env.KB_DEBT_ADAPTER ?? null,
+      kbModel: process.env.KB_MODEL ?? null,
       flowSession: process.env.KB_FLOW_SESSION ?? null,
       claudeSession: process.env.CLAUDE_CODE_SESSION_ID ?? null,
       xkbDir: process.env.X_KB_DIR ?? null,
@@ -266,6 +267,7 @@ after(() => rmSync(workDir, { recursive: true, force: true }));
 
 const ISOLATED_ENV_KEYS = [
   'KB_DEBT_ADAPTER',
+  'KB_MODEL',
   'KB_DEBT_DEBUG',
   'KB_CODEX_DELEGATE_PATH',
   'KB_CODEX_DELEGATE_TIMEOUT_MS',
@@ -603,6 +605,21 @@ test('wrapper 固定下发 KB_DEBT_ADAPTER=codex，KB_DEBT_EMIT 全事件原样�
   assert.equal(ambient.record.env.debtEmit, 'ambient');
 });
 
+test('wrapper 把 payload.model 喂入 KB_MODEL（显式 env 优先，无 model 不置位）', () => {
+  // model 维统一档（when:{host:'*',model:...}）经通用层 KB_MODEL seam 生效；
+  // codex 官方 hooks payload 公共字段含 model，wrapper 负责喂入，显式 KB_MODEL 不覆盖。
+  const fed = runRecorded({ hook_event_name: 'Stop', session_id: 'm1', model: 'deepseek-v4-flash' });
+  assert.equal(fed.record.env.kbModel, 'deepseek-v4-flash', 'payload.model 喂入 KB_MODEL');
+
+  const explicit = runRecorded({ hook_event_name: 'Stop', session_id: 'm2', model: 'deepseek-v4-flash' }, {
+    KB_MODEL: 'my-explicit-model',
+  });
+  assert.equal(explicit.record.env.kbModel, 'my-explicit-model', '显式 KB_MODEL 优先，不被 payload.model 覆盖');
+
+  const absent = runRecorded({ hook_event_name: 'SessionStart' });
+  assert.equal(absent.record.env.kbModel, null, 'payload 无 model → KB_MODEL 不置位');
+});
+
 test('真实 delegate 的 SessionStart 输出完整 bootstrap、menu-only 并在 CLI 双失败时留白', () => {
   const payload = {
     hook_event_name: 'SessionStart',
@@ -756,6 +773,7 @@ test('真实 delegate 的 Stop 路由债提醒转换为 Codex block 且状态仍
   const payload = {
     hook_event_name: 'Stop',
     session_id: 'codex-staleness',
+    model: 'deepseek-v4-flash',
   };
   const env = {
     KB_FLOW_SESSION: flowSession,
@@ -778,8 +796,8 @@ test('真实 delegate 的 Stop 路由债提醒转换为 Codex block 且状态仍
   assert.ok(policyCalls.length > 0, 'delegate 应查询 injection-policy 投影');
   assert.deepEqual(
     policyCalls[0].args,
-    ['injection-policy', '--adapter', 'codex', '--json'],
-    'codex wrapper 应让 delegate 读 host:codex 投影（KB_DEBT_ADAPTER=codex）',
+    ['injection-policy', '--adapter', 'codex', '--model', 'deepseek-v4-flash', '--json'],
+    'codex wrapper 应让 delegate 读 host:codex 投影（KB_DEBT_ADAPTER=codex），并透传 model 维（payload.model→KB_MODEL）',
   );
 
   assert.equal(existsSync(join(fixture.debtDir, 'codex-staleness.json')), true);
