@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
-import { traceRecall, resolveTracePath, TRACE_FILENAME } from '../cli/lib/kb-trace.mjs';
+import { traceRecall, resolveTracePath, localIsoWithOffset, TRACE_FILENAME } from '../cli/lib/kb-trace.mjs';
 import { topologyPath } from '../cli/lib/kb-topology.mjs';
 
 let pass = 0, fail = 0;
@@ -57,6 +57,7 @@ try {
   assert.equal(rec.count, 3);
   assert.deepEqual(rec.ids, ['a', 'b', 'c']);
   assert.ok(typeof rec.ts === 'string' && rec.ts.includes('T'), 'ts 应为 ISO 字符串');
+  assert.match(rec.ts, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}[+-]\d{2}:\d{2}$/, 'ts 应为本地时间 + offset（如 2026-08-07T14:02:40.441+08:00）');
   rmSync(dir, { recursive: true, force: true });
   ok('trace 开启：追加一行、缺 env → source=manual');
 } catch (e) { bad('trace enabled manual', e); }
@@ -112,6 +113,18 @@ try {
   rmSync(dir, { recursive: true, force: true });
   ok('trace 盖 policyVersion（有块盖值、无块 null）');
 } catch (e) { bad('trace policyVersion', e); }
+
+// N+1. localIsoWithOffset：本地时分秒 + 本机 offset（确定性，跟随运行环境时区）
+try {
+  const d = new Date(2026, 7, 7, 14, 2, 40, 441);        // 本地时间 2026-08-07 14:02:40.441
+  const s = localIsoWithOffset(d);
+  const pad = (n) => String(n).padStart(2, '0');
+  const offMin = -d.getTimezoneOffset();
+  const expect = `2026-08-07T14:02:40.441${offMin >= 0 ? '+' : '-'}${pad(Math.floor(Math.abs(offMin) / 60))}:${pad(Math.abs(offMin) % 60)}`;
+  assert.equal(s, expect, '本地墙钟 + 本机 offset');
+  assert.match(localIsoWithOffset(), /[+-]\d{2}:\d{2}$/, '默认当前时间也带 offset，不再以 Z 结尾');
+  ok('localIsoWithOffset：本地时间 + offset 格式确定');
+} catch (e) { bad('localIsoWithOffset', e); }
 
 console.log(`\ntrace test: ${pass} ok, ${fail} failed`);
 process.exit(fail > 0 ? 1 : 0);

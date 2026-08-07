@@ -26,6 +26,23 @@ import { isTraceEnabled, topologyPath } from './kb-topology.mjs';
 export const TRACE_FILENAME = 'recall-trace.jsonl';
 
 /**
+ * 本地时间 ISO 字符串（带时区 offset），如 2026-08-07T14:02:40.441+08:00。
+ * 人读 trace 时与本地时钟一致，offset 又保证了无歧义、可跨时区换算。
+ *
+ * @param {Date} [d]
+ * @returns {string}
+ */
+export function localIsoWithOffset(d = new Date()) {
+  const pad = (n, w = 2) => String(n).padStart(w, '0');
+  const offMin = -d.getTimezoneOffset();                // UTC 以东为正（分钟）
+  const sign = offMin >= 0 ? '+' : '-';
+  const abs = Math.abs(offMin);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` +
+    `T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds(), 3)}` +
+    `${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
+}
+
+/**
  * 解析 trace 落盘绝对路径。
  * cli.trace.path（loader 已插值）优先；否则缺省 = 运行时拓扑文件同目录/recall-trace.jsonl。
  *
@@ -49,7 +66,7 @@ export function traceRecall(topology, entry) {
   try {
     if (!isTraceEnabled(topology)) return;               // 默认关：未显式开启即静默
     const record = {
-      ts: new Date().toISOString(),
+      ts: localIsoWithOffset(),                          // 本地时间 + offset，如 2026-08-07T14:02:40.441+08:00
       source: process.env.X_KB_SOURCE || 'manual',       // hook 子进程置 hook；缺省 manual（主动）
       event: process.env.X_KB_EVENT || null,             // hook 事件名（SessionStart/UserPromptSubmit/PreToolUse/Stop）；manual 为 null
       session: process.env.KB_FLOW_SESSION || process.env.CLAUDE_CODE_SESSION_ID || null,
