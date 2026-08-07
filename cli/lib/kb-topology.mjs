@@ -257,6 +257,7 @@ export function validateTopologySchema(data) {
     } else {
       if ('enable' in trace && typeof trace.enable !== 'boolean') errors.push('cli.trace.enable 必须是布尔');
       if ('path' in trace && typeof trace.path !== 'string') errors.push('cli.trace.path 必须是字符串');
+      if ('maxBytes' in trace && (typeof trace.maxBytes !== 'number' || trace.maxBytes < 0)) errors.push('cli.trace.maxBytes 必须是非负数值（0 = 关闭轮转）');
     }
   }
   if ('hook' in cli) {

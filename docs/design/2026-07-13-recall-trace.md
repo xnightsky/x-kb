@@ -20,7 +20,10 @@ cli:
   trace:
     enable: false        # 默认关（缺省即 false，与 cli.enable 默认 true 相反）
     path: <可选>         # 缺省 = 运行时拓扑文件同目录/recall-trace.jsonl；可用 ${REPO_ROOT}/${X_KB_HOME}
+    maxBytes: <可选>     # 轮转阈值，缺省 1 MiB；append 前文件超阈值 → 整文件改名 <file>.1（单备份）；0 = 关闭轮转
 ```
+
+体积控制：心跳去重（新条目与文件末行仅 ts 不同 → 跳过不写，压住 attention 菜单轮询类心跳）+ 单备份轮转。
 
 trace 条目（一行一条 JSONL）：`{ts, source, host, event, session, repo, verb, ...}`——
 `scenarios`→`{count, ids}`；`scenario`→`{id, matched, hops}`；`attention`→`{mode}`；

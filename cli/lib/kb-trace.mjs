@@ -16,15 +16,25 @@
  *
  * 落盘全程 best-effort：任何异常都吞掉、绝不抛（仿 kb-flow.writeSyncMarker / kb-debt-hook.logInjection）——
  * 观测失败绝不能影响召回本身。
+ *
+ * 体积控制（2026-08-07 追加）：
+ *   - 心跳去重：新条目与文件末行仅 ts 不同（连续重复心跳，如 attention 菜单轮询）→ 跳过不写；
+ *   - 轮转：append 前文件 ≥ cli.trace.maxBytes（缺省 1 MiB，置 0 关闭）→ 整文件改名 <file>.1（单备份、覆盖旧的）。
  */
 
-import { appendFileSync, mkdirSync } from 'node:fs';
+import { appendFileSync, mkdirSync, existsSync, statSync, renameSync, openSync, readSync, closeSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { isTraceEnabled, topologyPath } from './kb-topology.mjs';
 import { findRepoRoot } from './kb-paths.mjs';
 
 /** 缺省 trace 文件名（落在运行时拓扑文件同目录）。 */
 export const TRACE_FILENAME = 'recall-trace.jsonl';
+
+/** 缺省轮转阈值（cli.trace.maxBytes 未配置时）；置 0 关闭轮转。 */
+export const TRACE_DEFAULT_MAX_BYTES = 1024 * 1024; // 1 MiB
+
+/** 心跳去重的末行读取窗口：末行超过此长度则比对失败、照常 append（fail-open，不漏记）。 */
+const TAIL_READ_BYTES = 8192;
 
 /**
  * 本地时间 ISO 字符串（带时区 offset），如 2026-08-07T14:02:40.441+08:00。
@@ -57,6 +67,38 @@ export function resolveTracePath(topology) {
 }
 
 /**
+ * 读文件最后一个非空行（只读尾部窗口，不整文件加载）；文件不存在/为空 → null。
+ * @param {string} file
+ * @returns {string|null}
+ */
+function readLastLine(file) {
+  if (!existsSync(file)) return null;
+  const fd = openSync(file, 'r');
+  try {
+    const size = statSync(file).size;
+    if (size === 0) return null;
+    const buf = Buffer.alloc(Math.min(size, TAIL_READ_BYTES));
+    readSync(fd, buf, 0, buf.length, size - buf.length);
+    const lines = buf.toString('utf-8').split('\n').filter((l) => l.trim() !== '');
+    return lines.length ? lines[lines.length - 1] : null;
+  } finally { closeSync(fd); }
+}
+
+/** 去掉行首的 ts 字段（record 字面量里 ts 恒为第一键）→ 用于「仅 ts 不同」的心跳判重。 */
+const stripTs = (line) => line.replace(/^\{"ts":"[^"]*",/, '{');
+
+/**
+ * append 前按需轮转：文件 ≥ maxBytes → 整文件改名 <file>.1（单备份、覆盖旧的）。
+ * @param {string} file @param {number} maxBytes
+ * @returns {void}
+ */
+function rotateIfNeeded(file, maxBytes) {
+  if (!(maxBytes > 0) || !existsSync(file)) return;
+  if (statSync(file).size < maxBytes) return;
+  renameSync(file, `${file}.1`);
+}
+
+/**
  * 追加一条召回 trace（JSONL 一行）。未开启则 no-op；任何异常都吞掉、绝不抛。
  *
  * @param {object|null} topology - 已加载的拓扑（读 cli.trace.enable / path）
@@ -78,6 +120,10 @@ export function traceRecall(topology, entry) {
     };
     const file = resolveTracePath(topology);
     mkdirSync(dirname(file), { recursive: true });        // 缺省 .tmp/.x-kb/ 可能尚不存在
-    appendFileSync(file, JSON.stringify(record) + '\n');  // append 不覆盖，天然可 tail
+    const line = JSON.stringify(record);
+    const last = readLastLine(file);
+    if (last !== null && stripTs(last) === stripTs(line)) return; // 连续重复心跳（仅 ts 不同）→ 跳过
+    rotateIfNeeded(file, topology?.cli?.trace?.maxBytes ?? TRACE_DEFAULT_MAX_BYTES);
+    appendFileSync(file, line + '\n');                    // append 不覆盖，天然可 tail
   } catch { /* 观测失败绝不影响召回主流程 */ }
 }

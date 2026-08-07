@@ -1235,15 +1235,16 @@ try {
   ok('validateTopologySchema cli.trace 非对象报错');
 } catch (e) { bad('schema cli.trace non-object', e); }
 
-// N+54. schema 负例：cli.trace.enable 非布尔 / cli.trace.path 非字符串报错
+// N+54. schema 负例：cli.trace.enable 非布尔 / cli.trace.path 非字符串 / cli.trace.maxBytes 非非负数值报错
 try {
   const errors = validateTopologySchema({
     version: 2, skills: {},
-    cli: { router: 'router', trace: { enable: 'yes', path: 123 }, flow: { machines: [] }, scenarios: [] },
+    cli: { router: 'router', trace: { enable: 'yes', path: 123, maxBytes: -1 }, flow: { machines: [] }, scenarios: [] },
   });
   assert.ok(errors.some((e) => e.includes('cli.trace.enable 必须是布尔')), errors.join('; '));
   assert.ok(errors.some((e) => e.includes('cli.trace.path 必须是字符串')), errors.join('; '));
-  ok('validateTopologySchema cli.trace.enable/path 类型校验');
+  assert.ok(errors.some((e) => e.includes('cli.trace.maxBytes 必须是非负数值')), errors.join('; '));
+  ok('validateTopologySchema cli.trace.enable/path/maxBytes 类型校验');
 } catch (e) { bad('schema cli.trace field types', e); }
 
 // N+55. schema 正例：合法 cli.trace{enable:true,path:'...'} → 0 错误

@@ -7,7 +7,7 @@
  */
 
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, existsSync, readFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { traceRecall, resolveTracePath, localIsoWithOffset, TRACE_FILENAME } from '../cli/lib/kb-trace.mjs';
@@ -129,6 +129,37 @@ try {
   assert.match(localIsoWithOffset(), /[+-]\d{2}:\d{2}$/, '默认当前时间也带 offset，不再以 Z 结尾');
   ok('localIsoWithOffset：本地时间 + offset 格式确定');
 } catch (e) { bad('localIsoWithOffset', e); }
+
+// N+2. 心跳去重：连续条目仅 ts 不同 → 跳过；任一字段变化照常写
+try {
+  const dir = mkdtempSync(join(tmpdir(), 'kbtrace-dedup-'));
+  const file = join(dir, 't.jsonl');
+  const topo = { cli: { trace: { enable: true, path: file } } };
+  traceRecall(topo, { verb: 'attention', mode: 'menu', count: 13 });
+  traceRecall(topo, { verb: 'attention', mode: 'menu', count: 13 }); // 仅 ts 不同 → 去重
+  traceRecall(topo, { verb: 'attention', mode: 'menu', count: 14 }); // 内容变化 → 写
+  const lines = readLines(file);
+  assert.equal(lines.length, 2, '连续重复心跳应被去重成 1 条');
+  assert.equal(lines[1].count, 14, '字段变化的条目不丢');
+  rmSync(dir, { recursive: true, force: true });
+  ok('trace 心跳去重：连续重复（仅 ts 不同）跳过，字段变化不丢');
+} catch (e) { bad('trace dedup', e); }
+
+// N+3. 轮转：append 前文件 ≥ maxBytes → 整文件改名 <file>.1（单备份）；maxBytes=0 关闭轮转
+try {
+  const dir = mkdtempSync(join(tmpdir(), 'kbtrace-rotate-'));
+  const file = join(dir, 't.jsonl');
+  writeFileSync(file, 'x'.repeat(300) + '\n', 'utf-8');            // 预置超阈值内容
+  const topo = { cli: { trace: { enable: true, path: file, maxBytes: 100 } } };
+  traceRecall(topo, { verb: 'scenarios', count: 1 });
+  assert.equal(readFileSync(`${file}.1`, 'utf-8'), 'x'.repeat(300) + '\n', '旧内容整体进 .1 备份');
+  assert.equal(readLines(file).length, 1, '新文件只含新行');
+  const topoNoRot = { cli: { trace: { enable: true, path: file, maxBytes: 0 } } };
+  traceRecall(topoNoRot, { verb: 'scenarios', count: 2 });
+  assert.equal(readLines(file).length, 2, 'maxBytes=0 关闭轮转、继续追加');
+  rmSync(dir, { recursive: true, force: true });
+  ok('trace 轮转：超阈值整文件改名 .1；maxBytes=0 关闭');
+} catch (e) { bad('trace rotation', e); }
 
 console.log(`\ntrace test: ${pass} ok, ${fail} failed`);
 process.exit(fail > 0 ? 1 : 0);
