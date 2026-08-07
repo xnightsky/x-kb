@@ -29,6 +29,7 @@
 | 指令衰减与再注入 | [instruction-decay-reinjection.md](instruction-decay-reinjection.md) | 长上下文指令遵从衰减（U 形位置偏置/指令稀释/注意力预算）的论文级根因 + 再注入有效形态（决策点·最大 recency·单一用途）+ 反方；KB 强制机制 phase-1/phase-2 设计依据 |
 | 路由 Hook 再同步 | [routing-hook-resync.md](routing-hook-resync.md) | resync 债机制特有调研：债累加(volume staleness)作漂移代理 + 漂移=可控均衡的控制律(Drift No More) + L1→L2 换杠杆非加音量的信源；2026-06-16 resync 设计的配套调研，根因 research-first 复用 instruction-decay 不重复 |
 | Agent 任务执行策略 | [2026-07-14-agent-task-execution-strategy-calibration.md](2026-07-14-agent-task-execution-strategy-calibration.md) | 持续依据与开发进度账本：以 inline/tracked/resumable 表达执行连续性，明确 DONE/PARTIAL/NOT STARTED/DECISION PENDING、宿主真测证据和下一步切口 |
+| 模型能力评估 | [model-capability-research.md](model-capability-research.md) | Artificial Analysis 横向筛选、官方资料与原始 benchmark 核验、目标任务实测、证据时效与复测条件 |
 
 ## 设计
 
