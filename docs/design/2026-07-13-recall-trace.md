@@ -23,19 +23,23 @@ cli:
 ```
 
 trace 条目（一行一条 JSONL）：`{ts, source, host, event, session, repo, verb, ...}`——
-`scenarios`→`{count, ids}`；`scenario`→`{id, matched, hops}`；`attention`→`{mode}`。
+`scenarios`→`{count, ids}`；`scenario`→`{id, matched, hops}`；`attention`→`{mode}`；
+`flow`→`{action: start|next|abort, instance, hops?}`（`next` 另带 `{node, pos, completed}`，`completed=true` 即消费完成信号）；
+`run-node`→`{id, ok}`。`flow` 条目的 `session` 落 flow 桶键（env 缺省时为 `default`）。
 `ts` 为本地时间 + 时区 offset（如 `2026-08-07T14:02:40.441+08:00`）；`repo` 记宿主仓根（`findRepoRoot(cwd)`），不记 cwd。
 
 ## 判据 / 落盘 helper
 - `isTraceEnabled(topology)` → `topology?.cli?.trace?.enable === true`（`cli/lib/kb-topology.mjs`，**默认关**）。
 - `resolveTracePath(topology)` / `traceRecall(topology, entry)`（新模块 `cli/lib/kb-trace.mjs`）。
 
-## 埋点（CLI 召回三面）
+## 埋点（CLI 召回三面 + 消费两面）
 | 命令 | 埋点 | trace 字段 |
 |---|---|---|
 | `scenarios` | 算完菜单后（disabled 分支另记） | `verb:'scenarios', count, ids` / `disabled:true` |
 | `scenario <id>` | 定位后（disabled/未命中/命中） | `verb:'scenario', id, matched, hops` |
 | `attention` | 各 mode 分支（JSON 探针为主，human menu 委托 scenarios 不重复） | `verb:'attention', mode` |
+| `flow start/next/abort` | 状态机写盘/清盘成功后（`cli/domain/kb-flow.mjs`，手写 flow 无拓扑时 no-op） | `verb:'flow', action, instance, hops / node, pos, completed` |
+| `run-node <id>` | 执行完拿到退出码后 | `verb:'run-node', id, ok` |
 
 ## 校验（schema，`validateTopologySchema`）
 `cli.trace` 若存在须为对象；`cli.trace.enable` 须布尔；`cli.trace.path` 须字符串。默认省略向后兼容。

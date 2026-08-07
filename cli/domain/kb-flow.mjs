@@ -41,6 +41,7 @@ import { tmpdir } from 'node:os';
 import { resolve, dirname, basename, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseTopology } from '../lib/kb-topology.mjs';
+import { traceRecall } from '../lib/kb-trace.mjs';
 import { instantiateChainFromTopology } from './kb-topology-flow.mjs';
 
 const STATE_TTL_MS = 24 * 60 * 60 * 1000; // 24h 未改动即自然淘汰（OS temp 周期清理为二道保险）
@@ -98,6 +99,19 @@ export function parseChain(str) {
 const readStateFile = (p) => (existsSync(p) ? JSON.parse(readFileSync(p, 'utf-8')) : null);
 const writeStateFile = (p, s) => { mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, JSON.stringify(s, null, 2), 'utf-8'); };
 const clearStateFile = (p) => { if (existsSync(p)) rmSync(p); };
+
+/**
+ * flow 消费留痕（best-effort）：手写 flow / 无拓扑时 parseTopology 抛 → topology=null →
+ * isTraceEnabled(null)=false 纯 no-op。session 覆盖为 flow 桶键（env 缺省时为 'default'，
+ * 比 null 更能把 start/next/abort 串到同一桶）。traceRecall 本身全程吞错，绝不回流影响主流程。
+ * @param {object} entry
+ * @returns {void}
+ */
+function traceFlow(entry) {
+  let topology = null;
+  try { topology = parseTopology(); } catch { /* 手写 flow / 拓扑不可用 → trace 关闭态 no-op */ }
+  traceRecall(topology, { session: sessionKey(), ...entry });
+}
 
 /**
  * 给指定 flow 实例的当前节点记录一次 gate 通过凭据。
@@ -336,6 +350,7 @@ export function runFlowCli(args) {
     chain[0].status = 'current';
     const state = { chain, cursor: 0 };
     writeStateFile(file, state);
+    traceFlow({ verb: 'flow', action: 'start', instance: instanceName, hops: chain.length });
     console.log(render(`链路启动 · ${chain.length} 跳（实例：${instanceName}）`, state, instanceName, { print: wantPrint }));
     return 0;
   }
@@ -355,6 +370,7 @@ export function runFlowCli(args) {
     cur.status = 'done';
     cur.result = result;
     state.cursor += 1;
+    traceFlow({ verb: 'flow', action: 'next', instance: name, node: cur.node, pos: state.cursor, hops: state.chain.length, completed: state.cursor >= state.chain.length });
     if (state.cursor < state.chain.length) {
       state.chain[state.cursor].status = 'current';
       writeStateFile(file, state);
@@ -427,6 +443,7 @@ export function runFlowCli(args) {
     }
     const file = stateFile(name);
     clearStateFile(file);
+    traceFlow({ verb: 'flow', action: 'abort', instance: name });
     console.log(`**[kb-flow]** 实例 "${name}" 链路已中止，状态已清。`);
     return 0;
   }

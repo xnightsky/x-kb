@@ -2140,5 +2140,43 @@ try {
   } catch (e) { bad(testName, e); }
 }
 
+// 51) E2E：flow 消费留痕（start/next 推进/completed + abort）+ run-node 留痕；session 落 flow 桶键
+{
+  const testName = 'consume trace E2E: flow start/next/abort + run-node';
+  try {
+    const dir = mkdtempSync(join(tmpdir(), 'kbtrace-flow-' + Date.now() + '-'));
+    const tracefile = join(dir, 'recall-trace.jsonl');
+    const flowdir = join(dir, 'flow-state');
+    const cfg = join(dir, '.kb-topology.yaml');
+    const yaml = `extends: ${JSON.stringify(baseTopologyPath)}\nversion: 2\nskills: {}\ncli:\n  flow:\n    machines: []\n  scenarios: []\n  nodes:\n    t-ok: { kind: script, run: 'exit 0' }\n  trace:\n    enable: true\n    path: ${JSON.stringify(tracefile)}\n`;
+    writeFileSync(cfg, yaml, 'utf-8');
+    const env = { ...process.env, X_KB_DIR: dir, KB_FLOW_DIR: flowdir };
+    // 清掉会话/归因 env → session 应落 flow 桶键 'default'
+    for (const k of ['KB_FLOW_SESSION', 'CLAUDE_CODE_SESSION_ID', 'X_KB_SOURCE', 'X_KB_EVENT', 'X_KB_HOST']) delete env[k];
+
+    const run = (args) => spawnSync(process.execPath, [cli, ...args], { encoding: 'utf-8', env });
+    assert.equal(run(['flow', 'start', 'n1,n2']).status, 0, 'flow start 应成功');
+    assert.equal(run(['flow', 'next', '--on', 'main', '--result', 'x']).status, 0, 'flow next 1 应成功');
+    assert.equal(run(['flow', 'next', '--on', 'main', '--result', 'y']).status, 0, 'flow next 2（末跳）应成功');
+    assert.equal(run(['flow', 'start', 'm1,m2']).status, 0, 'flow 再次 start 应成功');
+    assert.equal(run(['flow', 'abort', '--on', 'main']).status, 0, 'flow abort 应成功');
+    assert.equal(run(['run-node', 't-ok']).status, 0, 'run-node 应成功');
+
+    const lines = readFileSync(tracefile, 'utf-8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
+    assert.equal(lines.length, 6, `应恰好 6 条消费留痕，实得 ${lines.length}`);
+    assert.deepEqual(lines.map((l) => [l.verb, l.action ?? null]), [
+      ['flow', 'start'], ['flow', 'next'], ['flow', 'next'], ['flow', 'start'], ['flow', 'abort'], ['run-node', null],
+    ], '留痕顺序与动作');
+    assert.equal(lines[0].hops, 2, 'start 记 hops');
+    assert.equal(lines[0].session, 'default', '无会话 env → session 落 flow 桶键 default');
+    assert.deepEqual([lines[1].node, lines[1].completed], ['n1', false], '中间跳 completed=false');
+    assert.deepEqual([lines[2].node, lines[2].completed], ['n2', true], '末跳 completed=true（消费完成信号）');
+    assert.deepEqual([lines[5].id, lines[5].ok], ['t-ok', true], 'run-node 记 id 与执行结果');
+
+    rmSync(dir, { recursive: true, force: true });
+    ok(testName);
+  } catch (e) { bad(testName, e); }
+}
+
 console.log(`\ncli test: ${pass} ok, ${fail} failed`);
 process.exit(fail > 0 ? 1 : 0);

@@ -10,6 +10,7 @@
 import { spawnSync } from 'node:child_process';
 import { loadTopology } from '../lib/kb-topology.mjs';
 import { repoRoot } from '../lib/kb-paths.mjs';
+import { traceRecall } from '../lib/kb-trace.mjs';
 import { recordGatePass } from '../domain/kb-flow.mjs';
 
 /**
@@ -65,6 +66,7 @@ export function runNodeCli(args, opts = {}) {
   });
 
   const passed = result.status === 0;
+  traceRecall(topology, { verb: 'run-node', id: nodeId, ok: passed });
 
   // 输出结果
   if (result.stdout) console.log(result.stdout.replace(/\n$/, ''));
