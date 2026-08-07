@@ -190,12 +190,28 @@ flow 状态按会话键存于 `tmpdir/kb-flow/<会话键>/`；`x-kb flow list --
 | --- | --- | --- | --- | --- |
 | `bootstrap` | `SessionStart` ⚙ | 首个 `context` 一次 | 首个 `UserPromptSubmit` 一次 | `SessionStart` ⚙（薄 wrapper 委托 claude adapter，`KB_DEBT_ADAPTER=codex`） |
 | `menu`（降级） | `SessionStart` core 失败 ⚙ | 首个 `context` core 失败 | 首个 `UserPromptSubmit` core 失败 | `SessionStart` core 失败 ⚙（同上） |
-| `staleness` | `Stop` ⚙（投影 `shadow`，env 可压） | `context`（arm 后越阈；`agent_end` 记账） | 无 | `Stop` ⚙（`host:codex` 投影 `emit`，降频 16384/49152） |
+| `staleness` | `Stop` ⚙ | `context` 注入；`agent_end` 记账 | 无 | `Stop` ⚙ |
 | `nudge` | `Stop` ⚙ | `agent_settled` ✅（`sendMessage` deliverAs:`followUp`） | 无 | `Stop` ⚙ |
 | flow-gate | `PreToolUse` ⚙ | `tool_call` ✅（`block`） | `PreToolUse(Bash)` ✅ | `PreToolUse` ⚙ |
 
 > **claude 列已整列 ⚙**（2026-07-21，P-CC 迁移轨走完）：五个 kind 全部读 `injection-policy --adapter claude --json` 投影，改 `.kb-topology.yaml` 即改行为、无需动码。pi 是首个整列 ⚙ 的 adapter，claude 是第二个。
 > **codex 列 2026-08-03 单列**：五格 ⚙ 复用 claude 的事件面与 delegate，策略读 `injection-policy --adapter codex --json` 投影（见下 §Codex）。
+
+### staleness 策略投影
+
+上表只描述 adapter 的接线能力；staleness 的开关、计量和阈值由下表按 `host + model` 维度投影。表中 `—` 表示继承较低具体度结果；命中的 override 按具体度升序深合并，因此 `host:* + model:X` 可与 `host:Y + model:*` 组合，`host:Y + model:X` 最后覆盖。
+
+| `when.host` | `when.model` | `enabled` | `volumeUnit` | `armThreshold` | `hardThreshold` | `cooldownTurns` | events |
+| --- | --- | --- | --- | ---: | ---: | ---: | --- |
+| 基线 | 基线 | `false` | `turns` | 6 | 15 | 1 | — |
+| `claude` | `*` | — | `bytes` | 8192 | 24576 | — | `Stop/Stop` |
+| `claude` | `claude-haiku-4-5` | `true` | — | — | — | — | — |
+| `pi` | `*` | `true` | `bytes` | 8192 | 24576 | — | `context/agent_end` |
+| `kimi` | `*` | — | — | — | — | — | `Stop/Stop` |
+| `codex` | `*` | `true` | `bytes` | 16384 | 49152 | — | `Stop/Stop` |
+| `*` | `deepseek-v4-flash` | `true` | — | 16384 | 49152 | — | — |
+| `kimi` | `deepseek-v4-flash` | — | — | 6 | 15 | — | — |
+| `codex` | `gpt-5.6-sol` | `true` | — | 65536 | 196608 | 3 | — |
 
 ## 已移除：slash command
 
@@ -277,7 +293,7 @@ delegate 复用、自立 adapter 文件。
 2. Claude `SessionStart`、Pi 首个 `context` 与 Kimi 首个 `UserPromptSubmit` 都读取 core + scenarios；Pi 保留 push+return 双保险，Kimi 以临时 state 守每会话一次。
 3. `menu` 只作为 core 获取失败的可观测降级，不等价于完整支持。
 4. Claude/Pi 不用 `UserPromptSubmit` 注册启动上下文；Kimi 因 `SessionStart` 只观察而例外，但必须用 `session_id` 守卫避免每轮重注。
-5. Codex 经薄 wrapper 复用 Claude adapter，只转换 `Stop` 输出协议并隔离债务状态；注入策略经 `KB_DEBT_ADAPTER=codex` 读 `host:codex` 投影（staleness 降频阈值 16384/49152），接入、信任与激活条件以 [Codex 接入指南](../guide/cli/setup/codex.md)为准。
+5. Codex 经薄 wrapper 复用 Claude adapter，只转换 `Stop` 输出协议并隔离债务状态；注入策略经 `KB_DEBT_ADAPTER=codex` 读 `host:codex` 投影（staleness 通用阈值 16384/49152；`gpt-5.6-sol` 模型级覆盖为 65536/196608、cooldown 3），接入、信任与激活条件以 [Codex 接入指南](../guide/cli/setup/codex.md)为准。
 
 ## 血缘
 

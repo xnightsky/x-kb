@@ -74,7 +74,7 @@ kimi: {
 
 1. **kimi staleness**：走 `turns`（Stop payload 无 transcript，`bytes` 不可行）；注入/记账同落 `Stop`（deny-JSON 阻断写回上下文）；骑 baseline `enabled:false` = shadow（照记账不推）。
 2. **kimi nudge**：`default` 桶无法按会话隔离 → `scope:global` 降级；kimi override `enabled:false` 默认关（shadow：照测不推），须显式 opt-in 开量。
-3. **codex 全列（2026-08-03 单列）**：薄 wrapper 委托 claude adapter，事件面与 allowedEvents/allowedScopes 同 claude 列；delegate 经 `KB_DEBT_ADAPTER=codex` 读 `host:codex` 投影，staleness override `enabled:true` + 降频阈值 16384/49152（Flash 档标定），其余四格继承 baseline（emit）。
+3. **codex 全列（2026-08-03 单列）**：薄 wrapper 委托 claude adapter，事件面与 allowedEvents/allowedScopes 同 claude 列；delegate 经 `KB_DEBT_ADAPTER=codex` 读 `host:codex` 投影，staleness override `enabled:true` + 通用阈值 16384/49152（Flash 档标定），其余四格继承 baseline（emit）。`gpt-5.6-sol` 以模型级覆盖保留 emit，并降频至 65536/196608、cooldown 3。
 
 **现状：claude / pi / kimi / codex 四轨整列各五格全 ⚙（codex 是第四个整列 ⚙ 的 adapter），全矩阵无 🔒 无 🚧。**
 

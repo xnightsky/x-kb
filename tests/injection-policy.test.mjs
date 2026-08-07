@@ -271,7 +271,7 @@ try {
   assert.equal(res.status, 0, res.stderr);
   const out = JSON.parse(res.stdout);
   assert.equal(out.adapter, 'pi');
-  assert.equal(out.policyVersion, '2026-08-03.b');       // 来自 base 块（Task 8）
+  assert.equal(out.policyVersion, '2026-08-07.a');       // 来自 base 块（Task 8）
   assert.equal(out.kinds.staleness.mode, 'emit');        // pi override enabled:true
   assert.equal(out.kinds.staleness.thresholds.volumeUnit, 'bytes', 'pi override 镜像 adapter 现状：bytes');
   assert.equal(out.kinds.staleness.thresholds.arm, 8192, 'pi 镜像 DEFAULT_CONFIG L1=8192');
@@ -298,6 +298,20 @@ try {
   assert.equal(out.kinds.flowGate.mode, 'emit');
   ok('CLI injection-policy：codex 单列投影');
 } catch (e) { bad('CLI codex 投影', e); }
+
+// 9b-1. gpt-5.6-sol 强模型档：保留 Codex emit/events/bytes，只扩大阈值与冷却窗
+try {
+  const res = runInjectionCli(['injection-policy', '--adapter', 'codex', '--model', 'gpt-5.6-sol', '--json']);
+  assert.equal(res.status, 0, res.stderr);
+  const out = JSON.parse(res.stdout);
+  assert.equal(out.kinds.staleness.mode, 'emit');
+  assert.equal(out.kinds.staleness.thresholds.volumeUnit, 'bytes');
+  assert.equal(out.kinds.staleness.thresholds.arm, 65536);
+  assert.equal(out.kinds.staleness.thresholds.hard, 196608);
+  assert.equal(out.kinds.staleness.thresholds.cooldown, 3);
+  assert.deepEqual(out.kinds.staleness.events, { inject: 'Stop', account: 'Stop' });
+  ok('CLI injection-policy：gpt-5.6-sol 强模型降频档');
+} catch (e) { bad('CLI gpt-5.6-sol 投影', e); }
 
 // 9c. Flash 统一档（when:{host:'*',model:deepseek-v4-flash}）：跨宿主投影生效，host 单维规则经深合并保留
 try {
@@ -374,8 +388,8 @@ try {
   const loaded = loadTopology(baseTopologyPath);
   assert.equal(loaded.ok, true, (loaded.errors || []).join('; '));
   const inj = loaded.data.cli.hook.injection;
-  assert.equal(inj.policyVersion, '2026-08-03.b');
-  assert.equal(inj.staleness.override.length, 7);
+  assert.equal(inj.policyVersion, '2026-08-07.a');
+  assert.equal(inj.staleness.override.length, 8);
   const errs = validateTopologyExtended(loaded.data);
   assert.equal(errs.some((e) => e.includes('hook.injection')), false, `base 块交叉校验须通过: ${errs.join('; ')}`);
   ok('base .kb-topology.base.yaml 自带合法 hook.injection 块');
