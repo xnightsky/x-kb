@@ -480,7 +480,7 @@ function runChainsStatus(cwd) {
  * @returns {NodeJS.ProcessEnv}
  */
 function hookSpawnEnv(sessionId) {
-  const env = { ...process.env, X_KB_SOURCE: 'hook' };
+  const env = { ...process.env, X_KB_SOURCE: 'hook', X_KB_HOST: 'claude' };
   if (HOOK_EVENT) env.X_KB_EVENT = HOOK_EVENT;
   if (sessionId) env.KB_FLOW_SESSION = sessionId;
   return env;

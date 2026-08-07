@@ -147,12 +147,13 @@ node bin/setup-extension.mjs --host kimi --uninstall
 
 上面的 `inject.log` 记的是「注入决策」；若想回看**召回本身**（`scenarios`/`scenario`/`attention` 每次触发、surface 了什么、是 hook 被动还是主动调用），开 CLI 侧的召回 trace：`x-kb trace-on`（默认关；详见 `docs/guide/cli/commands.md` 的 `trace-on`/`trace-off` 一节）。
 
-本 hook 适配器 spawn 召回 CLI 子进程时会自动打两个归因 env，供 CLI 侧 trace 记来源：
+本 hook 适配器 spawn 召回 CLI 子进程时会自动打归因 env，供 CLI 侧 trace 记来源：
 
 | 变量 | 作用 |
 |---|---|
 | `X_KB_SOURCE=hook` | 标记这次召回由 hook 子进程触发（被动）；直接调 CLI 无此 env → 记为 `manual`（主动） |
-| `X_KB_EVENT=<宿主事件名>` | 触发的 hook 事件（如 `SessionStart`/`PreToolUse`/`Stop`），落 trace 的 `event` 字段 |
+| `X_KB_HOST=<宿主名>` | 宿主标识（`claude`/`pi`/`kimi`），落 trace 的 `host` 字段；与 `event` 组成「宿主 > 事件」二维归因 |
+| `X_KB_EVENT=<宿主事件名>` | 触发的真实 hook 事件（如 `SessionStart`/`PreToolUse`/`Stop`，pi 侧 `context`/`tool_call`），落 trace 的 `event` 字段 |
 
 trace 文件缺省落运行时拓扑文件同目录的 `recall-trace.jsonl`（消费方 `X_KB_DIR=.tmp/.x-kb` → `.tmp/.x-kb/recall-trace.jsonl`），或由 `cli.trace.path` 指定。
 

@@ -568,12 +568,12 @@ x-kb trace-off
 
 落盘位置：`cli.trace.path`（loader 已展开 `${REPO_ROOT}`/`${X_KB_HOME}` 插值）优先，否则缺省贴运行时拓扑文件同目录的 `recall-trace.jsonl`。消费方把 `X_KB_DIR` 指向 `.tmp/.x-kb`（运行时拓扑目录）时，trace 缺省即落 `.tmp/.x-kb/recall-trace.jsonl`。
 
-来源归因走环境变量：**原生 adapter spawn 召回 CLI 子进程时置 `X_KB_SOURCE=hook` + `X_KB_EVENT=<宿主事件名>`**。Claude Code 当前事件是 `SessionStart` / `PreToolUse` / `Stop`，Pi 的菜单事件记为 `context`；AI 的 Bash 工具**直接调** CLI 时无此 env → 记为 `manual`。子进程环境临时、不泄漏给其他调用，故两者天然可分。
+来源归因走环境变量：**原生 adapter spawn 召回 CLI 子进程时置 `X_KB_SOURCE=hook` + `X_KB_HOST=<宿主名>` + `X_KB_EVENT=<宿主事件名>`**，组成「宿主 > 事件」二维归因。Claude Code 当前事件是 `SessionStart` / `PreToolUse` / `Stop`，Pi 记真实事件名（菜单注入为 `context`、bash 前哨为 `tool_call`）；AI 的 Bash 工具**直接调** CLI 时无此 env → 记为 `manual`。子进程环境临时、不泄漏给其他调用，故两者天然可分。
 
 trace 条目样例（一行一条 JSONL）：
 
 ```json
-{"ts":"2026-07-13T..","source":"manual","event":null,"session":"<sid>","repo":"<cwd>","verb":"scenarios","count":13,"ids":["implement-feature","fix-bug",...]}
+{"ts":"2026-08-07T14:02:40.441+08:00","source":"manual","host":null,"event":null,"session":"<sid>","repo":"<repoRoot>","verb":"scenarios","count":13,"ids":["implement-feature","fix-bug",...]}
 {"ts":"2026-07-13T..","source":"hook","event":"SessionStart","session":"<sid>","repo":"<cwd>","verb":"scenarios","count":13,"ids":[...]}
 {"ts":"2026-07-13T..","source":"hook","event":"context","session":"<sid>","repo":"<cwd>","verb":"scenarios","count":13,"ids":[...]}
 {"ts":"2026-07-13T..","source":"hook","event":"PreToolUse","session":"<sid>","repo":"<cwd>","verb":"attention","mode":"menu","count":13}

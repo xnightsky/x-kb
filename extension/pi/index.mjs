@@ -135,8 +135,8 @@ export default function kbRoutingHook(pi) {
       // 二者无「记账」语义，故不存在 shadow 态：非 emit 即不发。
       if (!bootstrapInjected && shouldEmit('bootstrap')) {
         bootstrapInjected = true;
-        const core = fetchKbJson(['skills', 'get', 'core', '--json'], 'KB_CORE_JSON');
-        const scenarios = fetchKbJson(['scenarios', '--json'], 'KB_MENU_SCENARIOS');
+        const core = fetchKbJson(['skills', 'get', 'core', '--json'], 'KB_CORE_JSON', 'context');
+        const scenarios = fetchKbJson(['scenarios', '--json'], 'KB_MENU_SCENARIOS', 'context');
         const body = renderBootstrap({ core, menu: scenarios });
         const hasMenu = Array.isArray(scenarios) && scenarios.some((item) =>
           item && typeof item.id === 'string' && typeof item.label === 'string')
@@ -225,7 +225,7 @@ export default function kbRoutingHook(pi) {
       if (event.toolName !== 'bash') return;
       // 适配 buildPreToolDecision 期望的 payload 形状
       const payload = { tool_name: 'Bash', tool_input: { command: event.input.command } };
-      const attention = fetchKbJson(['attention', '--status', '--json'], 'KB_ATTENTION_JSON');
+      const attention = fetchKbJson(['attention', '--status', '--json'], 'KB_ATTENTION_JSON', 'tool_call');
       const decision = buildPreToolDecision(payload, attention);
       if (decision) {
         return { block: true, reason: decision.hookSpecificOutput.permissionDecisionReason };
@@ -299,20 +299,22 @@ function renderInjection(injection) {
 
 /**
  * 读取 x-kb CLI JSON：优先本仓 CLI（cli/kb-cli.mjs / skills-def/kb/cli/kb-cli.mjs），退回全局 x-kb。
- * spawn 时带 X_KB_SOURCE=hook + X_KB_EVENT=context，供 recall-trace 记 source:hook（被动注入归因，与 CC 对齐）。
+ * spawn 时带 X_KB_SOURCE=hook / X_KB_HOST=pi / X_KB_EVENT=<调用方所在的真实 pi 事件名>，
+ * 供 recall-trace 记 source:hook（被动注入归因，与 CC 对齐）。
  * 测试 seam 由 stubEnv 指定；环境变量给定 JSON 时直接用、跳过 spawn。
  * 任何失败/异常 → null（调用方降级为不注入，永不破环）。
  *
  * @param {string[]} args CLI 参数。
  * @param {string} stubEnv 测试 seam 环境变量名。
+ * @param {string} event 调用方所在的真实 pi 事件名（context/tool_call/…），落 X_KB_EVENT 归因。
  * @returns {unknown|null}
  */
-function fetchKbJson(args, stubEnv) {
+function fetchKbJson(args, stubEnv, event) {
   try {
     const stub = process.env[stubEnv];
     if (stub !== undefined) return JSON.parse(stub);
     const base = process.cwd();                    // pi 跑在仓库里，cwd = 仓根
-    const env = { ...process.env, X_KB_SOURCE: 'hook', X_KB_EVENT: 'context' };
+    const env = { ...process.env, X_KB_SOURCE: 'hook', X_KB_HOST: 'pi', X_KB_EVENT: event || '' };
     const { cmd, pre, shell } = resolveKbCli(base); // 与命令 handler 共用同一解析（cli/kb-cli.mjs → 全局 x-kb）
     const r = spawnSync(cmd, [...pre, ...args], { cwd: base, encoding: 'utf-8', timeout: 8000, env, shell });
     if (r.status !== 0 || !r.stdout || !r.stdout.trim()) return null;
@@ -339,7 +341,7 @@ function loadInjectionProbe(args) {
   }
   try {
     const base = process.cwd();                    // pi 跑在仓库里，cwd = 仓根
-    const env = { ...process.env, X_KB_SOURCE: 'hook', X_KB_EVENT: 'context' };
+    const env = { ...process.env, X_KB_SOURCE: 'hook', X_KB_HOST: 'pi', X_KB_EVENT: 'context' };
     const { cmd, pre, shell } = resolveKbCli(base);
     const r = spawnSync(cmd, [...pre, ...args], { cwd: base, encoding: 'utf-8', timeout: 8000, env, shell });
     let parsed = null; try { parsed = r.stdout && r.stdout.trim() ? JSON.parse(r.stdout) : null; } catch {}

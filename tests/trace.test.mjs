@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { traceRecall, resolveTracePath, localIsoWithOffset, TRACE_FILENAME } from '../cli/lib/kb-trace.mjs';
 import { topologyPath } from '../cli/lib/kb-topology.mjs';
+import { findRepoRoot } from '../cli/lib/kb-paths.mjs';
 
 let pass = 0, fail = 0;
 const ok = (n) => { pass++; console.log(`OK   ${n}`); };
@@ -52,7 +53,9 @@ try {
   assert.equal(lines.length, 1, '应恰好一行');
   const rec = lines[0];
   assert.equal(rec.source, 'manual', '缺 X_KB_SOURCE → manual（主动）');
+  assert.equal(rec.host, null, '缺 X_KB_HOST → null');
   assert.equal(rec.event, null, '缺 X_KB_EVENT → null');
+  assert.equal(rec.repo, findRepoRoot(process.cwd()), 'repo 记仓根而非 cwd');
   assert.equal(rec.verb, 'scenarios');
   assert.equal(rec.count, 3);
   assert.deepEqual(rec.ids, ['a', 'b', 'c']);
@@ -67,13 +70,14 @@ try {
   const dir = mkdtempSync(join(tmpdir(), 'kbtrace-hook-'));
   const file = join(dir, 't.jsonl');
   const topo = { cli: { trace: { enable: true, path: file } } };
-  withEnv({ X_KB_SOURCE: 'hook', X_KB_EVENT: 'UserPromptSubmit' }, () => {
+  withEnv({ X_KB_SOURCE: 'hook', X_KB_HOST: 'claude', X_KB_EVENT: 'UserPromptSubmit' }, () => {
     traceRecall(topo, { verb: 'scenarios', count: 0 });
     traceRecall(topo, { verb: 'attention', mode: 'gate' });
   });
   const lines = readLines(file);
   assert.equal(lines.length, 2, 'append 累加两行');
   assert.equal(lines[0].source, 'hook');
+  assert.equal(lines[0].host, 'claude');
   assert.equal(lines[0].event, 'UserPromptSubmit');
   assert.equal(lines[1].verb, 'attention');
   assert.equal(lines[1].mode, 'gate');

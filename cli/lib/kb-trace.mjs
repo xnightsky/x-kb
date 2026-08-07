@@ -11,7 +11,7 @@
  *   cli.trace.path（loader 已展开 ${REPO_ROOT}/${X_KB_HOME} 插值）优先，
  *   否则缺省贴运行时拓扑文件同目录的 recall-trace.jsonl（消费方 X_KB_DIR=.tmp/.x-kb → 落 .tmp/.x-kb/）。
  *
- * 来源归因走 env：hook 适配器 spawn 子进程时置 X_KB_SOURCE=hook / X_KB_EVENT=<CC事件名>；
+ * 来源归因走 env：hook 适配器 spawn 子进程时置 X_KB_SOURCE=hook / X_KB_EVENT=<宿主事件名> / X_KB_HOST=<宿主名>；
  *   AI 的 Bash 工具直接调 CLI 时无此 env → 记为 manual。hook 子进程临时、env 不泄漏给别的调用。
  *
  * 落盘全程 best-effort：任何异常都吞掉、绝不抛（仿 kb-flow.writeSyncMarker / kb-debt-hook.logInjection）——
@@ -21,6 +21,7 @@
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { isTraceEnabled, topologyPath } from './kb-topology.mjs';
+import { findRepoRoot } from './kb-paths.mjs';
 
 /** 缺省 trace 文件名（落在运行时拓扑文件同目录）。 */
 export const TRACE_FILENAME = 'recall-trace.jsonl';
@@ -68,9 +69,10 @@ export function traceRecall(topology, entry) {
     const record = {
       ts: localIsoWithOffset(),                          // 本地时间 + offset，如 2026-08-07T14:02:40.441+08:00
       source: process.env.X_KB_SOURCE || 'manual',       // hook 子进程置 hook；缺省 manual（主动）
-      event: process.env.X_KB_EVENT || null,             // hook 事件名（SessionStart/UserPromptSubmit/PreToolUse/Stop）；manual 为 null
+      host: process.env.X_KB_HOST || null,               // 宿主名（claude/pi/kimi）；manual 缺 env 为 null
+      event: process.env.X_KB_EVENT || null,             // 宿主事件名（SessionStart/context/tool_call/…）；manual 为 null
       session: process.env.KB_FLOW_SESSION || process.env.CLAUDE_CODE_SESSION_ID || null,
-      repo: process.cwd(),
+      repo: findRepoRoot(process.cwd()),                 // 宿主仓根（worktree 各自为根），不记 cwd
       policyVersion: topology?.cli?.hook?.injection?.policyVersion ?? null, // 实验臂锚点：按 version 分桶归因
       ...entry,
     };

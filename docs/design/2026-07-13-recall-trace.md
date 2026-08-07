@@ -10,7 +10,7 @@ hooks 的自动召回（`SessionStart`/`UserPromptSubmit` 注入场景菜单、`
 
 ## 核心设计
 - **单点埋在 CLI，覆盖两条路**：hook 只是 `spawnSync` 召回 CLI 的子进程，主动/被动都收敛在 `runScenariosCli`/`runScenarioCli`/`runAttentionCli` → 在这三面各埋一处 `traceRecall` 即全覆盖，无需碰 hook 的注入决策路径（与既有 `inject.log` 解耦、无重叠）。
-- **来源归因走 env（确定性）**：hook 适配器 spawn 子进程时置 `X_KB_SOURCE=hook` + `X_KB_EVENT=<CC事件名>`；直接调 CLI 无此 env → `manual`。hook 子进程临时、env 不泄漏给别的调用，故 hook/manual 天然可分（不再依赖不可靠的 `--json`/`--status` 探针约定去猜来源）。
+- **来源归因走 env（确定性）**：hook 适配器 spawn 子进程时置 `X_KB_SOURCE=hook` + `X_KB_HOST=<宿主名>` + `X_KB_EVENT=<宿主事件名>`（「宿主 > 事件」二维归因，不建跨宿主抽象映射表）；直接调 CLI 无此 env → `manual`。hook 子进程临时、env 不泄漏给别的调用，故 hook/manual 天然可分（不再依赖不可靠的 `--json`/`--status` 探针约定去猜来源）。
 - **落盘贴拓扑、可配置**：缺省 = 运行时拓扑文件同目录的 `recall-trace.jsonl`（消费方 `X_KB_DIR=.tmp/.x-kb` → 落 `.tmp/.x-kb/recall-trace.jsonl`）；`cli.trace.path` 可覆盖，支持 `${REPO_ROOT}`/`${X_KB_HOME}` 插值。
 - **best-effort，绝不影响召回**：`traceRecall` 全程 try/catch 吞错、绝不抛（仿 `writeSyncMarker`/`logInjection`）。默认关时纯 no-op。
 
@@ -22,8 +22,9 @@ cli:
     path: <可选>         # 缺省 = 运行时拓扑文件同目录/recall-trace.jsonl；可用 ${REPO_ROOT}/${X_KB_HOME}
 ```
 
-trace 条目（一行一条 JSONL）：`{ts, source, event, session, repo, verb, ...}`——
+trace 条目（一行一条 JSONL）：`{ts, source, host, event, session, repo, verb, ...}`——
 `scenarios`→`{count, ids}`；`scenario`→`{id, matched, hops}`；`attention`→`{mode}`。
+`ts` 为本地时间 + 时区 offset（如 `2026-08-07T14:02:40.441+08:00`）；`repo` 记宿主仓根（`findRepoRoot(cwd)`），不记 cwd。
 
 ## 判据 / 落盘 helper
 - `isTraceEnabled(topology)` → `topology?.cli?.trace?.enable === true`（`cli/lib/kb-topology.mjs`，**默认关**）。

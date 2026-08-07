@@ -258,7 +258,7 @@ function loadInjectionKinds(cwd, event) {
 function loadInjectionProbe(cwd, args, event) {
   try {
     const base = cwd || process.cwd();
-    const env = { ...process.env, X_KB_SOURCE: 'hook', X_KB_EVENT: event || '' };
+    const env = { ...process.env, X_KB_SOURCE: 'hook', X_KB_HOST: 'kimi', X_KB_EVENT: event || '' };
     const override = process.env.KB_CLI_PATH;
     let r;
     if (override) {
@@ -346,7 +346,7 @@ function runKbCliJson(cwd, args, event) {
   try {
     const base = cwd || process.cwd();
     // env 继承 process.env（含模型 bash 同款 KB_FLOW_SESSION，通常未设→default 桶）；只加归因标记，**不碰 KB_FLOW_SESSION**。
-    const env = { ...process.env, X_KB_SOURCE: 'hook', X_KB_EVENT: event || '' };
+    const env = { ...process.env, X_KB_SOURCE: 'hook', X_KB_HOST: 'kimi', X_KB_EVENT: event || '' };
     const override = process.env.KB_CLI_PATH;
     if (override) {
       if (!existsSync(override)) return null;
@@ -419,7 +419,7 @@ function readFlowInstances() {
 function runChainsStatus(cwd) {
   try {
     const base = cwd || process.cwd();
-    const env = { ...process.env, X_KB_SOURCE: 'hook', X_KB_EVENT: 'Stop' };
+    const env = { ...process.env, X_KB_SOURCE: 'hook', X_KB_HOST: 'kimi', X_KB_EVENT: 'Stop' };
     const override = process.env.KB_CLI_PATH;
     const cli = override
       ? (existsSync(override) ? override : null)
