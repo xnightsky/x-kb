@@ -1178,7 +1178,8 @@ test('upsertKimiRecord：新记录 installedAt=now、无 updatedAt、root=manage
   const r = out.plugins[0];
   assert.equal(r.id, 'x-kb');
   assert.equal(r.root, kimiManagedRoot('/k'));
-  assert.deepEqual(r.source, { kind: 'local', path: join('/x', 'extension') });
+  assert.equal(r.source, 'local-path', 'source 为字符串枚举（Kimi pluginSummarySchema 要求）');
+  assert.equal(r.originalSource, join('/x', 'extension'), 'originalSource 记录源路径');
   assert.equal(r.enabled, true);
   assert.equal(r.installedAt, 'T0');
   assert.equal(r.updatedAt, undefined);
@@ -1204,6 +1205,8 @@ test('upsertKimiRecord：已存在则保 installedAt、置 updatedAt、留 enabl
   assert.equal(r.installedAt, 'T_OLD', '保留原 installedAt');
   assert.equal(r.updatedAt, 'T1', '置 updatedAt');
   assert.equal(r.enabled, false, '尊重用户先前 disable');
+  assert.equal(r.source, 'local-path', '旧对象格式脏记录被 upsert 修正为字符串枚举');
+  assert.equal(r.originalSource, join('/x', 'extension'), 'originalSource 重写为当前源路径');
 });
 
 test('removeKimiRecord：删 x-kb 记录、changed 语义、保别的插件', () => {
@@ -1275,6 +1278,8 @@ test('真装 --host kimi：copy→managed + 注册 installed.json；再 --uninst
     assert.ok(rec, '含 x-kb 记录');
     assert.equal(rec.enabled, true);
     assert.equal(rec.root, kimiManagedRoot(kimiHome), 'root=managed 拷贝');
+    assert.equal(rec.source, 'local-path', 'source 为字符串枚举（Kimi pluginSummarySchema 要求）');
+    assert.equal(rec.originalSource, join(XKB_HOME, 'extension'), 'originalSource 记录源路径');
     // managed 拷贝含 manifest 与 adapter
     assert.ok(existsSync(join(kimiManagedRoot(kimiHome), 'kimi.plugin.json')), 'managed 含 manifest');
     assert.ok(existsSync(join(kimiManagedRoot(kimiHome), 'kimi', 'kb-kimi-hook.mjs')), 'managed 含 adapter');

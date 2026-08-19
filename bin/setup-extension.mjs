@@ -225,8 +225,10 @@ export function hostSteps(host, xkbHome, targetRepo, scope = 'project', refresh 
 // ---------------------------------------------------------------------------
 //
 // Kimi Code 无 shell 安装子命令（顶层 `kimi` 无 plugin 子命令，装插件是 TUI `/plugins install`）。
-// 但注册表 `$KIMI_CODE_HOME/plugins/installed.json` = {version:1, plugins:[{id,root,source,enabled,installedAt,…}]}
-// 且 readInstalled 只校验 plugins 是数组、逐条不深校（实读 kimi-code 源 packages/agent-core/src/plugin/store.ts）。
+// 注册表 `$KIMI_CODE_HOME/plugins/installed.json` = {version:1, plugins:[{id,root,source,enabled,installedAt,…}]}：
+// readInstalled 读注册表只校验 plugins 是数组、逐条不深校（实读 kimi-code 源 packages/agent-core/src/plugin/store.ts），
+// 但 REST `listPlugins` 输出须过 pluginSummarySchema（v0.36.1）：`source` 是字符串枚举 "local-path"|"zip-url"|"github"，
+// 旧对象格式 {kind,path} 会让 install/list 校验失败 —— 记录必须写 `source:"local-path"` + `originalSource:<路径>`。
 // 故 setup 用纯文件操作注册：常规装 copy extension → managed/<id> 并记 root=managed；--dev 记 root=源目录（免拷贝）。
 // 变更须在 Kimi 里 /reload 或新会话生效；插件仅 per-user 全局（无项目级 scope）。
 
@@ -261,7 +263,8 @@ export function upsertKimiRecord(installed, o) {
   const record = {
     id: KIMI_PLUGIN_ID,
     root: o.dev ? sourcePath : kimiManagedRoot(o.kimiHome),
-    source: { kind: 'local', path: sourcePath },
+    source: 'local-path',
+    originalSource: sourcePath,
     enabled: prev && typeof prev.enabled === 'boolean' ? prev.enabled : true,
     installedAt: prev?.installedAt ?? o.now,
     ...(prev ? { updatedAt: o.now } : {}),
