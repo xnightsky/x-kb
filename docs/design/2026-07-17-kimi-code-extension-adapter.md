@@ -46,7 +46,8 @@ Kimi Code CLI（Moonshot，`~/.kimi-code/bin/kimi`，架构与 Claude Code 同�
 - **安装 = 纯文件操作，无 shell 子命令**：TUI 里 `/plugins install <path>`（会 `cp` 到
   `$KIMI_CODE_HOME/plugins/managed/<id>/`，之后改源无效、须重装）；顶层 `kimi --help` **无 `plugin` 子命令**。
   注册表 `$KIMI_CODE_HOME/plugins/installed.json` = `{version:1, plugins:[{id, root, source, enabled, installedAt, ...}]}`
-  （`readInstalled` 只校验 `plugins` 是数组，逐条不深校）。**故 setup 可用文件操作直接注册**。
+  （`readInstalled` 只校验 `plugins` 是数组，逐条不深校；但 REST `listPlugins` 输出须过 `pluginSummarySchema`，
+  `source` 是字符串枚举 `"local-path"|"zip-url"|"github"`，旧对象格式 `{kind,path}` 会让 install/list 校验失败）。**故 setup 可用文件操作直接注册，但记录必须写字符串枚举 + `originalSource`**。
 - **仅 per-user 全局，无项目级 scope**；变更须 `/reload` 或新会话生效。
 
 ### 2.3 Skills（本次不动）
@@ -169,7 +170,7 @@ hook cwd=插件根（copy 后的 managed 根），`./kimi/kb-kimi-hook.mjs` 内 
 - **探测**：`hasCommand('kimi')`。
 - **装**（`kind:'kimi-install'`）：
   1. `cp -r <xkbHome>/extension` → `$KIMI_CODE_HOME/plugins/managed/x-kb/`（原子：staging 目录 + rename，仿官方 `copyPluginToManagedRoot`）。
-  2. upsert `installed.json` 记录：`{id:'x-kb', root:<managedRoot>, source:{kind:'local', path:<extension 源>}, enabled:true, installedAt:<ISO>}`
+  2. upsert `installed.json` 记录：`{id:'x-kb', root:<managedRoot>, source:'local-path', originalSource:<extension 源>, enabled:true, installedAt:<ISO>}`
      （ISO 时间由脚本运行时取，dry-run 不落）。
   3. 打印「已注册；在 Kimi 里 `/reload` 或新开会话生效」。
 - **`--dev`**（会话级/免拷贝，dev 迭代）：直接 upsert 记录 `root=<extension 源绝对路径>`（跳过 copy → 改源即时生效），

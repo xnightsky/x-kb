@@ -111,7 +111,7 @@ node bin/setup-extension.mjs --host kimi --refresh
 node bin/setup-extension.mjs --host kimi --uninstall
 ```
 
-> 手工等价：把 `extension/` 拷到 `$KIMI_CODE_HOME/plugins/managed/x-kb/`，在 `$KIMI_CODE_HOME/plugins/installed.json` 的 `plugins[]` 里加/改一条 `{id:"x-kb", root:<managed>, source:{kind:"local",path:<源>}, enabled:true, installedAt:<ISO>}`，再 `/reload`。
+> 手工等价：把 `extension/` 拷到 `$KIMI_CODE_HOME/plugins/managed/x-kb/`，在 `$KIMI_CODE_HOME/plugins/installed.json` 的 `plugins[]` 里加/改一条 `{id:"x-kb", root:<managed>, source:"local-path", originalSource:<源>, enabled:true, installedAt:<ISO>}`，再 `/reload`。`source` 必须是字符串枚举 `"local-path"|"zip-url"|"github"`（Kimi `pluginSummarySchema` 要求），旧对象格式 `{kind,path}` 会让 `/plugins` 校验失败。
 
 ---
 
