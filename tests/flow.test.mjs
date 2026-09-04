@@ -85,7 +85,7 @@ try {
 // 1b. 反向提示仅 --print 触发（instructions-as-data 显式开关）
 // Given 同链；When start --print；Then 输出含 [kb-flow▸AI] 包裹 + “原样打印”指令，仍含 dispatch。
 try {
-  const { dir, session, env } = mkEnv();
+  const { dir, env } = mkEnv();
   const { stdout } = run(['start', 'kb-recall:L3,kb-websearch:E2,kb-plan', '--print'], env);
   assert.match(stdout, /\[kb-flow▸AI\]/, '--print 应触发反向提示包裹头');
   assert.match(stdout, /原样打印/, '--print 反向提示应指令 AI 原样打印');
@@ -185,7 +185,7 @@ try {
 // 8. 无活跃链路时 status 不崩：明说无链路
 // Given 无状态文件；When status；Then 输出明说无活跃链路（不抛栈）。
 try {
-  const { dir, session, env } = mkEnv();
+  const { dir, env } = mkEnv();
   const { stdout } = run(['status'], env);
   assert.match(stdout, /无活跃链路|无链路|no active/i, '无链路应明说');
   rmSync(dir, { recursive: true, force: true });
@@ -235,7 +235,7 @@ try {
 
 // 11. list 空态：目录无活跃链路 → 明说无（不崩、exit 0）
 try {
-  const { dir, session, env } = mkEnv();
+  const { dir, env } = mkEnv();
   const { stdout } = run(['list'], env);
   assert.match(stdout, /无活跃 KB 链路/, '空目录 list 应明说无活跃链路');
   rmSync(dir, { recursive: true, force: true });
@@ -315,7 +315,7 @@ try {
 
 // 新增 b. 双实例时 next 缺 --on → 非零退出且 stderr 列出现有实例名
 try {
-  const { dir, session, env } = mkEnv();
+  const { dir, env } = mkEnv();
   run(['start', 'kb-recall:L3,kb-websearch:E2,kb-plan'], env); // main
   run(['start', '--as', 'side', 'kb-ext-deepwiki:E2,kb-plan'], env); // side
   const { status, stderr } = run(['next', '--result', 'x'], env, { expectFail: true });
@@ -328,7 +328,7 @@ try {
 
 // 新增 c. main 已存在再 start → 非零退出、stderr 含「已存在」
 try {
-  const { dir, session, env } = mkEnv();
+  const { dir, env } = mkEnv();
   run(['start', 'kb-recall:L3,kb-websearch:E2,kb-plan'], env);
   const { status, stderr } = run(['start', 'kb-ext-deepwiki:E2,kb-plan'], env, { expectFail: true });
   assert.notEqual(status, 0, '重复 start main 应非零退出');

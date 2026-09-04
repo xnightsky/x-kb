@@ -16,7 +16,6 @@ import {
   resolvePluginExecutable,
   maybeDispatchSubcommand,
   SUBCMD_SENTINEL,
-  MAX_SUBCMD_DEPTH,
 } from '../cli/lib/kb-cli-subcmd.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));

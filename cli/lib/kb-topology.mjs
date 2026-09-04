@@ -51,6 +51,8 @@ export function getVirtualNodes(topology) {
       nodes.add((st && typeof st === 'object' && st.node) ? st.node : key);
     }
   }
+  // 快照副本：循环体内会 nodes.delete(id)，不能直接迭代原 Set
+  // oxlint-disable-next-line no-useless-spread
   for (const id of [...nodes]) {
     if (!id || nodeSet.has(id) || id === router || id === 'skip' || id === 'nodes' || id === 'skills') nodes.delete(id);
   }

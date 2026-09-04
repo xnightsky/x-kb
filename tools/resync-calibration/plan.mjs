@@ -43,7 +43,7 @@ function buildPlanItem(index, candidateSpec) {
  * 真跑接入点（dry-run 阶段故意为空实现）。
  * 待独立 gate 批准后，在此接入隔离回放 runner。
  */
-function runCalibration(planItem) {
+function runCalibration(_planItem) {
   // 真跑时：调用隔离回放 runner，执行 A/B 两组，采集指标。
   // 本轮不实现，避免任何模型/网络/子进程调用。
   return null;

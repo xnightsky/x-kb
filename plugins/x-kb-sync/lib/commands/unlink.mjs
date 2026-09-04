@@ -4,7 +4,7 @@
 import { clearState, readState } from '../state.mjs';
 
 /** @param {{ topoDir, json }} deps */
-export function runUnlink({ topoDir, json }) {
+export function runUnlink({ topoDir, json: _json }) {
   const state = readState(topoDir);
   clearState(topoDir);
   const prov = state?.provider ?? null;

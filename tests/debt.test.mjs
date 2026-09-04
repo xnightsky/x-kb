@@ -139,7 +139,7 @@ try {
 
 // 10. 链路停滞判定：evaluateFlowStall 纯函数。
 try {
-  const { evaluateFlowStall, DEFAULT_CONFIG } = await import('../extension/core/kb-debt-core.mjs');
+  const { evaluateFlowStall } = await import('../extension/core/kb-debt-core.mjs');
 
   // a) 首见实例 staleTicks=0 不触发
   const r1 = evaluateFlowStall(null, [{ name: 'a', mtimeMs: 100 }]);

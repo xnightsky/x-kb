@@ -16,7 +16,7 @@
  *   node cli/kb-cli.mjs attention [--status] [--json]                  （hook 载荷决策入口）
  */
 
-import { dirname, resolve } from 'node:path';
+import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 // runValidateCli/runChainsCli 等子命令内部使用 loadTopology() 默认回退策略，不再传 topologyPath
 import { runFlowCli, writeSyncMarker } from './domain/kb-flow.mjs';
@@ -40,7 +40,6 @@ const __redirect = maybeRedirectCli({
 if (__redirect.handled) process.exit(__redirect.status);
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const kbRoot = resolve(__dirname, '..');
 
 const [cmd, ...rest] = __rawArgv;
 const parsedFormat = parseFormat(rest);

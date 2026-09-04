@@ -17,7 +17,7 @@ function parseGistId(arg) { return arg.includes('/') ? arg.split('/').filter(Boo
  *   validate(): { status:number, stderr:string } —— 注入的 `x-kb validate` 缝；runGit 注入进 threeWayMerge（缺省用真 git）；defaultFilename/repoId/repoUrl 同 push。
  * @returns {{ exitCode, json, lines }}
  */
-export function runPull({ topoDir, topoPath, provider, gistArg, force, writeConflict = false, analyzeCmd, validate, runGit, now, json, defaultFilename, repoId, repoUrl }) {
+export function runPull({ topoDir, topoPath, provider, gistArg, force, writeConflict = false, analyzeCmd, validate, runGit, now, json: _json, defaultFilename, repoId, repoUrl }) {
   const state = readState(topoDir) ?? {};
   const argId = gistArg ? parseGistId(gistArg) : null;
   if (argId && state.gist_id && argId !== state.gist_id && !force) {

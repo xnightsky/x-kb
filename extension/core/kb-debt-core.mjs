@@ -59,7 +59,7 @@ export const DEFAULT_CONFIG = Object.freeze({
  */
 export function evaluateKbDebt(prevState, event, config = {}) {
   const cfg = { ...DEFAULT_CONFIG, ...config };
-  const s = { ...DEFAULT_STATE, ...(prevState || {}) };
+  const s = { ...DEFAULT_STATE, ...prevState };
   s.tick += 1;
 
   // 检出 KB 同步/被触发：arm（首次）或 re-arm（再同步），归零复位，本步不注入

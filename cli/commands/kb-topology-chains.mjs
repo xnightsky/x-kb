@@ -69,7 +69,7 @@ function renderStatus() {
  * @param {string[]} args
  * @returns {string}
  */
-function renderHuman(topology, args) {
+function renderHuman(topology, _args) {
   const out = [];
   out.push(`**[${getRouterId(topology)}]** 路由目录（.kb-topology.yaml 运行时投影）`);
 
@@ -117,7 +117,7 @@ function renderHuman(topology, args) {
  * @param {string[]} args
  * @returns {object}
  */
-function buildJson(topology, args) {
+function buildJson(topology, _args) {
   const instances = listActiveInstances();
   const catalog = buildChainsCatalog(topology);
   return {

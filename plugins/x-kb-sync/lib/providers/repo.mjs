@@ -4,7 +4,7 @@
  * store 仓缺失自动建私有；create/update 靠 contents GET 的 404/200 判；无随机 id、无 LIST。全部经注入 runGh。
  */
 import { Buffer } from 'node:buffer';
-import { ensureOk, GhError } from '../gh.mjs';
+import { ensureOk } from '../gh.mjs';
 
 const DEFAULT_STORE = 'x-kb-sync-store';
 const is404 = (r) => r.status !== 0 && /404|not found/i.test(r.stderr || '');

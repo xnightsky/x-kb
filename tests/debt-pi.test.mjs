@@ -14,8 +14,7 @@
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, readFileSync, existsSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, basename } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { buildContextOutput } from '../extension/claude/kb-hook-events.mjs';
 
 // 低阈值 + 隔离日志（在 import 扩展前设好 env，扩展运行时读取）

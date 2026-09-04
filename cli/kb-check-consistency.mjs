@@ -14,7 +14,7 @@
  */
 
 import { readFileSync, existsSync, readdirSync } from 'node:fs';
-import { resolve, join } from 'node:path';
+import { join } from 'node:path';
 import { repoRoot } from './lib/kb-paths.mjs';
 import { ok as okPrint, fail as failPrint, warn as warnPrint } from './lib/output.mjs';
 

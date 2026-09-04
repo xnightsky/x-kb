@@ -56,6 +56,7 @@ export function resolveKindConfigTraced(kindCfg = {}, target = {}) {
   const hits = [];
   (Array.isArray(override) ? override : []).forEach((o, i) => {
     const spec = matchSpecificity(o?.when, target);
+    // oxlint-disable-next-line no-thenable -- then 是 override 规约的数据字段名，非 thenable
     if (spec >= 0) hits.push({ when: o?.when ?? {}, spec, then: o?.then ?? {}, i });
   });
   hits.sort((a, b) => (a.spec - b.spec) || (a.i - b.i));

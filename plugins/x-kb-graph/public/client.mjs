@@ -409,7 +409,7 @@ function setupGraphEvents(graph) {
     const cell = evt.getProperty('cell');
     if (!cell) { fitGraph(); return; }
     const id = cell.getId() || '';
-    if (/^machine:/.test(id)) {
+    if (id.startsWith('machine:')) {
       if (!ui.detail) { ui.detail = true; ui.focus = id; syncToolbar(); render(); }
       else fitCells([cell]);
     }

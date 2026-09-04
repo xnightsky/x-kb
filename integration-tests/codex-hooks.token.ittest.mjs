@@ -1819,6 +1819,7 @@ test('tree-kill 一般错误不能因根进程 close 而掩盖存活后代', asy
       try {
         process.kill(descendantPid, 'SIGKILL');
       } catch (error) {
+        // oxlint-disable-next-line no-unsafe-finally -- 清理失败必须让测试失败，允许覆盖 pending 异常
         if (error?.code !== 'ESRCH') throw error;
       }
       await delay(100);

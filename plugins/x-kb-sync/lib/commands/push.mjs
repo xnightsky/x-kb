@@ -15,7 +15,7 @@ import { backupFile, sha256, writeFileAtomic } from '../util.mjs';
  *   validate(): { status:number, stderr:string } —— 合并 clean 后回调 `x-kb validate`；runGit 注入进 threeWayMerge（缺省用真 git）。
  * @returns {{ exitCode, json, lines }}
  */
-export function runPush({ topoDir, topoPath, provider, force, writeConflict = false, analyzeCmd, validate, runGit, now, json, defaultFilename, repoId, repoUrl }) {
+export function runPush({ topoDir, topoPath, provider, force, writeConflict = false, analyzeCmd, validate, runGit, now, json: _json, defaultFilename, repoId, repoUrl }) {
   if (!existsSync(topoPath)) {
     return { exitCode: 1, json: { error: 'topology-missing', path: topoPath }, lines: [`本地拓扑不存在: ${topoPath}`] };
   }

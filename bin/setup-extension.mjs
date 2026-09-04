@@ -326,7 +326,7 @@ export function ensureEnablement(settingsObj, extAbsPath) {
   let changed = false;
 
   // extraKnownMarketplaces.x-kb
-  const ekm = { ...(s.extraKnownMarketplaces ?? {}) };
+  const ekm = { ...s.extraKnownMarketplaces };
   const cur = ekm['x-kb'];
   if (!cur?.source || cur.source.source !== 'directory' || cur.source.path !== extAbsPath) {
     ekm['x-kb'] = { source: { source: 'directory', path: extAbsPath } };
@@ -335,7 +335,7 @@ export function ensureEnablement(settingsObj, extAbsPath) {
   s.extraKnownMarketplaces = ekm;
 
   // enabledPlugins['kb@x-kb'] = true
-  const ep = { ...(s.enabledPlugins ?? {}) };
+  const ep = { ...s.enabledPlugins };
   if (ep['kb@x-kb'] !== true) {
     ep['kb@x-kb'] = true;
     changed = true;

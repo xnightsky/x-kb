@@ -330,7 +330,7 @@ test('计划：topology → validate → 宿主，缺失宿主降为 note，不�
   const steps = buildPlan(basePlanOpts);
   // 越权项已剔除：无全局 skill、无 enable
   assert.ok(!steps.some((s) => /全局入口 skill/.test(s.title)), '不应含全局 skill 步骤');
-  const cliArgs = steps.filter((s) => s.cmd && /kb-cli\.mjs$/.test(s.cmd.args[0] ?? '')).flatMap((s) => s.cmd.args);
+  const cliArgs = steps.filter((s) => s.cmd && (s.cmd.args[0] ?? '').endsWith('kb-cli.mjs')).flatMap((s) => s.cmd.args);
   assert.ok(cliArgs.includes('validate'));
   assert.ok(!cliArgs.includes('enable'), '不应自动 enable（尊重用户既有总闸）');
   // 顺序：topology 在 validate 之前

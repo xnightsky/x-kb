@@ -35,7 +35,6 @@ import {
   parseTopology,
   validateTopologySchema,
   baseTopologyPath,
-  getRouterId,
   isKbEnabled,
   getEnabledScenarios,
   resolveTopologyPath,

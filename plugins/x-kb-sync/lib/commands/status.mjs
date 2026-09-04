@@ -11,7 +11,7 @@ import { sha256 } from '../util.mjs';
  *   provider —— 泛化接口 { describe(ctx), fetch(ctx) }；ctx = { state, repoId, repoUrl, defaultFilename }。
  * @returns {{ exitCode, json, lines }}
  */
-export function runStatus({ topoDir, topoPath, provider, json, defaultFilename, repoId, repoUrl }) {
+export function runStatus({ topoDir, topoPath, provider, json: _json, defaultFilename, repoId, repoUrl }) {
   const state = readState(topoDir) ?? {};
   const localExists = existsSync(topoPath);
   const localBytes = localExists ? readFileSync(topoPath) : null;

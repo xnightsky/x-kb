@@ -102,7 +102,7 @@ export default function kbRoutingHook(pi) {
   });
 
   // —— 检查点（粗粒度）：每次用户回应末，扫新 messages 做一次判定 ——
-  pi.on('agent_end', (event, ctx) => {
+  pi.on('agent_end', (event, _ctx) => {
     try {
       const stalenessPolicy = kindPolicy('staleness');   // 会话内载一次并缓存（含 null）
       // 投影关（off）→ 整段跳过，不评估、不累债、不持久化
@@ -170,7 +170,7 @@ export default function kbRoutingHook(pi) {
   // —— nudge：agent_settled（回合格彻底安定后）flow 催办 ——
   // agent_settled 在 "no automatic retry, compaction, or queued continuation will run" 后 fire，
   // 是发起 followUp 续跑的安全时机。
-  pi.on('agent_settled', (event) => {
+  pi.on('agent_settled', (_event) => {
     try {
       // 第二层防回环：上一轮刚发了 nudge，这次直接清位并跳过后续评估
       if (state && state.nudgeInFlight) {
