@@ -1,0 +1,20 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["unicorn"],
+  "categories": {
+    "correctness": "warn"
+  },
+  "ignorePatterns": [
+    ".tmp/**",
+    ".worktrees/**",
+    ".superpowers/**"
+  ],
+  "overrides": [
+    {
+      "files": ["tests/**", "integration-tests/**"],
+      "rules": {
+        "no-thenable": "off"
+      }
+    }
+  ]
+}

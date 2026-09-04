@@ -62,6 +62,18 @@ skill 正文用 `${key}` 变量表示默认约定路径。路径由 skill 文档
 - recall-eval 只验证单 skill；hooks / 宿主编排验证走 `*.token.ittest.*`。
 - 装/迭代宿主 extension：`bin/setup-extension.mjs`（`--scope` / `--refresh` 强刷 / `--dev` 会话加载），marketplace 全局坑与 loop 见 `docs/guide/cli/extension-dev.md`；消费方接入见 `docs/guide/cli/setup.md`。
 
+## 常用命令
+
+### Lint（oxlint，配置见 `.oxlintrc.json`）
+
+| 命令 | 用途 |
+| --- | --- |
+| `pnpm run lint` | 严格门禁（`--deny-warnings`，warning 即失败）；`pnpm run check` 聚合首环 |
+| `npx oxlint` | 宽松查看（默认仅 error 失败），用于调研存量问题 |
+| `npx oxlint --fix` | 自动修可修项（不动行为）；`--fix-suggestions` 可能改行为，慎用 |
+
+- 有意设计的违规用行内豁免并注明原因：`// oxlint-disable-next-line <rule> -- 原因`；测试目录已在配置中关闭 `no-thenable`（用例故意构造 thenable）。
+
 ## 职责边界（2026-07 瘦身）
 
 - **Skill 层** = 能力说明 + 最小独立降级协议。SKILLS.md 只描述是什么、何时用、输入/输出、默认值、合法值、降级规则、handoff。Skill 完全不知道 CLI、topology、flow 的存在。
