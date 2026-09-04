@@ -8,8 +8,7 @@ date: 2026-07-20
 > 以及 **extends 合并语义**从「整列表替换」改成「按 `when` 键合并」（同 when 整条替换、新 when 追加、base 独有保留）。
 > 附一个只读观测动词 `injection-policy --explain`。
 > 三者都是 [`2026-07-20-overrides-target-selector.md`](2026-07-20-overrides-target-selector.md) 通用标准的细化，注入策略是首个落地点
-> （[`2026-07-20-injection-policy-topologization-design.md`](2026-07-20-injection-policy-topologization-design.md)、已并入 main 的 CLI 基建切片
-> `docs/plans/2026-07-20-injection-policy-cli-infra.md`）。**本文不含 adapter 运行时改动。**
+> （[`2026-07-20-injection-policy-topologization-design.md`](2026-07-20-injection-policy-topologization-design.md)、已并入 main 的 CLI 基建切片计划，2026-07-20，已归档）。**本文不含 adapter 运行时改动。**
 
 **落地状态**：P1/P2/P3 均已实现——base 与测试 fixture 已采 `{when, then}` 形态；`mergeHook`/`mergeInjectionOverrides` 已进 `cli/lib/kb-topology-extends.mjs`；`--explain` 已进 `cli/commands/kb-injection-policy.mjs`。行为证据见 `tests/injection-policy.test.mjs` 与 `tests/topology-extends.test.mjs`。
 
@@ -228,6 +227,6 @@ nudge      (supported ✓)
 
 - 通用标准（本文细化其形态与合并）：[`2026-07-20-overrides-target-selector.md`](2026-07-20-overrides-target-selector.md)
 - 首个消费者（投影契约）：[`2026-07-20-injection-policy-topologization-design.md`](2026-07-20-injection-policy-topologization-design.md)
-- 已并入的 CLI 基建切片（本文的改动对象）：`docs/plans/2026-07-20-injection-policy-cli-infra.md`（决策 D1–D5）
+- 已并入的 CLI 基建切片计划（本文的改动对象，决策 D1–D5；2026-07-20，已归档）
 - 合并语义先例（同构参照）：`cli/lib/kb-topology-extends.mjs` `mergeScenarios` / `mergeKeyedList` / `mergeSkillGates`
 - extends 继承总纲：`docs/design/2026-07-10-topology-extends-inheritance.md`

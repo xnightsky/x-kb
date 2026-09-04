@@ -38,7 +38,7 @@ date: 2026-07-20
 >       # …（其余同下方示例，整体在 cli.hook.injection 下）
 > ```
 >
-> 下方详解示例为省缩进把 `hook:` 画在最外层，语义等价——把 `hook:` 子树整体缩进两格移到 `cli:` 下即为实际形态。真相源以 `.kb-topology.base.yaml` 与本节表格为准。详见 `docs/plans/2026-07-20-injection-policy-cli-infra.md` 决策 D1。
+> 下方详解示例为省缩进把 `hook:` 画在最外层，语义等价——把 `hook:` 子树整体缩进两格移到 `cli:` 下即为实际形态。真相源以 `.kb-topology.base.yaml` 与本节表格为准。详见该基建切片计划（2026-07-20，已归档）决策 D1。
 
 ```yaml
 # .kb-topology.yaml（下方 hook: 实际嵌在 cli: 下 → cli.hook.injection，见上方 D1 说明）
@@ -290,7 +290,7 @@ trace 记录形状（每条新增 `policyVersion` 做归因锚；`knobsHash` 为
 
 | 优先级 | 缺口 | 状态 | 前置 / 备注 |
 | --- | --- | --- | --- |
-| ✅ 已闭环 | Pi `staleness` 改读投影 | **已配置驱动**（pilot：`extension/pi/index.mjs` 的 `agent_end` 读 `injection-policy --adapter pi` 投影，按 `mode`/`volumeUnit`/阈值执行；见 [`docs/plans/2026-07-20-pi-staleness-config-driven.md`](../plans/2026-07-20-pi-staleness-config-driven.md)） | 首个 ⚙ 格。base 的 pi override 同步从「只写 `enabled/events`、静默继承 baseline `turns/6/15`」修正为**忠实镜像 `bytes/8192/24576`**，使迁移零行为变化。`KB_DEBT_THRESHOLDS` 过渡期仍压过投影 |
+| ✅ 已闭环 | Pi `staleness` 改读投影 | **已配置驱动**（pilot：`extension/pi/index.mjs` 的 `agent_end` 读 `injection-policy --adapter pi` 投影，按 `mode`/`volumeUnit`/阈值执行；pilot 计划已归档） | 首个 ⚙ 格。base 的 pi override 同步从「只写 `enabled/events`、静默继承 baseline `turns/6/15`」修正为**忠实镜像 `bytes/8192/24576`**，使迁移零行为变化。`KB_DEBT_THRESHOLDS` 过渡期仍压过投影 |
 | P1 | Pi `flowGate` / `nudge` | 能力已核实（`tool_call`* 挂硬闸；`agent_end`/`agent_settled` 命令式 `sendMessage(deliverAs:"followUp")` → `agent.continue()` 续跑），adapter 未接 | **弱模型优先**：接一下即有，v1 首批 |
 | P1 | Kimi `staleness`(turns) / `nudge`(global 降级) | 走上述两条降级路径解锁 | **弱模型优先**：staleness 待核 Stop 载体；nudge 默认关须 opt-in |
 | P2 | CC bootstrap 被判 prompt injection 拒执行 | **定性故障，非强弱**（2026-07-14 设计文档记录真机验收失败：模型把 additionalContext 里「必须/不得」判为注入而拒绝执行 scenario） | 换宿主原生可信载体（候选：`CLAUDE.md` / Codex `AGENTS.md` 等持久层，见 §3.1 载体边界）or 降 best-effort disclosure，需独立调研；**强弱旋钮治不了**，单列已知分歧 |
@@ -331,7 +331,7 @@ trace 记录形状（每条新增 `policyVersion` 做归因锚；`knobsHash` 为
 
 ## 十二、v1 实现落差（本设计 vs 已落地 CLI 切片）
 
-v1 CLI 基建切片（`docs/plans/2026-07-20-injection-policy-cli-infra.md`）落地时相对本设计的**有意偏差**，集中记录如下（决策依据见该 plan 决策区 D1–D5）：
+v1 CLI 基建切片（计划已归档）落地时相对本设计的**有意偏差**，集中记录如下（决策依据见该 plan 决策区 D1–D5）：
 
 | # | 本设计原述 | v1 实际 | 依据 / 性质 |
 | --- | --- | --- | --- |
@@ -341,7 +341,7 @@ v1 CLI 基建切片（`docs/plans/2026-07-20-injection-policy-cli-infra.md`）�
 | 4 | `override` 三维含 `situation`（§三/overrides 标准） | `situation` 结构上被接受、参与合并，但**可检测性不强校验** | **D5**：overrides 通用标准的 situation 可检测性矩阵本 plan 不含；v1 base 也不用 situation。 |
 | 5 | `override` 条目平铺 `{when, ...字段}` | 已收敛为 `{when, then}`（2026-07-20 修订） | 本设计撰写时未定型；独立设计 [`2026-07-20-override-when-then-merge.md`](2026-07-20-override-when-then-merge.md) P1 实现。`then` 使选择器/载荷边界显式，消除命名碰撞、合并单元原子化。 |
 | 6 | `override` 经 extends 被 `deepMergePlain` 整列表替换 | 已改为按 when 键合并（同 when 整项替换） | 本设计撰写时未覆盖 extends 合并策略；独立设计 P2 实现。补齐拓扑列表合并一致性缺口，对齐 `mergeScenarios`/`mergeKeyedList`。 |
-| 7 | adapter 一律未接投影、走各自硬编码（§十二 原范围边界） | **Pi `staleness` 已迁投影驱动**（env 过渡兼容；其余 kind/adapter 仍硬编码） | [`docs/plans/2026-07-20-pi-staleness-config-driven.md`](../plans/2026-07-20-pi-staleness-config-driven.md) pilot。**[未定]**：pi 的目标 `volumeUnit` 是否由 `bytes` 切 `turns` 是**独立调优**，不在本 pilot——pilot 只镜像现状并交出控制权，切换后续只是一次 yaml 编辑（这正是本 loop 要证明的价值，勿读作「pilot 把 pi 冻结在 bytes」）。 |
+| 7 | adapter 一律未接投影、走各自硬编码（§十二 原范围边界） | **Pi `staleness` 已迁投影驱动**（env 过渡兼容；其余 kind/adapter 仍硬编码） | 该 pilot 计划（已归档）。**[未定]**：pi 的目标 `volumeUnit` 是否由 `bytes` 切 `turns` 是**独立调优**，不在本 pilot——pilot 只镜像现状并交出控制权，切换后续只是一次 yaml 编辑（这正是本 loop 要证明的价值，勿读作「pilot 把 pi 冻结在 bytes」）。 |
 
 范围边界：v1 **只做 CLI 侧**（能力矩阵 / 投影解析器 / schema+语义校验 / `injection-policy` 动词 / `policyVersion`→trace）。**adapter 改读投影去硬编码**是后续独立 plan——其首个切片（Pi `staleness`）已落地（见上表 #7），其余 kind/adapter 仍走各自硬编码默认，本设计的运行时语义（§3.1）尚未全面由投影驱动。
 

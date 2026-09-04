@@ -1,5 +1,5 @@
 ---
-status: active
+status: completed（Phase 0/1 已落地；D1/D2/D3 按推荐默认执行；Phase 2 分支导航运行时门槛冻结，待真实非线性用例——登记于 design :119 与 research 的 LangGraph 缺口）
 date: 2026-07-12
 design: ../design/2026-07-12-nonlinear-orchestration-graph-native-flows.md
 research: ../research/2026-07-12-nonlinear-orchestration-state-mgmt-survey.md

@@ -1,6 +1,6 @@
 # 外部源公共协议（被各 kb 源 skill 引用的共享契约）
 
-> 2026-06-07 起 kb-external 公共层撤销（Decision Log D14，`skills-def/kb/docs/plans/2026-06-07-kb-v3-family-expansion.md`）：扩展源全部独立成薄皮 skill，原公共层协议下沉到本文档。**本文是协议真相源**：各源 skill（kb-websearch / kb-ext-deepwiki / kb-ext-context7 / kb-ext-notion）只写自己的源配方，公共规则引用这里、不各自复写；多源编排由 kb-routing 排链。
+> 2026-06-07 起 kb-external 公共层撤销（Decision Log D14，2026-06-07 v3 族扩张计划，已归档）：扩展源全部独立成薄皮 skill，原公共层协议下沉到本文档。**本文是协议真相源**：各源 skill（kb-websearch / kb-ext-deepwiki / kb-ext-context7 / kb-ext-notion）只写自己的源配方，公共规则引用这里、不各自复写；多源编排由 kb-routing 排链。
 
 ## Source Context（调用方上下文）
 

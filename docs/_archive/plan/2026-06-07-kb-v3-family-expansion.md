@@ -1,5 +1,5 @@
 ---
-status: active
+status: completed
 ---
 
 # KB v3 族扩张：路由唯一入口 + 外部源注册表 + doctor 诊断警示

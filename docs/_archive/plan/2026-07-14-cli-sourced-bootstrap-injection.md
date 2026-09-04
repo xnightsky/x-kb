@@ -1,5 +1,5 @@
 ---
-status: active
+status: active（2026-09-04 准 A 归档：Claude 自动消费验收 RED 未过，开放问题 Q2/N7 由 research 2026-07-14-agent-task-execution-strategy-calibration 承接跟踪；结论已沉降 injection-contract 与同名 design）
 date: 2026-07-14
 design: docs/design/2026-07-14-cli-sourced-bootstrap-injection.md
 ---

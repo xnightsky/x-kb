@@ -75,7 +75,7 @@ skill 的名字（`kb-recall`/`kb-plan`/`kb-routing`…）是**配置数据**，
 
 **判据一句话**：topology YAML 里出现 skill 名 = 合法（那是配置的地盘）；CLI `.mjs` 源码里出现 skill 名字面量、枚举或路径 = **击穿防火墙**。
 
-> 现存代码与本判据的差距，以及把 CLI 收敛到防火墙内的步骤，见改造计划 [`docs/plans/2026-07-11-cli-skill-decoupling.md`](../plans/2026-07-11-cli-skill-decoupling.md)。本 spec 只定边界，不列具体反例。
+> 现存代码与本判据的差距曾由改造计划逐步收敛（2026-07-11，已归档）。本 spec 只定边界，不列具体反例。
 
 ## 四层职责（细节）
 
@@ -232,7 +232,7 @@ CLI 驱动模式是「CLI + hooks」增强态的运行方式，是一种**可选
 - CLI 校验只针对结构（kind 枚举、无环、跳数、闸门），不断言某个具体 skill 必须存在。
 - 缺成员 / 缺目录时优雅降级（warn + skip），不硬失败。
 - 补一条静态检查（如 `check:boundary`），扫描 CLI 源码是否出现 skill 字面量，让边界从此自己说话、不再靠人反复口头强调。
-- 具体收敛步骤与验证见改造计划 [`docs/plans/2026-07-11-cli-skill-decoupling.md`](../plans/2026-07-11-cli-skill-decoupling.md)。
+- 具体收敛步骤与验证已由 2026-07-11 改造计划完成（已归档）。
 
 ## 与历史设计的关系
 

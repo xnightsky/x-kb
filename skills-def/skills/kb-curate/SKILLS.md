@@ -143,7 +143,7 @@ sub_modes: [scan, propose, execute]
 
 1. 校验输入：提案存在 + 含用户批准记录（会话内逐项编号/"全批"）。缺任一 → 拒绝，退回 propose。
 2. 仅执行被批准项。合并动作三步走：内容并入目标 → 二次整理去重 → 源文件标 `status: superseded` + `superseded_by`（保留入口，不删文件）。
-3. 同步 `${plans}/INDEX.md` 与相关链接；归档遵循 `${plans}/_archive/` 既有约定。
+3. 同步 `${plans}/INDEX.md`（如有）与相关链接；归档遵循 `docs/_archive/plan/` 约定（2026-09-04 起；早期为 `${plans}/_archive/`）。
 4. 后置校验：一致性（链接/status）不得变差（须 0 error），链接完整性不得回退。
 5. 输出执行报告：已执行 / 跳过 / 失败原因。
 

@@ -28,7 +28,7 @@ CLI 驱动模式下，多跳链的流转可不靠 AI 记：调用方排出链后
 | `x-kb flow amend --on <名> "<new-remaining>"` | 动态改余链（再入环的脚本表述：下一个是谁随结果变） |
 | `x-kb flow list` / `status --on <名>` / `abort --on <名>` | 列全部活跃实例（`▸` 标本会话）/ 重打印当前态 / 中止清状态 |
 
-**诚实的地板**：markdown-skill 世界无外部 runtime，pump 仍需 AI 自己发起——kb-flow 把 goodwill 压到「pump 一下脚本」的理论最小，并非消除。设计依据/杀死条件见 `skills-def/kb/docs/plans/2026-06-13-kb-flow-dynamic-workflow.md`（仓库内文档，非本 skill 包内）。
+**诚实的地板**：markdown-skill 世界无外部 runtime，pump 仍需 AI 自己发起——kb-flow 把 goodwill 压到「pump 一下脚本」的理论最小，并非消除。设计依据/杀死条件见 2026-06-13 kb-flow 动态链路计划（已归档于仓库 `docs/_archive/plan/`，非本 skill 包内）。
 
 ## 嵌套场景链谱（参考链库 · 通用业务范式）
 

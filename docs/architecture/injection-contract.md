@@ -283,9 +283,10 @@ delegate 复用、自立 adapter 文件。
   力度边界不变：两宿主都无法替模型发起 tool call，续跑仍是「续命+重注」非「保证 pump」——取舍见 [scenario-consume-form](../design/2026-07-15-scenario-consume-form.md)。
 
   > 核实方法与两个易踩的坑（多版本共存、DeepWiki 与本地不同代）见 [`../guide/cli/extension-dev.md`](../guide/cli/extension-dev.md) §核实宿主 API。
-- **Kimi 只有 bootstrap + flow-gate**：`Stop` 不下发 transcript/messages，当前不实现 volume debt；flow 状态默认落 `default` 桶，不能安全实现跨会话扫描式 nudge。`sessionStart.skill` 可承载静态纪律，但不能替动态 CLI bootstrap。
+- **Kimi 注入面（2026-07-21 迁移后）**：`Stop` 可阻断、deny-JSON 是官方阻断契约——staleness/nudge 已挂 `Stop` 并配置驱动（⚙，见 `injection-config-driven-status.md`）；staleness 用 turns 计量（`Stop` 不下发 transcript/messages，bytes 不可行），nudge 以 `scope=global` 降级实现（无会话隔离注入手段，模型与 hook 同落 `default` 桶）；volume debt 不实现。`sessionStart.skill` 可承载静态纪律，但不能替动态 CLI bootstrap。
 - **Codex adapter 有额外的激活前置**：plugin 是用户级安装，但每个事件都要先确认当前 Git 仓维护着有效且启用的**仓内**运行时 topology，否则在读取 flow/债务状态、写日志与委托之前静默退出。因此「已安装」不等于「处处生效」，且它依赖命令行 `x-kb` 与 plugin 同代（旧 CLI 会 fail-closed 使其在所有仓静默）。hook trust 仍由用户在 `/hooks` 中完成，安装器不能代劳。
 - **Pi skill 发现已核实，不是根治点**：0.80.6 的 package manager 会同时自动发现 `~/.pi/agent/skills` 与用户级 `~/.agents/skills`，resource loader 还会按真实路径去重。x-kb 入口已安装到 `~/.agents/skills` 时，再用 `resources_discover` 返回同一路径没有新增语义；行为回放也证明“skill 已可见”不等于弱模型会加载。根治切口应放在 `scenario --json` 的确定性 `next_action` 与 flow dispatch，而不是复制或重复挂载 skill。
+- **三注入面与「特定结尾触发」（2026-09-04 提炼自已归档的 2026-07-23 收尾触发计划）**：x-kb 有三个注入面——① scenario `label`（SessionStart 注一次即沉底，不能每回合重评）、② host skill `description`（常驻工具定义、模型每轮可重扫，软触发）、③ Stop hook 注入（每回合确定性注入）。「在任务收尾点触发某场景」只有 ②③ 可能；② 是当前唯一已落地的收尾软触发（finish/topology-evolve）。机制事实：`menu` kind 在 base `cli.hook.injection` **无 `events:` 映射**（只有 staleness/nudge/flowGate 带 events）→ 场景菜单跨 claude/pi/kimi 只在 SessionStart 注、Stop 不重发菜单；将来要在收尾点做确定性注入 = 给 menu 加 Stop event 或加新 kind（adapter 小改 + 配置驱动）。
 
 ## 当前落地
 

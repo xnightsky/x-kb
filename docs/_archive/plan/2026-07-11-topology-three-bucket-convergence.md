@@ -1,5 +1,5 @@
 ---
-status: active
+status: completed
 date: 2026-07-11
 design: ../design/2026-07-11-topology-three-bucket-convergence.md
 ---

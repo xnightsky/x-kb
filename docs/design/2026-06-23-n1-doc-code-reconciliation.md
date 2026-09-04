@@ -107,5 +107,5 @@ deep-check 仍**低频**（阶段收口/每周），不进每 session hook；pro
 - 漂移检测三层 + 写错vs漏写不对称 + 反合理化指令（本机制的调研根）：`${skills}/kb/docs/research/drift-detection.md`
 - N1/N3 定义 + GC 压缩电路（N3 同构先例、deep-check 喂入模式）：`${skills}/kb/docs/design/2026-06-09-kb-gc-compaction-circuit.md`
 - 噪点总图（减法/对账/重建三分）：`${skills}/kb/docs/research/noise-taxonomy.md`
-- 否决的确定性路线 / 砍删史：`${skills}/kb/docs/plans/2026-06-10-noise-treatment-lens.md`
+- 否决的确定性路线 / 砍删史：2026-06-10 噪点治理计划（已归档）
 - 传感器现状：`${skills}/kb/kb-doctor/SKILL.md`「Agent 侧深诊断清单」

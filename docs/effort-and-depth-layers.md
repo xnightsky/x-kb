@@ -157,6 +157,15 @@ policy:
 
 ---
 
+## 7. 待裁决项（2026-09-04 自 `docs/plans` 清洗提炼）
+
+来自已归档的 2026-06-25 KB 减脂计划（issue #7）的残留后续项：
+
+1. **L0-L4 + E0-E3 是否合并为「轻/标/重」**：该计划判断 L（内部召回深度）/E（外部检索广度）语义重叠（都是「投入多少检索努力」）、可合并为轻/标/重（内/外已由「走哪个成员」表达）；但 `research/recommendations.md:114` 主张 L0-L4 保留、缺硬约束——**两方向相悖、未裁决**。改动跨 kb-recall/kb-websearch 深度协议，裁决前维持现状。
+2. **kb-flow 续跳遵从率实测**：kb-flow 的核心价值假设（多跳续跳遵从率显著优于软提示）从未实测，`flow.test.mjs` 只测脚本机械。按其设计杀死条件 #1：跑真实多跳对照，达不到显著提升则正式降级为可选观测器。（后续演进：kb-flow 已收编为 CLI 内部库，见 `design/2026-07-04-routing-cli-runtime-skill-shell.md`。）
+
+---
+
 ## 来源
 **`/effort`(第 2 节)** — Claude Code / Claude API 官方文档:
 - Model configuration: https://code.claude.com/docs/en/model-config.md

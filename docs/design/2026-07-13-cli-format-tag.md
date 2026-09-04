@@ -127,6 +127,7 @@ export function wrapTag({ cmd, id, kind, body, v = '1' }) {
 - 共享 `wrapTag` 落 `extension/core/kb-tag.mjs`（打包时 extension 不带 `cli/`，无法 import，故留一份副本，格式以 `cli/lib/kb-format.mjs` 为准）。
 - 内嵌 `chains --status` digest 改回 **raw**（其 `**[kb-*]**` 由外层 `<x-kb>` 圈住）；残留的 `stripMarkers` **删除**（本就不参与计数）。
 - 单层包裹、不嵌套；先 clip body 再包 tag，保闭合 tag 不被截。
+- 已知边：极端情形 staleness+nudge 双段各近 9000 时，外层 `clip(parts.join, 9000)` 可能截断第二段的闭合 tag——现实体量（菜单/digest 均 <1KB）几乎不可能触发；单段已 clip-before-wrap 保完整（提炼自已归档的阶段二计划自审段）。
 
 **阶段三（切全局默认）——作废。**
 > 本意是「AI 操作时默认 tag、人不用改」。但**全局把 `DEFAULT_FORMAT` 翻成 `tag` 会连人手敲 CLI 也一起 tag**，违背原意；且「按 `CLAUDE_CODE` 自动探测」会打断在 Claude Code 里跑的 `pnpm run check`（`raw` 回归锁当场翻车）。结论：**人类默认永远 `raw`，不加 env、不搞探测**；「AI 面默认 tag」由 hook 一层**显式**表达（阶段二已落）——覆盖面就到 hook，agent 在 Bash 直跑 x-kb 想要 tag 自己加 `--format tag`。`DEFAULT_FORMAT` 保持 `raw` 不动。

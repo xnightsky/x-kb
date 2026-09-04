@@ -2,7 +2,6 @@
 status: implemented
 date: 2026-07-12
 research: ../research/2026-07-12-nonlinear-orchestration-state-mgmt-survey.md
-plan: ../plans/2026-07-12-nonlinear-orchestration-flows.md
 note: 本稿已按调研定论从自造的 `orchestrations`/`steps` 语法重写为 statechart 对齐的 `flow.machines`，解掉「设计稿 vs 计划」的内部不一致。开放决策 D1/D2/D3 归口计划 Task 0.1，本稿按其推荐默认成文。**Phase 1 已实现落地（machines-only，chains 彻底删）**；实现期新增了 `node` 别名字段（见「要素定义 · state 的运行节点与别名」）——本稿已据实回填。
 ---
 
@@ -116,7 +115,7 @@ AI 读上下文+可选 branches → 选一条 →      stepper 读 AI 的选择(
 - **线性 machine**：行为同今——单 `next` 自动推进，`kb-flow next/amend/status` 不变。**现在就有。**
 - **分叉 machine（AI 导航）**：`kb-flow next` 到带 `branches` 的 state 时，输出各 `when` 作反向提示 → AI 选一条 → 作为 event 推进；`amend` 仍可动态改余图；回边允许游标回到已访问 state。**这是增量，非本设计前置。**
 
-分期与门槛以**计划**（`../plans/2026-07-12-nonlinear-orchestration-flows.md`）为准：Phase 0 设计定稿（本稿）；Phase 1 schema+校验+线性迁移（行为不变，门槛 D3）；Phase 2 分支导航运行时（门槛=真实非线性用例）；Phase 3 生产迁移。**YAGNI**：kb-flow 近乎零采纳，非线性运行能力等真实用例再上。
+分期与门槛：Phase 0 设计定稿（本稿）；Phase 1 schema+校验+线性迁移（已落地，machines-only）；Phase 2 分支导航运行时（门槛=真实非线性用例）；Phase 3 生产迁移。**YAGNI**：kb-flow 近乎零采纳，非线性运行能力等真实用例再上。
 
 ## `route_to` 与触发（不变）
 
@@ -153,4 +152,4 @@ AI 读上下文+可选 branches → 选一条 →      stepper 读 AI 的选择(
 
 ## 开放决策（归口计划 Task 0.1，本稿按推荐默认成文）
 
-D1（配置形态=`flow.machines`，本稿采用）/ D2（旧线性链：推荐一次性迁 machines）/ D3（现在建不建运行时：推荐先 Phase 0/1、Phase 2 等用例）——详见 [计划](../plans/2026-07-12-nonlinear-orchestration-flows.md) Task 0.1。另需用户提供**真实非线性用例**（本稿以「冲突处理/维护环」示例），作 Phase 2 首个真图校准模型。
+D1（配置形态=`flow.machines`，本稿采用）/ D2（旧线性链：推荐一次性迁 machines）/ D3（现在建不建运行时：推荐先 Phase 0/1、Phase 2 等用例）——详见该计划 Task 0.1（已归档）。另需用户提供**真实非线性用例**（本稿以「冲突处理/维护环」示例），作 Phase 2 首个真图校准模型。

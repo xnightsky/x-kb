@@ -17,7 +17,7 @@ date: 2026-07-15
 **推论**：靠 PATH 改写解决模型敲的 `x-kb` 走不通（方案 B/C 见末尾），但**靠一个存活的环境变量 + 全局 CLI 自重执**能统一覆盖 CC 与 pi。
 
 ## 变量：单一真相源 `KB_CLI_PATH`
-- **复用**现有 `KB_CLI_PATH`（已被 CC hook `runKbCliJson` 读、已有测试 `tests/debt-hook.test.mjs`、已在 `docs/plans/2026-07-10-kb-hook-gate-closure.md` 记录）。
+- **复用**现有 `KB_CLI_PATH`（已被 CC hook `runKbCliJson` 读、已有测试 `tests/debt-hook.test.mjs`、已在 2026-07-10 hook gate 计划中记录（已归档））。
 - 语义从「hook 该 spawn 哪个 CLI」**扩宽**为「权威 x-kb CLI 文件」——由 (1) 全局 CLI 蹦床自身、(2) CC hook spawn、(3) pi extension spawn 三处共同认。**一处定义，三处读**。
 - 取值 = **CLI 文件绝对路径**（如 `<worktree>/cli/kb-cli.mjs`），非目录；未设即禁用重定向（零开销、零行为改变）。
 - 不改名为 `X_KB_CLI`：破坏现有测试/文档、需加别名，收益（前缀一致）不抵成本。

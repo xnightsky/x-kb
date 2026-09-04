@@ -2,7 +2,7 @@
 type: plan
 title: 在「特定结尾」触发场景 —— finish/topology-evolve 收尾自触发（仅做 ①+②）
 description: 让 topology-evolve（finish 场景）在任务收尾点被模型自评估触发，复刻 superpowers 的 description 软触发机制。范围只改上游 x-kb 的 host skill description（②，主触发器）与 example 的 finish 场景 label（①，路由落点）；不做 Stop hook（③）。
-status: active
+status: completed（② host description 已落地；① ③ 暂缓；三条原理已提炼至 architecture/injection-contract.md 与 design/2026-07-15-scenario-consume-form.md）
 date: 2026-07-23
 scope: 上游 x-kb —— skills-def/cli/x-kb/SKILLS.md 的 description（②）+ .kb-topology.example.yaml 的 finish 场景 label（①）。不动 base、不动 Stop hook、不留下游痕迹。
 related:

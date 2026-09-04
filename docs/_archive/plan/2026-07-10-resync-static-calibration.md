@@ -1,5 +1,5 @@
 ---
-status: active
+status: completed（Task 1-5 已落地，以 git b15be04 与 design 文档为准；Task 6 真样本未做，属后置非阻塞）
 date: 2026-07-10
 ---
 

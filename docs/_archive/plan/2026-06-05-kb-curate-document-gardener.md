@@ -1,5 +1,5 @@
 ---
-status: active
+status: completed（M3 验收 fixture 未做、M4 本期不做，按决策收口）
 ---
 
 # kb-curate：文档园丁（手动触发的清理/合并/去冗余角色）

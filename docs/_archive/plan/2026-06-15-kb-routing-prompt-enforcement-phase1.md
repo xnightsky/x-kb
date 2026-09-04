@@ -1,5 +1,5 @@
 ---
-status: active
+status: completed（Phase 2 由 hook 路线承接，见 design 2026-06-16）
 ---
 
 # 路由自发率收口 · Phase 1（纯提示词强制 + 可复跑观察）

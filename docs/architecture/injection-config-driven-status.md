@@ -91,12 +91,12 @@ kimi: {
 
 - **接线**（`🚧→🔒`）：某 adapter 接上某 kind（如 pi 接 nudge），翻 `supported:true`、去掉 `roadmap`，那格 🚧→🔒。
 - **迁移**（`🔒→⚙`）：某已接 kind 改读投影，翻 `configDriven:true`，那格 🔒→⚙。
-- **pilot（首个 🔒→⚙）**：pi `staleness`，见 [`../plans/2026-07-20-pi-staleness-config-driven.md`](../plans/2026-07-20-pi-staleness-config-driven.md)。
+- **pilot（首个 🔒→⚙）**：pi `staleness`（2026-07-20 完成；执行计划已归档）。
 - 优先级（弱模型优先）见注入设计 §七：Pi 接线/迁移 → Kimi（降级路径）→ Claude（冻结后迁）→ Codex（整机）。每步落地即翻对应格、镜像测试随之绿。
 
 ## 六、code-backing 状态（基建已落地，剩 validate INFO）
 
-本文档 ① 定义阶梯与 `roadmap`/`configDriven` 事实及不变量；② 如实记录当前状态。下列 code-backing 已由基建 plan `docs/plans/2026-07-20-injection-config-driven-status-infra.md` 落地（**未碰任何 adapter**，只做矩阵/文档/校验）；仅末项待后续：
+本文档 ① 定义阶梯与 `roadmap`/`configDriven` 事实及不变量；② 如实记录当前状态。下列 code-backing 已由基建 plan（2026-07-20，已归档）落地（**未碰任何 adapter**，只做矩阵/文档/校验）；仅末项待后续：
 
 - [x] `injection-capability.mjs` 加 `configDriven`（supported 格）+ `roadmap`（unsupported 格）字段，把注释里的现状抬成机器可辨；
 - [x] 三条不变量测试；
@@ -131,4 +131,4 @@ kimi: {
 - 「无 injection 块」CLI 提示：`cli/commands/kb-injection-policy.mjs`（`--status` / `--explain` 人读路径）
 - 何点注何物 / adapter 接线真相 + P1/P3/P4 路线图：[`injection-contract.md`](injection-contract.md)、[`../design/2026-07-20-injection-policy-topologization-design.md`](../design/2026-07-20-injection-policy-topologization-design.md) §七
 - 配置元编程（`enabled`/`override` 等 yaml 关键字）：[`config-meta-programming.md`](config-meta-programming.md)
-- 首个翻格 pilot：[`../plans/2026-07-20-pi-staleness-config-driven.md`](../plans/2026-07-20-pi-staleness-config-driven.md)
+- 首个翻格 pilot：pi `staleness`（2026-07-20；执行计划已归档）

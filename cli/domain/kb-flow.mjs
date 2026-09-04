@@ -3,7 +3,7 @@
  *   多实例语义：同一会话可并发多条链（主链 + 再入支链），状态按 `<会话>/<实例名>.json` 两级落盘。
  * @module cli/domain/kb-flow
  *
- * 设计依据：docs/plans/2026-06-13-kb-flow-dynamic-workflow.md（DF1 脚本返回下一步+打印·AI pump；
+ * 设计依据：docs/_archive/plan/2026-06-13-kb-flow-dynamic-workflow.md（DF1 脚本返回下一步+打印·AI pump；
  *   DF2 kb-flow=dumb executor·kb-routing=brain；DF3 输出=反向提示·零漂移；DF4 self-perpetuating；DF5 状态落盘可观测）。
  * 不可消除地板：markdown-skill 世界无 runtime，每次 pump 仍需 AI 自己发起；本脚本把 goodwill 压到「pump 一下」的理论最小。
  *

@@ -1,5 +1,5 @@
 ---
-status: active
+status: completed
 ---
 
 # KB 噪点改造：三分尺子 + kb-scan-drift 砍至死事实

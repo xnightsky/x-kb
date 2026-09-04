@@ -1,12 +1,12 @@
 # TODO / 工作记录
 
-> 运行态记录：真机验证发现 + 待办。已完成工作详情见 `docs/plans/`，正式测试报告见 `docs/report/`；历史完成叙事在 git 历史里，本面板只挂活跃项与带开放子项的近期完成。
+> 运行态记录：真机验证发现 + 待办。已完成工作详情见 git 历史（早期执行计划归档于 `docs/_archive/plan/`），正式测试报告见 `docs/report/`；本面板只挂活跃项与带开放子项的近期完成。
 
 ---
 
 ## 工作记录 — feat/cli-sync-plugin（x-kb-sync 拓扑云同步插件）
 
-> 状态截至 2026-07-16（收工存档）。设计 `docs/design/2026-07-16-cli-sync-plugin.md`；计划 `docs/plans/2026-07-16-cli-sync-plugin.md`（14 Task，每步含完整可跑代码，照做即可）。worktree `.worktrees/feat-cli-sync-plugin`。
+> 状态截至 2026-07-16（收工存档）。设计 `docs/design/2026-07-16-cli-sync-plugin.md`；计划已归档（14 Task）。worktree `.worktrees/feat-cli-sync-plugin`。
 
 **目标**：外部子命令插件 `x-kb-sync`，把当前库 `.kb-topology.yaml` 经 `gh` push/pull 同步到私有 gist，push/pull 前跑三方冲突分析，冲突可 `--force` 或物化交任意外挂分析。
 

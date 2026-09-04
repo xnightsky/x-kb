@@ -1,5 +1,5 @@
 ---
-status: active
+status: completed（实现后被 design 2026-07-04 收编为 CLI 内部库）
 ---
 
 # kb-flow：动态链路 workflow（脚本返回反向提示 + AI pump）
