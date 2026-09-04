@@ -1,7 +1,7 @@
 ---
 title: 注入契约 —— 投递层「何事件注入何物」跨 adapter 校准
 date: 2026-07-13
-updated: 2026-08-03
+updated: 2026-09-04
 status: active
 ---
 
@@ -44,7 +44,7 @@ x-kb 对接的是 AI coding **宿主事件契约**：会话何时开始、何时
 
 本仓当前三个 adapter 都没有目标变化、职责边界、不确定性或结论形成 classifier。它们实现的是一次性 bootstrap、确定性 flow-gate、体量债和 mtime 停滞判断。
 
-## 注入的四类 + 一个闸（adapter 中立）
+## 注入的四类 + 一个闸 + 已读记忆双格（adapter 中立）
 
 | kind | 是什么 | 节奏 | 心智类比 |
 | --- | --- | --- | --- |
@@ -53,6 +53,10 @@ x-kb 对接的是 AI coding **宿主事件契约**：会话何时开始、何时
 | `staleness` | 路由债再同步（飘离 KB 太久，建议再入 kb-routing） | 回合级动态·arm 后越阈才发 | 动态提醒 |
 | `nudge` | flow 实例停滞催办（挂着未推进） | 回合级·停滞才发 | 动态提醒 |
 | flow-gate `deny` | 拦未过闸的标准 flow next | 命中才发 | 硬闸 |
+| `readanchor` | compaction 后重注「已读文件锚点」指针清单（已读未变/已变两组，只注指针不注全文） | **compaction 后一次** | 失忆补偿（pi-only，P1 shadow） |
+| `readGate` | 拦「本会话已读且文件未变」的重复全文 read（mtime 判定） | 命中才发 | 软闸（pi-only，P1 shadow） |
+
+**已读记忆双格（2026-09-04，pi-only）**：`readanchor`/`readGate` 共享同一份会话级 `readLog`（path → mtime/ts，LRU 50），由确定性机制回答「读过没有、文件变没变」——重读主因是 compaction 失忆（53.6% 重读紧跟 compaction），不靠模型回忆。硬语义：`offset/limit` 抽样豁免（逃生口）、mtime 已变放行（变更复合理性）、fallback=off（投影失效不悄悄开）。判定矩阵、分期与验证点见 [`../design/2026-09-04-read-anchor-gate.md`](../design/2026-09-04-read-anchor-gate.md)；P1 现状 = 双 shadow（照算照记、不注不拦）。
 
 **两条线互不抢活**：`bootstrap`（或失败时的 `menu`）是会话级启动上下文；`staleness`/`nudge` 是「你飘远了 / 链路挂住了」（回合级、动态、按债与停滞判）。**启动上下文不得每回合重注**——那是 staleness 该管的事。
 
@@ -84,21 +88,21 @@ x-kb 对接的是 AI coding **宿主事件契约**：会话何时开始、何时
 | 组 | pi 事件 | 何时 fire | 能注入/改？ | x-kb 用途 |
 | --- | --- | --- | --- | --- |
 | 会话 | `session_start` | 启动/reload/new/resume/fork | ✗ | 重建 state |
-| | `session_info_changed`·`session_shutdown`·`session_compact`·`session_tree` | 元数据/关闭/压缩/树 | ✗ | — |
+| | `session_info_changed`·`session_shutdown`·`session_compact`·`session_tree` | 元数据/关闭/压缩/树 | ✗ | `session_compact` → readanchor 置位 |
 | | `session_before_switch`*·`_before_fork`*·`_before_compact`*·`_before_tree`* | 各动作**前** | ✓ 可拦 | — |
 | 资源 | `project_trust`* | 信任决策 | ✓ | — |
 | | `resources_discover`* | session_start 后 | ✓ **返回 skillPaths/promptPaths/themePaths** | 不注册：Pi 已自动发现 `~/.agents/skills`，重复返回 x-kb 路径只会去重 |
-| **上下文** | **`context`*** | **每次 LLM 调用前（组装上下文）** | ✓ **返回/改 messages ← 唯一注入口** | 首轮 bootstrap / menu 降级；后续 staleness |
+| **上下文** | **`context`*** | **每次 LLM 调用前（组装上下文）** | ✓ **返回/改 messages ← 唯一注入口** | 首轮 bootstrap / menu 降级；后续 staleness；compaction 后 readanchor |
 | provider | `before_provider_request`* | 发 provider 请求前 | ✓ 改 payload（**含 system prompt**） | **未用**：三 adapter 里唯一能动态改系统提示词的口子；底层/风险高，**暂不启用**（其余 hook 只注会话上下文，不触系统提示） |
 | | `after_provider_response` | 收到响应后 | ✗ | — |
 | agent 循环 | `before_agent_start`* | loop 起步前 | ✓ | — |
 | | `agent_start` | loop 开始 | ✗ | — |
-| | **`agent_end`** | **一次用户回应末（每 loop 一次）** | ✗ | staleness 记账检查点 |
+| | **`agent_end`** | **一次用户回应末（每 loop 一次）** | ✗ | staleness 记账检查点；readLog 采集 |
 | | **`agent_settled`** | **agent run 彻底安定后**（官方：no automatic retry, compaction, or queued continuation will run） | ✗（无 Result；可命令式调 `sendMessage`） | **nudge 触发点**（见下「pi nudge 为何必须挂 `agent_settled`」） |
 | | `turn_start`·`turn_end` | 每 LLM 往返（细粒度） | ✗ | ✗（弃用：太细，每工具轮都触发） |
 | 消息流 | `message_start`·`message_update`·`message_end`* | 助手消息流 | end 带 Result | — |
 | 工具 | `tool_execution_start`·`_update`·`_end` | 工具执行 | ✗ | — |
-| | **`tool_call`***·`tool_result`* | 工具调用/结果 | ✓ 可改；`ToolCallEventResult.block` 可拦 | **flow-gate 硬闸**（`tool_call`）；`tool_result` — |
+| | **`tool_call`***·`tool_result`* | 工具调用/结果 | ✓ 可改；`ToolCallEventResult.block` 可拦 | **flow-gate 硬闸** + **readGate 软闸**（`tool_call`）；`tool_result` — |
 | 输入 | `model_select`·`thinking_level_select` | 选型 | ✗ | — |
 | | `user_bash`*·`input`* | 用户 bash/输入 | ✓ | — |
 
@@ -179,10 +183,20 @@ flow 状态按会话键存于 `tmpdir/kb-flow/<会话键>/`；`x-kb flow list --
 3. 完整 `bootstrap` 已包含 CLI 当前 core，第一条主动 x-kb 命令直接是 `x-kb scenario <id> --json`，不得重复探测 `which` / `--version` / `scenarios` / `skills get core`；随后原样执行 `next_action`。
 4. core 失败但 scenarios 成功时才注入 `kind=menu` 降级并要求模型主动取 core；scenarios 失败时静默。降级不宣称首动作可靠。
 5. adapter 召回带 `X_KB_SOURCE=hook`，recall-trace 记 `source:hook`；core 与 scenarios 都遵守该归因。
-6. **归属 tag**：整段套 `<x-kb cmd=hook|pi|kimi kind=bootstrap|menu|staleness|nudge>…</x-kb>`；body ≤ 9,000 字符，外层 tag 后加且必须闭合。
+6. **归属 tag**：整段套 `<x-kb cmd=hook|pi|kimi kind=<kind>…</x-kb>`（kind 全集见上表，含 `readanchor`/`readGate`）；body ≤ 9,000 字符，外层 tag 后加且必须闭合。
 7. **pi 注入 `push` + `return` 双保险**：`emitContext` 里 `event.messages` 别名被返回的 `currentMessages`，原地 `push` 已生效；同时返回 `{ messages }`。
 8. **恒不破环**：任何异常吞掉、不阻塞会话（CC/Kimi command hook 恒 exit 0；Pi 吞错不破 agent loop）。flow-gate 的 deny 是有证据命中后的业务决定，不是 adapter 崩溃。
 9. **不伪造语义事实**：任何新增的时机决策日志必须区分原始事件、确定性派生和 classifier 输出；没有 classifier 时，目标变化、职责边界、知识需求、不确定性和结论形成一律记为未知。现有 adapter 未产出这些语义字段，不要求伪补。
+10. **新 kind 的 fallback=off**：投影加载失败时，存量 kind 退回各自冻结现状（bootstrap/menu 恒发、staleness/nudge 按 adapter 现状），**新增 kind 一律 off**——投影失效时悄悄开启才是惊喜（readanchor/readGate 即此例）。
+
+## 注入信封协议（`<x-kb>` envelope）
+
+所有注入/拦截文本的统一外壳与措辞契约（模型可识别、会话存档可归因）：
+
+1. **信封**：`<system-reminder><x-kb cmd="<host>" kind="<kind>" v="1">…</x-kb></system-reminder>`。`cmd` = 宿主投递通道；`kind` = kind 全集；`v` = **该 kind 的正文协议版本**——改任一 kind 的正文结构（分组、字段、动作语义）必须递增 v 并回改本节登记，让会话存档可按 `kind@v` 精确归因。
+2. **正文自包含**：注入体必须携带执行所需的全部指令（动作要求 + 替代路径），不假设模型读过任何协议文档——compaction 后模型只剩信封里的内容。
+3. **拦截 reason 的口吻 = 指令/错误**：`tool_call` block 的 reason 会作为 toolResult 直接喂模型（2026-09-04 探针实测：写得像文件内容会被当成读到的内容转述）。统一以「<kind> 拦截：…」开头（readGate 即 `READGATE_BLOCK_REASON` 常量）。
+4. **体量**：body ≤ 9,000 字符（不变量 6）；清单类 kind 另加条目 LRU cap（readanchor 默认 20）。
 
 ## kind × adapter 对齐矩阵
 
@@ -193,6 +207,8 @@ flow 状态按会话键存于 `tmpdir/kb-flow/<会话键>/`；`x-kb flow list --
 | `staleness` | `Stop` ⚙ | `context` 注入；`agent_end` 记账 | 无 | `Stop` ⚙ |
 | `nudge` | `Stop` ⚙ | `agent_settled` ✅（`sendMessage` deliverAs:`followUp`） | 无 | `Stop` ⚙ |
 | flow-gate | `PreToolUse` ⚙ | `tool_call` ✅（`block`） | `PreToolUse(Bash)` ✅ | `PreToolUse` ⚙ |
+| `readanchor` | —（留口，P4 另案） | `session_compact` 置位 → `context` 注入 ⚙（P1 shadow） | — | — |
+| `readGate` | —（留口，P4 另案） | `tool_call`（`block`）⚙（P1 shadow） | — | — |
 
 > **claude 列已整列 ⚙**（2026-07-21，P-CC 迁移轨走完）：五个 kind 全部读 `injection-policy --adapter claude --json` 投影，改 `.kb-topology.yaml` 即改行为、无需动码。pi 是首个整列 ⚙ 的 adapter，claude 是第二个。
 > **codex 列 2026-08-03 单列**：五格 ⚙ 复用 claude 的事件面与 delegate，策略读 `injection-policy --adapter codex --json` 投影（见下 §Codex）。
@@ -296,11 +312,23 @@ delegate 复用、自立 adapter 文件。
 4. Claude/Pi 不用 `UserPromptSubmit` 注册启动上下文；Kimi 因 `SessionStart` 只观察而例外，但必须用 `session_id` 守卫避免每轮重注。
 5. Codex 经薄 wrapper 复用 Claude adapter，只转换 `Stop` 输出协议并隔离债务状态；注入策略经 `KB_DEBT_ADAPTER=codex` 读 `host:codex` 投影（staleness 通用阈值 16384/49152；`gpt-5.6-sol` 模型级覆盖为 65536/196608、cooldown 3），接入、信任与激活条件以 [Codex 接入指南](../guide/cli/setup/codex.md)为准。
 
+## 新 kind 落地 checklist
+
+新增注入/拦截 kind 的全部改动点（2026-09-04 readanchor/readGate 实证路径）：
+
+1. `extension/core/injection-capability.mjs`：`INJECTION_KINDS` 追加（顺序即投影输出顺序）；有状态 kind 加 `STATEFUL_KINDS`（enabled:false → shadow）；已接线 host 写 `INJECTION_CAPABILITY` 条目（allowedEvents 白名单），未接线 host 不写（validate 自动拦「给不支持点写 enabled」）。
+2. adapter：`PI_INJECTION_KINDS`（或对应 adapter 常量）追加——config-drive-broken 告警自动覆盖；事件挂点接线；fallback 方向按不变量 10。
+3. `.kb-topology.base.yaml`：`cli.hook.injection` 加配置块（新 kind 默认 `enabled:false` 进 shadow）+ `policyVersion` 递增。
+4. 状态镜像：`injection-config-driven-status.md` §三 表加行（测试镜像常量派生，忘改即红）。
+5. 测试：core 纯函数测试 + adapter stub 测试入聚合 `check`；`tests/injection-policy.test.mjs` 的 kind 全集/计数断言同步。
+6. 验证点先行：新事件挂点/拦截路径先实证（范式见 read-anchor-gate 设计文档「验证点」节——子代理隔离、tool_call 拦截、path 规范化三例），再动代码。
+
 ## 血缘
 
 - 边界总纲：[`skill-ai-cli-topology-boundary.md`](skill-ai-cli-topology-boundary.md)
 - staleness 半的定点设计：[`../design/2026-06-16-kb-routing-hook-resync-injection.md`](../design/2026-06-16-kb-routing-hook-resync-injection.md)、[`../design/2026-07-10-resync-behavior-replay-calibration.md`](../design/2026-07-10-resync-behavior-replay-calibration.md)
 - Kimi adapter：[`../design/2026-07-17-kimi-code-extension-adapter.md`](../design/2026-07-17-kimi-code-extension-adapter.md)
+- readanchor/readGate（已读记忆双格）：[`../design/2026-09-04-read-anchor-gate.md`](../design/2026-09-04-read-anchor-gate.md)
 - Codex 官方载体：[Hooks](https://developers.openai.com/codex/hooks)、[AGENTS.md](https://developers.openai.com/codex/guides/agents-md)
 - Kimi 官方载体：[Hooks](https://moonshotai.github.io/kimi-code/en/customization/hooks)、[Plugins](https://moonshotai.github.io/kimi-code/en/customization/plugins.html)
 - Claude Code 官方载体：[Hooks](https://code.claude.com/docs/en/hooks)
