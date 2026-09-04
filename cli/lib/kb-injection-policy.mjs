@@ -134,6 +134,9 @@ export function resolveInjectionPolicy(topology, target, capability = INJECTION_
       out.stallTicks = eff.stallTicks ?? 2;
       out.scope = eff.scope ?? 'session';
     }
+    if (kind === 'readanchor') {
+      out.maxEntries = eff.maxEntries ?? 20;
+    }
     kinds[kind] = out;
   }
   return { configPresent: Object.keys(cfg).length > 0, policyVersion: cfg.policyVersion ?? null, kinds };

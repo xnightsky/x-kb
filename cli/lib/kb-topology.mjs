@@ -16,6 +16,7 @@ import { parse as parseYaml } from 'yaml';
 import { findRepoRoot, repoRoot } from './kb-paths.mjs';
 import { expandExtends } from './kb-topology-extends.mjs';
 import { buildVarMap, interpolateVars } from './kb-topology-vars.mjs';
+import { INJECTION_KINDS } from '../../extension/core/injection-capability.mjs';
 
 /** @param {object} topology @returns {string} 调度器节点 id */
 export function getRouterId(topology) {
@@ -275,7 +276,8 @@ export function validateTopologySchema(data) {
         if ('policyVersion' in inj && typeof inj.policyVersion !== 'string') {
           errors.push('cli.hook.injection.policyVersion 必须是字符串');
         }
-        const KNOWN_KINDS = ['bootstrap', 'menu', 'staleness', 'nudge', 'flowGate'];
+        // kind 枚举以能力矩阵为唯一真相源（不再另维护硬编码清单）。
+        const KNOWN_KINDS = INJECTION_KINDS;
         for (const k of Object.keys(inj)) {
           if (k === 'policyVersion') continue;
           if (!KNOWN_KINDS.includes(k)) { errors.push(`cli.hook.injection 未知 kind: ${k}`); continue; }

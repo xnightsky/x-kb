@@ -81,7 +81,7 @@ cli:
   # supported 是代码事实（extension/core/injection-capability.mjs），不进本块；validate 拦「给不支持点写 enabled」。
   hook:
     injection:
-      policyVersion: 2026-08-07.a
+      policyVersion: 2026-09-04.a       # readanchor/readGate 两格入块（默认全 shadow）
       bootstrap:
         enabled: true
       menu:
@@ -157,6 +157,13 @@ cli:
           - when: { host: pi }
             then:
               events: { gate: tool_call }
+      # 2026-09-04 read-anchor-gate P1：两格默认全 shadow（enabled:false → 有状态 kind 照算照记、不注不拦），
+      # 仅 pi 支持（capability 矩阵）；fallback=off（投影失效时悄悄开启才是惊喜）。P2/P3 达标后逐 host 切 emit。
+      readanchor:
+        enabled: false
+        maxEntries: 20                  # 清单 LRU 上限；maxChars 复用 MAX_INJECT_CHARS 常量，不进配置（YAGNI）
+      readGate:
+        enabled: false                  # 无 knob：判定矩阵五行是硬语义（offset/limit 豁免、mtime 放行不可调）
 
   # 层②:节点注册表——kb-* 的「flow 参与形态」= 披露式 prompt 节点（召回读 SKILLS.md，免对端安装）。
   nodes:

@@ -29,12 +29,14 @@ let pass = 0, fail = 0;
 const ok = (n) => { pass++; console.log(`OK   ${n}`); };
 const bad = (n, e) => { fail++; console.log(`FAIL ${n}: ${e.message}`); };
 
-// 1. 能力矩阵形状：四 host、五 kind；已接线断言写死
+// 1. 能力矩阵形状：四 host、七 kind（2026-09-04 +readanchor/readGate）；已接线断言写死
 try {
-  assert.deepEqual(INJECTION_KINDS, ['bootstrap', 'menu', 'staleness', 'nudge', 'flowGate']);
+  assert.deepEqual(INJECTION_KINDS, ['bootstrap', 'menu', 'staleness', 'nudge', 'flowGate', 'readanchor', 'readGate']);
   assert.deepEqual(INJECTION_HOSTS, ['claude', 'pi', 'kimi', 'codex']);
   assert.equal(STATEFUL_KINDS.has('staleness'), true);
   assert.equal(STATEFUL_KINDS.has('nudge'), true);
+  assert.equal(STATEFUL_KINDS.has('readanchor'), true);   // 2026-09-04：有状态（enabled:false → shadow）
+  assert.equal(STATEFUL_KINDS.has('readGate'), true);
   assert.equal(STATEFUL_KINDS.has('bootstrap'), false);
   // v1 已接线真相（设计 §四 + D3）
   assert.equal(INJECTION_CAPABILITY.claude.nudge.supported, true);
@@ -52,6 +54,12 @@ try {
   assert.deepEqual(INJECTION_CAPABILITY.codex.staleness.allowedEvents, { inject: ['Stop'], account: ['Stop'] });
   assert.deepEqual(INJECTION_CAPABILITY.codex.nudge.allowedScopes, ['session']);
   assert.deepEqual(INJECTION_CAPABILITY.codex.flowGate.allowedEvents, { gate: ['PreToolUse'] });
+  assert.equal(INJECTION_CAPABILITY.pi.readanchor.supported, true);   // ⚙ 2026-09-04 P1 接线
+  assert.deepEqual(INJECTION_CAPABILITY.pi.readanchor.allowedEvents, { emit: ['context'] });
+  assert.equal(INJECTION_CAPABILITY.pi.readGate.supported, true);
+  assert.deepEqual(INJECTION_CAPABILITY.pi.readGate.allowedEvents, { gate: ['tool_call'] });
+  assert.equal(INJECTION_CAPABILITY.claude.readanchor, undefined, 'readanchor/readGate 仅 pi 接线，其余宿主留口');
+  assert.equal(INJECTION_CAPABILITY.kimi.readGate, undefined);
   ok('能力矩阵形状与 v1 已接线真相');
 } catch (e) { bad('能力矩阵形状', e); }
 
@@ -271,13 +279,16 @@ try {
   assert.equal(res.status, 0, res.stderr);
   const out = JSON.parse(res.stdout);
   assert.equal(out.adapter, 'pi');
-  assert.equal(out.policyVersion, '2026-08-07.a');       // 来自 base 块（Task 8）
+  assert.equal(out.policyVersion, '2026-09-04.a');       // 来自 base 块（2026-09-04 readanchor/readGate 入块）
   assert.equal(out.kinds.staleness.mode, 'emit');        // pi override enabled:true
   assert.equal(out.kinds.staleness.thresholds.volumeUnit, 'bytes', 'pi override 镜像 adapter 现状：bytes');
   assert.equal(out.kinds.staleness.thresholds.arm, 8192, 'pi 镜像 DEFAULT_CONFIG L1=8192');
   assert.equal(out.kinds.staleness.thresholds.hard, 24576, 'pi 镜像 DEFAULT_CONFIG L2=24576');
   assert.equal(out.kinds.nudge.mode, 'emit');            // pi nudge 已接 ⚙
   assert.equal(out.kinds.flowGate.mode, 'emit');         // pi flowGate 已接 ⚙
+  assert.equal(out.kinds.readanchor.mode, 'shadow');     // 2026-09-04 P1：有状态 kind 默认 enabled:false → shadow
+  assert.equal(out.kinds.readGate.mode, 'shadow');
+  assert.equal(out.kinds.readanchor.maxEntries, 20, 'readanchor 清单 LRU 上限投影');
   ok('CLI injection-policy：--adapter 校验 + JSON 投影');
 } catch (e) { bad('CLI injection-policy', e); }
 
@@ -388,7 +399,7 @@ try {
   const loaded = loadTopology(baseTopologyPath);
   assert.equal(loaded.ok, true, (loaded.errors || []).join('; '));
   const inj = loaded.data.cli.hook.injection;
-  assert.equal(inj.policyVersion, '2026-08-07.a');
+  assert.equal(inj.policyVersion, '2026-09-04.a');
   assert.equal(inj.staleness.override.length, 8);
   const errs = validateTopologyExtended(loaded.data);
   assert.equal(errs.some((e) => e.includes('hook.injection')), false, `base 块交叉校验须通过: ${errs.join('; ')}`);
@@ -428,7 +439,7 @@ try {
 try {
   for (const host of INJECTION_HOSTS) {
     for (const kind of INJECTION_KINDS) {
-      const cap = INJECTION_CAPABILITY[host][kind];
+      const cap = INJECTION_CAPABILITY[host][kind] ?? { roadmap: 'infeasible' };  // 缺省格 = 留口未实现（—）
       if (cap.supported === true) {
         assert.equal(typeof cap.configDriven, 'boolean', `${host}.${kind}: supported → configDriven 须布尔`);
         assert.equal('roadmap' in cap, false, `${host}.${kind}: supported → 不谈 roadmap`);
@@ -443,10 +454,14 @@ try {
   assert.equal(st.pi.staleness, 'config-driven', 'pi staleness = ⚙（pilot 已迁配置驱动）');
   assert.equal(st.pi.bootstrap, 'config-driven', 'pi bootstrap = ⚙');
   assert.equal(st.pi.menu, 'config-driven', 'pi menu = ⚙');
+  assert.equal(st.pi.readanchor, 'config-driven', 'pi readanchor = ⚙（2026-09-04 P1）');
+  assert.equal(st.pi.readGate, 'config-driven', 'pi readGate = ⚙（2026-09-04 P1）');
+  assert.equal(st.claude.readanchor, 'infeasible', 'claude readanchor = —（留口未实现）');
+  assert.equal(st.kimi.readGate, 'infeasible', 'kimi readGate = —（留口未实现）');
   assert.equal(st.kimi.bootstrap, 'config-driven', 'kimi bootstrap = ⚙（P-Kimi-mig 已迁）');
   assert.equal(st.kimi.menu, 'config-driven', 'kimi menu = ⚙');
   assert.equal(st.kimi.flowGate, 'config-driven', 'kimi flowGate = ⚙');
-  assert.equal(cells.filter((c) => c === 'config-driven').length, 20, 'claude/pi/kimi/codex 四轨五格全接线已全 ⚙（codex 2026-08-03 单列）');
+  assert.equal(cells.filter((c) => c === 'config-driven').length, 22, '五格老 kind 四轨 20 格 + pi readanchor/readGate 2 格全 ⚙');
   assert.equal(st.claude.staleness, 'config-driven', 'claude staleness = ⚙（本次迁配置驱动）');
   assert.equal(st.pi.nudge, 'config-driven', 'pi nudge = ⚙（已迁配置驱动）');
   assert.equal(st.pi.flowGate, 'config-driven', 'pi flowGate = ⚙（已迁配置驱动）');

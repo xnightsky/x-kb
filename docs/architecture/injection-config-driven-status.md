@@ -52,7 +52,7 @@ kimi: {
 ```
 
 - `roadmap ∈ { 'todo'（能力已核实、未接） | 'unverified'（待核） | 'degraded'（仅降级可行） | 'infeasible'（不可行） }`，**仅 `supported:false` 时有意义**。
-- `configDriven: bool`，**仅 `supported:true` 时有意义**；现 claude/pi/kimi/codex 四轨二十格全为 `true`。
+- `configDriven: bool`，**仅 `supported:true` 时有意义**；现四轨五格老 kind + pi 列 readanchor/readGate 共二十二格全为 `true`。
 - 不变量（测试钉死）：`configDriven===true ⟹ supported===true`；`supported===true ⟹ roadmap 缺省`（已接线不谈 roadmap）；`supported===false ⟹ roadmap` 必填。
 - 进阶（让 flag 不撒谎）：`configDriven[<host>][*]===true` 当且仅当该 adapter 真读了投影（grep `loadInjectionKinds` / `kindPolicy`：pi 在 `extension/pi/index.mjs`、kimi 在 `extension/kimi/kb-kimi-hook.mjs`）。断链时对应文件会写 `WARN config-drive-broken <host>.<kind>`，使「声称 ⚙ 却没读到投影」不再静默。两者的告警都走无条件写日志、**不受 DEBUG 门控**（走 DEBUG 等于生产静默）。
 
@@ -69,14 +69,17 @@ kimi: {
 | `staleness` | ⚙ | ⚙ | ⚙ ¹ | ⚙ ³ |
 | `nudge` | ⚙ | ⚙ | ⚙ ² | ⚙ |
 | `flowGate` | ⚙ | ⚙ | ⚙ | ⚙ |
+| `readanchor` | — | ⚙ ⁴ | — | — |
+| `readGate` | — | ⚙ ⁴ | — | — |
 
 脚注（kimi 两格的接线形态，2026-07-21 收尾）：
 
 1. **kimi staleness**：走 `turns`（Stop payload 无 transcript，`bytes` 不可行）；注入/记账同落 `Stop`（deny-JSON 阻断写回上下文）；骑 baseline `enabled:false` = shadow（照记账不推）。
 2. **kimi nudge**：`default` 桶无法按会话隔离 → `scope:global` 降级；kimi override `enabled:false` 默认关（shadow：照测不推），须显式 opt-in 开量。
 3. **codex 全列（2026-08-03 单列）**：薄 wrapper 委托 claude adapter，事件面与 allowedEvents/allowedScopes 同 claude 列；delegate 经 `KB_DEBT_ADAPTER=codex` 读 `host:codex` 投影，staleness override `enabled:true` + 通用阈值 16384/49152（Flash 档标定），其余四格继承 baseline（emit）。`gpt-5.6-sol` 以模型级覆盖保留 emit，并降频至 65536/196608、cooldown 3。
+4. **pi readanchor/readGate（2026-09-04，read-anchor-gate 设计 P1）**：会话级已读记忆（compaction 锚点重注入 + 重复 read 拦截）；默认全 shadow（照算照记、不注不拦），fallback=off；仅 pi 接线，其余宿主留口不实现（P4 另案）。
 
-**现状：claude / pi / kimi / codex 四轨整列各五格全 ⚙（codex 是第四个整列 ⚙ 的 adapter），全矩阵无 🔒 无 🚧。**
+**现状：bootstrap/menu/staleness/nudge/flowGate 五格在 claude / pi / kimi / codex 四轨整列全 ⚙，无 🔒 无 🚧；readanchor/readGate 两格仅 pi ⚙（2026-09-04 P1），其余宿主 —（留口未实现）。**
 
 ## 四、反烂机制（照本仓「代码=真相 / 校验兜底 / 文档渲染」范式）
 

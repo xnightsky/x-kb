@@ -13,15 +13,16 @@
  *   codex 是薄 wrapper 委托 claude adapter（kb-codex-hook.mjs → kb-debt-hook.mjs），宿主事件面与 claude
  *   完全一致，allowedEvents/allowedScopes 同 claude 列；分叉走 DSL `when:{host:codex}` override（delegate
  *   经 KB_DEBT_ADAPTER=codex 读投影），不再走 wrapper env 强开。
+ * 2026-09-04：pi 列追加 readanchor/readGate 两格（read-anchor-gate 设计 P1；fallback=off，默认 shadow）。
  */
 
 /** 注入 kind 全集（顺序即投影输出顺序）。 */
 export const INJECTION_KINDS = Object.freeze([
-  'bootstrap', 'menu', 'staleness', 'nudge', 'flowGate',
+  'bootstrap', 'menu', 'staleness', 'nudge', 'flowGate', 'readanchor', 'readGate',
 ]);
 
 /** 有状态 kind（enabled:false → shadow：reducer 照算记账、不 emit）。其余为无状态（false → off）。 */
-export const STATEFUL_KINDS = Object.freeze(new Set(['staleness', 'nudge']));
+export const STATEFUL_KINDS = Object.freeze(new Set(['staleness', 'nudge', 'readanchor', 'readGate']));
 
 /**
  * adapter × kind → 能力条目：
@@ -46,6 +47,8 @@ export const INJECTION_CAPABILITY = Object.freeze({
     staleness: { supported: true, configDriven: true, allowedEvents: { inject: ['context'], account: ['agent_end'] } }, // ⚙ pilot 已迁配置驱动
     nudge: { supported: true, configDriven: true, allowedEvents: { check: ['agent_settled'] }, allowedScopes: ['session'] },     // ⚙ 已迁配置驱动
     flowGate: { supported: true, configDriven: true, allowedEvents: { gate: ['tool_call'] } },                                       // ⚙ 已迁配置驱动
+    readanchor: { supported: true, configDriven: true, allowedEvents: { emit: ['context'] } },      // ⚙ 2026-09-04 P1 接线（read-anchor-gate 设计）
+    readGate: { supported: true, configDriven: true, allowedEvents: { gate: ['tool_call'] } },      // ⚙ 2026-09-04 P1 接线（read-anchor-gate 设计）
   },
   kimi: {
     bootstrap: { supported: true, configDriven: true, allowedEvents: { emit: ['UserPromptSubmit'] } },  // ⚙ 本次迁配置驱动

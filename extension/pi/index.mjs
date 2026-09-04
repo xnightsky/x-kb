@@ -54,10 +54,11 @@ import { stalenessReducerConfig, stalenessVolume, nudgeConfig, isConfigDriveBrok
 import { buildPreToolDecision } from '../core/kb-gate.mjs';
 import { wrapTag } from '../core/kb-tag.mjs';
 import { renderBootstrap, renderScenarioMenu } from '../core/kb-menu.mjs';
+import { normalizeReadPath, collectMdReadPaths, upsertReadLog, decideReadGate, renderReadAnchor } from '../core/kb-readanchor-core.mjs';
 
 const MAX_INJECT_CHARS = 9000;       // 与 CC 侧对齐的注入体量上限
 /** pi adapter 已接线、需查配置驱动断链的 kind。 */
-const PI_INJECTION_KINDS = Object.freeze(['bootstrap', 'menu', 'staleness', 'nudge', 'flowGate']);
+const PI_INJECTION_KINDS = Object.freeze(['bootstrap', 'menu', 'staleness', 'nudge', 'flowGate', 'readanchor', 'readGate']);
 const STATE_ENTRY_TYPE = 'kb-debt';  // appendEntry 的 customType（持久化键）
 
 /**
@@ -83,6 +84,8 @@ export default function kbRoutingHook(pi) {
   };
   /** 该 kind 是否应真发：无投影=现状（恒发）；有投影=仅 mode==='emit'。 */
   const shouldEmit = (kind) => { const p = kindPolicy(kind); return !p || p.mode === 'emit'; };
+  /** 新增 kind（readanchor/readGate）的三态：fallback=off（投影失效时悄悄开启才是惊喜，设计「配置开关」节）。 */
+  const newKindMode = (kind) => { const p = kindPolicy(kind); return p ? p.mode : 'off'; };
 
   // pi 不给子进程注 session id（无 CLAUDE_CODE_SESSION_ID）→ flow 状态会全塌进 'default' 桶（多 pi 会话互相看到）。
   // 工厂加载时捕获外部已设值：非空则一律尊重（用户显式指定优先），否则 session_start 用 pi 稳定 sessionId 注入。
@@ -101,9 +104,37 @@ export default function kbRoutingHook(pi) {
     } catch (e) { dbg('session_start ERR ' + (e && e.message)); }
   });
 
+  // —— session_compact：compaction 后置位，readanchor 在下一次 context 注「已读指针清单」（注一次即清）——
+  pi.on('session_compact', (_event) => {
+    try {
+      if (newKindMode('readanchor') === 'off') { dbg('session_compact: readanchor off'); return; }
+      state = state || {};
+      state.compactedPending = true;
+      persist(pi, state);
+      dbg('session_compact: compactedPending=true');
+    } catch (e) { dbg('session_compact ERR ' + (e && e.message)); }
+  });
+
   // —— 检查点（粗粒度）：每次用户回应末，扫新 messages 做一次判定 ——
   pi.on('agent_end', (event, _ctx) => {
     try {
+      // —— readLog 采集（readanchor/readGate 数据地基；与 staleness 判定独立，off 才跳过）——
+      if (newKindMode('readanchor') !== 'off' || newKindMode('readGate') !== 'off') {
+        const msgs = Array.isArray(event && event.messages) ? event.messages : [];
+        const paths = collectMdReadPaths(msgs, process.cwd());
+        if (paths.length) {
+          state = state || {};
+          const now = Date.now();
+          let log = state.readLog || {};
+          for (const p of paths) {
+            const st = statMtime(p);
+            if (st) log = upsertReadLog(log, p, st.mtimeMs, now);
+          }
+          state.readLog = log;
+          persist(pi, state);
+          dbg(`agent_end readLog +=${paths.length} size=${Object.keys(log).length}`);
+        }
+      }
       const stalenessPolicy = kindPolicy('staleness');   // 会话内载一次并缓存（含 null）
       // 投影关（off）→ 整段跳过，不评估、不累债、不持久化
       if (stalenessPolicy && stalenessPolicy.mode === 'off') { dbg('agent_end: staleness off（投影关）'); return; }
@@ -162,6 +193,22 @@ export default function kbRoutingHook(pi) {
         dbg(`context: injected L${lvl}`);
       }
 
+      // ③ readanchor：compaction 后注「已读指针清单」（注一次即清）。shadow=照算照记不注；off 不会置位（session_compact 已拦）。
+      if (state && state.compactedPending) {
+        const mode = newKindMode('readanchor');
+        const policy = kindPolicy('readanchor');
+        const body = renderReadAnchor(state.readLog || {}, statMtime, { maxEntries: (policy && policy.maxEntries) || undefined });
+        if (body && mode === 'emit') {
+          const inner = wrapTag({ cmd: 'pi', kind: 'readanchor', body });
+          event.messages.push({ role: 'user', content: [{ type: 'text', text: `<system-reminder>${inner}</system-reminder>` }] });
+          injected = true;
+        }
+        writeLog(`${new Date().toISOString()} [pi] readanchor ${mode} chars=${body ? body.length : 0}`);  // shadow 照记（不受 DEBUG 门控）
+        state.compactedPending = false;
+        persist(pi, state);
+        dbg(`context: readanchor ${mode} body=${body ? body.length : 'null'}`);
+      }
+
       // push + return 双保险：emitContext 里 event.messages 别名被返回的 currentMessages，push 已生效；return 兼顾官方 ContextEventResult 契约。
       if (injected) return { messages: event.messages };
     } catch (e) { dbg('context ERR ' + (e && e.message)); }
@@ -217,9 +264,28 @@ export default function kbRoutingHook(pi) {
     }
   });
 
-  // —— flow 硬闸：tool_call 时拦未过闸的 x-kb flow next ——
+  // —— flow 硬闸：tool_call 时拦未过闸的 x-kb flow next；readGate：重复全文 read 拦截 ——
   pi.on('tool_call', (event) => {
     try {
+      // readGate 分支：重复全文 read 且文件未变 → block（P1 shadow：照算照记不拦）
+      if (event.toolName === 'read') {
+        const mode = newKindMode('readGate');
+        if (mode === 'off') return;
+        const abs = normalizeReadPath(event.input && event.input.path, process.cwd());
+        const decision = decideReadGate((state && state.readLog) || {}, { ...event.input, path: abs }, statMtime);
+        if (decision.update && abs) {                     // mtime 已变：更新记录（变更复核后新基准）
+          state = state || {};
+          state.readLog = upsertReadLog(state.readLog || {}, abs, decision.update.mtimeMs, Date.now());
+          persist(pi, state);
+        }
+        if (decision.action === 'block') {
+          writeLog(`${new Date().toISOString()} [pi] readGate ${mode} block path=${abs}`);  // shadow 照记（不受 DEBUG 门控）
+          if (mode === 'emit') return { block: true, reason: decision.reason };
+        } else {
+          dbg(`tool_call readGate allow why=${decision.why} path=${abs}`);
+        }
+        return;
+      }
       if (!shouldEmit('flowGate')) return;
       // 只处理 Bash/Shel 工具调用
       if (event.toolName !== 'bash') return;
@@ -454,6 +520,8 @@ const sanitize = (s) => String(s).replace(/[^a-zA-Z0-9_.-]/g, '_') || 'default';
 
 /** 安全 JSON 序列化（防环）。 @param {unknown} v @returns {string} */
 function safeStringify(v) { try { return JSON.stringify(v); } catch { return String(v); } }
+/** 取文件 mtimeMs（readLog/readGate 的 statFn；取不到 → null，绝不抛）。 @param {string} p @returns {{mtimeMs:number}|null} */
+function statMtime(p) { try { return { mtimeMs: statSync(p).mtimeMs }; } catch { return null; } }
 /** 任意值的 UTF-8 字节长度（量上下文体量）。 @param {unknown} v @returns {number} */
 function byteLen(v) { try { return Buffer.byteLength(safeStringify(v), 'utf-8'); } catch { return 0; } }
 /** 截断到 n 字符。 @param {string} s @param {number} n @returns {string} */
