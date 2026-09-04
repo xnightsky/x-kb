@@ -144,11 +144,11 @@ hook:
 - adapter：compact 置位 → 注入一次即清；`session_compact` 接线；readGate 分支的 block/放行。
 - 参照 `tests/debt-hook.test.mjs` / `tests/debt-pi.test.mjs` 的 stub seam 模式。
 
-## 验证点（动手前确认）
+## 验证点（动手前确认）——2026-09-04 全部实证通过
 
-1. **子代理（Agent 工具）的 read 是否经过同一 `tool_call`/`agent_end`**——若混入主会话 readLog，会导致主代理被误 block，是最大设计风险；对策：按消息来源过滤或给 readLog 打来源标。
-2. `tool_call` 拦 `read` 实测（flowGate 只实证过 bash）。
-3. pi `read` 的 path 参数形态（相对/绝对/symlink → resolve 规范化）。
+1. **子代理（Agent 工具）的 read 不经过主会话 `tool_call`/`agent_end`** ✅。双证：源码（pi-subagents `child-launch.ts` 前台子代理 `ambientExtensions=false`→`noExtensions:true`，且子会话是独立 `AgentSession` 有自己的 extension runner）；实测（父会话挂 tool_call 探针扩展，子代理 read 哨兵文件，父探针日志零记录）。残留边界：后台 runner 子代理为独立进程、会加载 ambient x-kb 扩展，但扩展 state 是工厂闭包隔离 + appendEntry 按 session 持久化；readLog 用进程内内存态即零污染，无需来源标。
+2. **`tool_call` 拦 `read` 实测通过** ✅。`pi -e <探针扩展> -p` 实证：`return {block:true, reason}` 后 read 未执行，reason 作为 tool result 直接喂模型。附带发现：reason 措辞必须像「指令/错误」（模型会把 reason 当文件内容转述，已在探针中复现）。
+3. **read path 规范化规则已锁定** ✅（源码 `dist/core/tools/path-utils.js`）：`resolveToCwd` = `~` 展开 + 去 `@` 前缀 + unicode 空格归一 + `file://` 转路径 + 相对 cwd resolve；`tool_call` 的 `event.input.path` 是模型原始输出（未经 resolve），readGate 须自行用等价规则规范化；**pi 不做 realpath**，symlink 不同名路径是已知边界（不处理）。
 
 ## 非目标
 
