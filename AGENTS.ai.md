@@ -4,15 +4,17 @@
 
 ## Superpowers 产物落位重定向
 
-superpowers 各 skill 默认把产物写到 `docs/superpowers/specs|plans/`。**本仓库不使用该默认**，改按既有目录约定落位（`brainstorming` / `writing-plans` skill 正文均声明「用户偏好覆盖默认位置」）：
+superpowers 各 skill 默认把产物写到 `docs/superpowers/specs|plans/`。**本仓库不使用该默认**，按「spec 留仓库、plan 放临时目录」落位（`brainstorming` / `writing-plans` skill 正文均声明「用户偏好覆盖默认位置」）：
 
 | 阶段 / skill | skill 默认位置 | 本仓库落位 |
 |---|---|---|
-| 设计 spec（`brainstorming`） | `docs/superpowers/specs/` | `docs/design/` |
-| 实现计划（`writing-plans`） | `docs/superpowers/plans/` | `docs/plans/` |
+| 设计 spec（`brainstorming`） | `docs/superpowers/specs/` | `docs/design/`（入库） |
+| 实现计划（`writing-plans`） | `docs/superpowers/plans/` | `.tmp/plan/`（临时目录，`.tmp/` 已 gitignore，不入库） |
 
+- 定界：spec 是耐久设计资产，留仓库；plan 是阶段性实施草稿，执行完即弃——值得留存的结论提炼进 `docs/design/` 等耐久层，不整篇归档。
 - 命名沿用既有约定 `YYYY-MM-DD-<topic>.md`：不加 `-design` / `-plan` 后缀，不加 `x-kb-` 前缀（仓库本身即 x-kb）。
 - **不要**新建 `docs/superpowers/` 命名空间。`.superpowers/` 已在 `.gitignore`（工具运行态，不提交）。
+- 本条只管 superpowers 产物；kb 体系的 `${plans}`（`docs/plans` 计划归档层，见 kb-plan/kb-curate 路径表）维持不变。
 
 ## TDD 适用边界重定向
 
