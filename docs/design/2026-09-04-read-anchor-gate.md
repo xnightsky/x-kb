@@ -1,6 +1,6 @@
 ---
 title: read-anchor-gate —— pi 会话级已读记忆：compaction 锚点重注入 + 重复 read 拦截（设计文档）
-status: draft（仅设计 + 分期路线图，实现拆后续 plan；implementation: not-started）
+status: draft（仅设计 + 分期路线图，实现拆后续 plan；implementation: P1-done（readLog 采集 + 双 shadow，7a20dc1））
 date: 2026-09-04
 ---
 
