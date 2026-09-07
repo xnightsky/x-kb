@@ -25,6 +25,7 @@
 | [`guide/cli/standalone.md`](guide/cli/standalone.md) | [独立脚本(B类)](guide/cli/standalone.md) |
 | [`guide/cli/internals.md`](guide/cli/internals.md) | [代码分层(给维护者)](guide/cli/internals.md) |
 | [`guide/cli/extension-dev.md`](guide/cli/extension-dev.md) | [extension 开发与迭代(给维护者):marketplace 全局注册表坑、`--refresh` 强刷 / `--dev` 会话加载 loop](guide/cli/extension-dev.md) |
+| [`guide/cli/read-anchor-gate.md`](guide/cli/read-anchor-gate.md) | [read-anchor-gate 启用指南(给消费仓维护者):readanchor/readGate 概念、off/shadow/emit 三态、开启与回退、决策清单](guide/cli/read-anchor-gate.md) |
 
 ## 历史血缘
 
