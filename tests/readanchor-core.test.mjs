@@ -4,8 +4,8 @@
  * @module skills-def/kb/tests/readanchor-core.test
  *
  * 设计依据 docs/design/2026-09-04-read-anchor-gate.md（P1：readLog 采集 + 双 shadow）。
- * 覆盖：decideReadGate 判定矩阵五行全、renderReadAnchor 分组/LRU/clip、
- *       upsertReadLog LRU 驱逐、collectMdReadPaths 提取、normalizeReadPath 规范化。
+ * 覆盖：decideReadGate 判定矩阵全（含 2026-09-07 拦一次放生）、renderReadAnchor 分组/LRU/clip、
+ *       upsertReadLog LRU 驱逐与 gated 随基准保留/清零、markReadGated、collectMdReadPaths 提取、normalizeReadPath 规范化。
  * 用法 node tests/readanchor-core.test.mjs （或 pnpm run test:readanchor-core）
  *
  * @behavior 退出码契约
@@ -20,6 +20,7 @@ const {
   normalizeReadPath,
   collectMdReadPaths,
   upsertReadLog,
+  markReadGated,
   decideReadGate,
   renderReadAnchor,
   READGATE_BLOCK_REASON,
@@ -61,7 +62,7 @@ try {
   ok('decideReadGate: 无记录 → 放行（unread）');
 } catch (e) { bad('matrix unread', e); }
 
-// 4. 有记录且 mtime 未变 → block + reason 给替代指引
+// 4. 有记录且 mtime 未变、未拦过 → block + reason 给替代指引 + 带回 gated 标记供持久化
 try {
   const log = { '/repo/a.md': { mtimeMs: 100, firstTs: 1, lastTs: 1, reads: 1 } };
   const d = decideReadGate(log, { path: '/repo/a.md' }, statOf({ '/repo/a.md': 100 }));
@@ -70,8 +71,19 @@ try {
   assert.ok(d.reason.includes('已读且文件未变'), 'reason 说明已读未变');
   assert.ok(d.reason.includes('offset'), 'reason 给 offset 逃生口');
   assert.equal(d.reason, READGATE_BLOCK_REASON, 'reason 用统一常量（措辞防被当文件内容）');
-  ok('decideReadGate: mtime 未变 → block（unchanged）+ 替代指引');
+  assert.deepEqual(d.update, { gated: true }, 'block 带回 gated 标记（拦一次语义）');
+  ok('decideReadGate: mtime 未变首拦 → block（unchanged）+ gated 标记');
 } catch (e) { bad('matrix block', e); }
+
+// 4b. 有记录且 mtime 未变、已拦过（gated）→ 放行（强行读第二次放生，2026-09-07 策略）
+try {
+  const log = { '/repo/a.md': { mtimeMs: 100, firstTs: 1, lastTs: 1, reads: 1, gated: true } };
+  const d = decideReadGate(log, { path: '/repo/a.md' }, statOf({ '/repo/a.md': 100 }));
+  assert.equal(d.action, 'allow');
+  assert.equal(d.why, 'retry-release');
+  assert.equal(d.update, undefined, '放生不带 update（不刷记录）');
+  ok('decideReadGate: 已拦过且未变 → 放生（retry-release）');
+} catch (e) { bad('matrix retry-release', e); }
 
 // 5. 有记录且 mtime 已变 → 放行 + 带回新 mtime 供更新（变更复合理性）
 try {
@@ -125,6 +137,30 @@ try {
   assert.ok(log['/repo/f6.md'], '新的 f6 保留');
   ok('upsertReadLog: LRU 驱逐最旧（cap 默认 50，此处传 5）');
 } catch (e) { bad('upsert lru', e); }
+
+// 9b. gated 随 mtime 基准：同 mtime 更新保留，mtime 变了清零
+try {
+  let log = { '/repo/a.md': { mtimeMs: 100, firstTs: 1, lastTs: 1, reads: 1, gated: true } };
+  log = upsertReadLog(log, '/repo/a.md', 100, 5);
+  assert.equal(log['/repo/a.md'].gated, true, '同 mtime 更新保留 gated');
+  log = upsertReadLog(log, '/repo/a.md', 200, 9);
+  assert.equal(log['/repo/a.md'].gated, undefined, 'mtime 变了（新基准）gated 清零');
+  assert.equal(log['/repo/a.md'].mtimeMs, 200);
+  ok('upsertReadLog: gated 随 mtime 基准保留/清零');
+} catch (e) { bad('upsert gated', e); }
+
+// 9c. markReadGated：置标记、纯函数、entry 不存在则原样
+try {
+  const base = { '/repo/a.md': { mtimeMs: 1, firstTs: 1, lastTs: 1, reads: 1 } };
+  const marked = markReadGated(base, '/repo/a.md');
+  assert.equal(marked['/repo/a.md'].gated, true, '置 gated');
+  assert.equal(base['/repo/a.md'].gated, undefined, '入参不被修改');
+  assert.equal(marked['/repo/a.md'].reads, 1, '其余字段不动');
+  const noop = markReadGated(base, '/repo/absent.md');
+  assert.equal(noop['/repo/absent.md'], undefined, '不存在的路径不产生条目');
+  assert.equal(noop['/repo/a.md'].gated, undefined, '不存在时其他条目不动');
+  ok('markReadGated: 置标记 + 纯函数 + 缺路径 no-op');
+} catch (e) { bad('markReadGated', e); }
 
 // —— renderReadAnchor ——
 

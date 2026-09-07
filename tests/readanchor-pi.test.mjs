@@ -97,7 +97,7 @@ try {
   ok('readLog 采集：agent_end 登记 + 重读累加（staleness off 不阻断采集）');
 } catch (e) { bad('readLog 采集', e); }
 
-// 2. readGate shadow：重复全文读未变文件 → 不拦（返回 undefined）但照记 shadow 日志
+// 2. readGate shadow：重复全文读未变文件 → 不拦（返回 undefined）但照记 shadow 日志；shadow 不持久化 gated（每次都照记，保测量真值）
 try {
   usePolicy('shadow', 'shadow');
   const f = mkfile(2000);
@@ -112,10 +112,15 @@ try {
   const second = handlers.tool_call(readCall(f));
   assert.equal(second, undefined, 'shadow 期不拦');
   assert.match(readLogLines(), new RegExp(`readGate shadow block.*${f.replace(/[/.]/g, '\\$&')}`), 'shadow block 照记日志（不受 DEBUG 门控）');
-  ok('readGate shadow：照算照记不拦');
+  assert.equal(lastState(entries).readLog[f].gated, undefined, 'shadow 不持久化 gated 标记');
+  const third = handlers.tool_call(readCall(f));
+  assert.equal(third, undefined, 'shadow 期第三次也不拦');
+  const blocks = readLogLines().split('\n').filter((l) => l.includes('readGate shadow block')).length;
+  assert.equal(blocks, 2, 'shadow 期每次 would-block 都照记（放生语义不进 shadow）');
+  ok('readGate shadow：照算照记不拦 + 不标记 gated');
 } catch (e) { bad('readGate shadow', e); }
 
-// 3. readGate emit：真 block + reason 为统一常量
+// 3. readGate emit：真 block + reason 为统一常量；拦一次后强行再读 → 放生
 try {
   usePolicy('shadow', 'emit');
   const f = mkfile(3000);
@@ -127,7 +132,18 @@ try {
   const r = handlers.tool_call(readCall(f));
   assert.ok(r && r.block === true, 'emit 期真拦');
   assert.equal(r.reason, READGATE_BLOCK_REASON, 'reason = core 统一常量');
-  ok('readGate emit：block + 替代指引 reason');
+  assert.equal(lastState(entries).readLog[f].gated, true, '拦后持久化 gated 标记');
+  const r2 = handlers.tool_call(readCall(f));
+  assert.equal(r2, undefined, '强行读第二次 → 放生（retry-release）');
+  const r3 = handlers.tool_call(readCall(f));
+  assert.equal(r3, undefined, '同 mtime 基准下持续放生（不纠结）');
+  utimesSync(f, 3500 / 1000, 3500 / 1000);   // 文件变更 → 新基准，gated 清零
+  const r4 = handlers.tool_call(readCall(f));
+  assert.equal(r4, undefined, 'mtime 已变放行');
+  assert.equal(lastState(entries).readLog[f].gated, undefined, '新基准 gated 清零');
+  const r5 = handlers.tool_call(readCall(f));
+  assert.ok(r5 && r5.block === true, '新基准下重读又可拦一次');
+  ok('readGate emit：拦一次 → 放生 → 变更后基准重置可再拦');
 } catch (e) { bad('readGate emit', e); }
 
 // 4. mtime 已变 → 放行 + 更新记录（变更复合理性，硬语义）

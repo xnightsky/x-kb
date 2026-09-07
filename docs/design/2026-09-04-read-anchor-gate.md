@@ -32,7 +32,7 @@ date: 2026-09-04
 
 ```js
 // 并入现有 state（'kb-debt' appendEntry 一起持久化、session_start 重建），无新持久化机制
-state.readLog = { [absPath]: { mtimeMs, firstTs, lastTs, reads } };  // LRU 上限 50 条
+state.readLog = { [absPath]: { mtimeMs, firstTs, lastTs, reads, gated? } };  // LRU 上限 50 条；gated=本 mtime 基准已拦过一次
 state.compactedPending = false;  // session_compact 置位，注入即清
 ```
 
@@ -52,8 +52,9 @@ state.compactedPending = false;  // session_compact 置位，注入即清
 | 带 `offset`/`limit` | 放行 | 抽样定位是鼓励的替代动作；也是 block 的逃生口 |
 | 非 `.md` | 放行 | 数据支撑只覆盖 md，不外扩 |
 | readLog 无记录 | 放行 | 首读合法（登记在 agent_end，tool_call 在读前） |
-| 有记录且 mtime **未变** | block（shadow 期只记日志） | 失忆型重读，纯浪费 |
-| 有记录且 mtime **已变** | 放行 + 更新记录 | 变更复合理性（replay 实证 26 次） |
+| 有记录且 mtime **未变**、本基准未拦过 | block + 标记 `gated`（shadow 期只记日志、不标记） | 失忆型重读，纯浪费 |
+| 有记录且 mtime **未变**、本基准已拦过 | 放行（retry-release） | 拦一次已给替代指引；模型强行再读即放生，再拦只伤体验（2026-09-07 策略调整） |
+| 有记录且 mtime **已变** | 放行 + 更新记录（`gated` 随新基准清零） | 变更复合理性（replay 实证 26 次） |
 
 block 的 reason 必须给替代指引：「本会话已读且文件未变；需片段用 rg 定位，确需全文带 offset 参数抽样」。
 
@@ -114,7 +115,7 @@ hook:
       # maxChars 复用 MAX_INJECT_CHARS 常量，不进配置（YAGNI）
     readGate:
       enabled: false                   # 有状态 kind：false → shadow（判定照算、日志照记、不 block）
-      # 无 knob：判定矩阵五行是硬语义（offset/limit 豁免、mtime 放行不可调）
+      # 无 knob：判定矩阵是硬语义（offset/limit 豁免、mtime 放行、同一基准拦一次即放生，均不可调）
       override:
         - when: { host: pi }           # P2/P3 达标后逐 host 切 emit；本例示 P2
           then: { enabled: true }
@@ -164,4 +165,4 @@ hook:
 | 误 block（外部改动 replay 不可见） | shadow 期实测误拦率，<5% 才切 emit；offset 豁免作逃生口 |
 | readanchor 注入膨胀 | LRU 20 条 + clip 上限；注入成本实测仅几十 KB/会话级 |
 | 子代理污染 readLog | 验证点 1；未决前 P1 只 shadow |
-| block 后模型改 grep 绕道但拿不到内容 | reason 文案给明确替代路径；shadow 期观察绕道行为 |
+| block 后模型改 grep 绕道但拿不到内容 | reason 文案给明确替代路径；shadow 期观察绕道行为；同一基准拦一次即放生（2026-09-07），犟驴重试不会死锁 |

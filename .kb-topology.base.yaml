@@ -163,7 +163,7 @@ cli:
         enabled: false
         maxEntries: 20                  # 清单 LRU 上限；maxChars 复用 MAX_INJECT_CHARS 常量，不进配置（YAGNI）
       readGate:
-        enabled: false                  # 无 knob：判定矩阵五行是硬语义（offset/limit 豁免、mtime 放行不可调）
+        enabled: false                  # 无 knob：判定矩阵是硬语义（offset/limit 豁免、mtime 放行、同一基准拦一次即放生，均不可调）
 
   # 层②:节点注册表——kb-* 的「flow 参与形态」= 披露式 prompt 节点（召回读 SKILLS.md，免对端安装）。
   nodes:

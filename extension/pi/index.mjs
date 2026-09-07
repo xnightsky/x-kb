@@ -54,7 +54,7 @@ import { stalenessReducerConfig, stalenessVolume, nudgeConfig, isConfigDriveBrok
 import { buildPreToolDecision } from '../core/kb-gate.mjs';
 import { wrapTag } from '../core/kb-tag.mjs';
 import { renderBootstrap, renderScenarioMenu } from '../core/kb-menu.mjs';
-import { normalizeReadPath, collectMdReadPaths, upsertReadLog, decideReadGate, renderReadAnchor } from '../core/kb-readanchor-core.mjs';
+import { normalizeReadPath, collectMdReadPaths, upsertReadLog, markReadGated, decideReadGate, renderReadAnchor } from '../core/kb-readanchor-core.mjs';
 
 const MAX_INJECT_CHARS = 9000;       // 与 CC 侧对齐的注入体量上限
 /** pi adapter 已接线、需查配置驱动断链的 kind。 */
@@ -273,10 +273,18 @@ export default function kbRoutingHook(pi) {
         if (mode === 'off') return;
         const abs = normalizeReadPath(event.input && event.input.path, process.cwd());
         const decision = decideReadGate((state && state.readLog) || {}, { ...event.input, path: abs }, statMtime);
-        if (decision.update && abs) {                     // mtime 已变：更新记录（变更复核后新基准）
+        if (decision.update && abs) {
           state = state || {};
-          state.readLog = upsertReadLog(state.readLog || {}, abs, decision.update.mtimeMs, Date.now());
-          persist(pi, state);
+          if (decision.update.gated) {
+            // 拦一次标记：仅 emit 持久化（shadow 不标记，每次 would-block 都照记，保测量真值）
+            if (mode === 'emit') {
+              state.readLog = markReadGated(state.readLog || {}, abs);
+              persist(pi, state);
+            }
+          } else {                                                  // mtime 已变：更新记录（变更复核后新基准，gated 自动清零）
+            state.readLog = upsertReadLog(state.readLog || {}, abs, decision.update.mtimeMs, Date.now());
+            persist(pi, state);
+          }
         }
         if (decision.action === 'block') {
           writeLog(`${new Date().toISOString()} [pi] readGate ${mode} block path=${abs}`);  // shadow 照记（不受 DEBUG 门控）
