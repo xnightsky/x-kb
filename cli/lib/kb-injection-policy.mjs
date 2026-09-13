@@ -137,6 +137,9 @@ export function resolveInjectionPolicy(topology, target, capability = INJECTION_
     if (kind === 'readanchor') {
       out.maxEntries = eff.maxEntries ?? 20;
     }
+    if (kind === 'readGate' && eff.paths !== undefined) {
+      out.paths = eff.paths;          // 去重作用域白名单（相对会话 cwd resolve；缺省/空 = 全量）
+    }
     kinds[kind] = out;
   }
   return { configPresent: Object.keys(cfg).length > 0, policyVersion: cfg.policyVersion ?? null, kinds };
@@ -245,6 +248,10 @@ export function validateInjectionPolicy(topology, capability = INJECTION_CAPABIL
         if (eff.scope != null && scopes.length > 0 && !scopes.includes(eff.scope)) {
           errors.push(`hook.injection.nudge 在 ${label} 的 scope=${eff.scope} 不在允许集 [${scopes.join(', ')}]`);
         }
+      }
+      if (kind === 'readGate' && eff.paths !== undefined
+        && (!Array.isArray(eff.paths) || eff.paths.some((p) => typeof p !== 'string' || !p))) {
+        errors.push(`hook.injection.readGate 在 ${label} 的 paths 须为字符串数组（路径前缀白名单）`);
       }
     }
   }

@@ -115,6 +115,24 @@ try {
   ok('decideReadGate: 无 path → 放行（no-path）');
 } catch (e) { bad('matrix no-path', e); }
 
+// 7b. paths 作用域：配置 scope 后域外放行（out-of-scope），域内照判；缺省/空 = 全量
+try {
+  const log = { '/repo/a.md': { mtimeMs: 100, firstTs: 1, lastTs: 1, reads: 1 } };
+  const inside = decideReadGate(log, { path: '/repo/a.md' }, statOf({ '/repo/a.md': 100 }), { scope: ['/repo'] });
+  assert.equal(inside.action, 'stub', '域内照判 stub');
+  const outside = decideReadGate(log, { path: '/repo/a.md' }, statOf({ '/repo/a.md': 100 }), { scope: ['/other'] });
+  assert.equal(outside.action, 'allow');
+  assert.equal(outside.why, 'out-of-scope');
+  const sibLog = { '/repo2/b.md': { mtimeMs: 1, firstTs: 1, lastTs: 1, reads: 1 } };
+  const sib = decideReadGate(sibLog, { path: '/repo2/b.md' }, statOf({ '/repo2/b.md': 1 }), { scope: ['/repo'] });
+  assert.equal(sib.why, 'out-of-scope', '前缀撞名不误伤（/repo2 不在 /repo 内）');
+  const def = decideReadGate(log, { path: '/repo/a.md' }, statOf({ '/repo/a.md': 100 }));
+  assert.equal(def.action, 'stub', '未配置 = 全量');
+  const empty = decideReadGate(log, { path: '/repo/a.md' }, statOf({ '/repo/a.md': 100 }), { scope: [] });
+  assert.equal(empty.action, 'stub', '空数组 = 全量');
+  ok('decideReadGate: paths 作用域（域外放行/前缀撞名防误伤/缺省全量）');
+} catch (e) { bad('matrix scope', e); }
+
 // —— upsertReadLog ——
 
 // 8. 新建/更新语义 + 不污染入参（纯函数）

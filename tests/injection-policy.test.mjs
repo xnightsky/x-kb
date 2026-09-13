@@ -20,6 +20,7 @@ import { resolveInjectionPolicy, resolveKindConfig, deriveInjectionStatus, INJEC
 import { validateTopologySchema, loadTopology, baseTopologyPath } from '../cli/lib/kb-topology.mjs';
 import { mergeTopology } from '../cli/lib/kb-topology-extends.mjs';
 import { validateTopologyExtended } from '../cli/domain/kb-topology-validate.mjs';
+import { repoRoot } from '../cli/lib/kb-paths.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const kbRoot = resolve(__dirname, '..');
@@ -244,6 +245,14 @@ try {
   const bad4 = validateTopologyExtended(fullTopo({ nudge: { enabled: true, scope: 'global', events: { check: 'Stop' } } }));
   assert.equal(hasErr(bad4, 'scope=global 不在允许集'), true, 'R4：claude nudge 仅 session');
 
+  // R5：readGate paths 形状校验 + 合法放行
+  const bad5 = validateTopologyExtended(fullTopo({ readGate: { enabled: false, paths: 'docs' } }));
+  assert.equal(hasErr(bad5, 'paths 须为字符串数组'), true, 'R5：paths 非数组被拒');
+  const bad5b = validateTopologyExtended(fullTopo({ readGate: { enabled: false, paths: ['docs', ''] } }));
+  assert.equal(hasErr(bad5b, 'paths 须为字符串数组'), true, 'R5：paths 含空串被拒');
+  const good5 = validateTopologyExtended(fullTopo({ readGate: { enabled: false, paths: ['${REPO_ROOT}'] } }));
+  assert.equal(good5.some((e) => e.includes('paths')), false, 'R5：合法 paths 放行（nudge/kimi 既有 R4 噪声与本用例无关）');
+
   // 合法块不报 hook 错误（nudge 块须带 kimi scope:global override——kimi allowedScopes=['global']，
   // 缺省时 resolver 默认 scope=session 会触发 R4，与真实 base 拓扑同款写法）
   const good = validateTopologyExtended(fullTopo({
@@ -288,6 +297,7 @@ try {
   assert.equal(out.kinds.flowGate.mode, 'emit');         // pi flowGate 已接 ⚙
   assert.equal(out.kinds.readanchor.mode, 'shadow');     // 2026-09-04 P1：有状态 kind 默认 enabled:false → shadow
   assert.equal(out.kinds.readGate.mode, 'shadow');
+  assert.deepEqual(out.kinds.readGate.paths, [repoRoot], 'readGate paths 投影：${REPO_ROOT} 加载态已展开为仓根绝对路径');
   assert.equal(out.kinds.readanchor.maxEntries, 20, 'readanchor 清单 LRU 上限投影');
   ok('CLI injection-policy：--adapter 校验 + JSON 投影');
 } catch (e) { bad('CLI injection-policy', e); }

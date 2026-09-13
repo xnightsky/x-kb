@@ -13,7 +13,7 @@
  */
 
 import { homedir } from 'node:os';
-import { isAbsolute, join, resolve } from 'node:path';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /** readLog LRU 上限（state 层，设计文档「状态模型」节）。 */
@@ -127,15 +127,21 @@ export function markReadGated(readLog, path) {
  * @param {object} readLog
  * @param {{path?:string, offset?:number, limit?:number}} args - path 须已规范化（adapter 先过 normalizeReadPath）
  * @param {(path:string)=>{mtimeMs:number}|null} statFn - 取当前 mtime；返回 null/抛错 = 取不到
+ * @param {{scope?:string[]}} [opts] - scope = 规范化绝对路径前缀白名单；缺省/空 = 全量（adapter 按 cwd resolve 后传入）
  * @returns {{action:'allow'|'stub', why:string, stub?:string, update?:{mtimeMs?:number, gated?:boolean}}}
- *   why: no-path | sampled | non-md | unread | stat-fail | unchanged(stub) | retry-release | changed
+ *   why: no-path | sampled | non-md | out-of-scope | unread | stat-fail | unchanged(stub) | retry-release | changed
  */
-export function decideReadGate(readLog, args, statFn) {
+export function decideReadGate(readLog, args, statFn, opts = {}) {
   const allow = (why, extra) => ({ action: 'allow', why, ...extra });
   const path = args && typeof args.path === 'string' ? args.path : null;
   if (!path) return allow('no-path');
   if (args.offset != null || args.limit != null) return allow('sampled');   // 抽样豁免（逃生口）
   if (!/\.md$/i.test(path)) return allow('non-md');
+  const roots = Array.isArray(opts.scope) ? opts.scope : [];
+  if (roots.length && !roots.some((r) => {
+    const rel = relative(r, path);
+    return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));       // relative 判定，防 /repo 与 /repo2 前缀撞名
+  })) return allow('out-of-scope');                                         // 作用域外不 gate（paths 配置）
   const rec = (readLog || {})[path];
   if (!rec) return allow('unread');                                          // 首读合法
   let cur = null;

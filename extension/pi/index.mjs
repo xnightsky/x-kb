@@ -272,7 +272,11 @@ export default function kbRoutingHook(pi) {
       const mode = newKindMode('readGate');
       if (mode === 'off') return;
       const abs = normalizeReadPath(event.input && event.input.path, process.cwd());
-      const decision = decideReadGate((state && state.readLog) || {}, { ...event.input, path: abs }, statMtime);
+      // paths 作用域：'${REPO_ROOT}' 等已在 topology 加载态展开为绝对路径；'*' = 全量不过滤；
+      // 裸相对路径兑底按会话 cwd resolve（不推荐，文档建议 ${REPO_ROOT} 写法）。
+      const rawPaths = ((kindPolicy('readGate') || {}).paths || []);
+      const roots = rawPaths.includes('*') ? [] : rawPaths.map((e) => resolve(process.cwd(), e));
+      const decision = decideReadGate((state && state.readLog) || {}, { ...event.input, path: abs }, statMtime, roots.length ? { scope: roots } : undefined);
       if (decision.update && abs) {
         state = state || {};
         if (decision.update.gated) {

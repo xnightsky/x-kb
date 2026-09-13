@@ -41,14 +41,14 @@ const mkfile = (mtimeMs) => {
   return p;
 };
 /** 投影 stub：老五格全 off（隔离），新两格按入参。 */
-const usePolicy = (readanchorMode, readGateMode) => {
+const usePolicy = (readanchorMode, readGateMode, readGatePaths) => {
   process.env.KB_INJECTION_POLICY_JSON = JSON.stringify({
     configPresent: true,
     kinds: {
       bootstrap: { mode: 'off' }, menu: { mode: 'off' }, staleness: { mode: 'off' },
       nudge: { mode: 'off' }, flowGate: { mode: 'off' },
       readanchor: { mode: readanchorMode, maxEntries: 20 },
-      readGate: { mode: readGateMode },
+      readGate: { mode: readGateMode, ...(readGatePaths ? { paths: readGatePaths } : {}) },
     },
   });
 };
@@ -198,6 +198,36 @@ try {
   assert.ok(!readLogLines().includes('readGate shadow stub'), '抽样豁免不记 stub');
   ok('readGate：offset/limit 豁免（逃生口）');
 } catch (e) { bad('readGate sampled', e); }
+
+// 5b. paths 作用域：域外 md 不去重（即便已读未变且 emit），域内（abs 前缀）照去重
+try {
+  const f = mkfile(6500);
+  usePolicy('shadow', 'emit', ['.']);            // 作用域 = 会话 cwd（tmp 文件在域外）
+  const entries = [];
+  const { pi, ctx, handlers } = makePi(entries);
+  kbRoutingHook(pi);
+  handlers.session_start({ type: 'session_start', reason: 'startup' }, ctx);
+  seedRead(handlers, ctx, f);
+  const r = handlers.tool_result(readResult(f));
+  assert.equal(r, undefined, '域外放行（tmp 不在 cwd 内）');
+  usePolicy('shadow', 'emit', [workDir]);        // 作用域 = tmp 目录（abs 前缀）
+  const entries2 = [];
+  const { pi: pi2, ctx: ctx2, handlers: h2 } = makePi(entries2);
+  kbRoutingHook(pi2);
+  h2.session_start({ type: 'session_start', reason: 'startup' }, ctx2);
+  seedRead(h2, ctx2, f);
+  const r2 = h2.tool_result(readResult(f));
+  assert.ok(r2 && Array.isArray(r2.content), '域内照去重（stub 补丁）');
+  usePolicy('shadow', 'emit', ['*']);            // '*' = 全量哨兵（不过滤）
+  const entries3 = [];
+  const { pi: pi3, ctx: ctx3, handlers: h3 } = makePi(entries3);
+  kbRoutingHook(pi3);
+  h3.session_start({ type: 'session_start', reason: 'startup' }, ctx3);
+  seedRead(h3, ctx3, f);
+  const r3 = h3.tool_result(readResult(f));
+  assert.ok(r3 && Array.isArray(r3.content), "'*' 全量：域外也照去重");
+  ok('readGate paths：域外放行、域内去重、* 全量');
+} catch (e) { bad('readGate paths', e); }
 
 // 6. session_compact → context readanchor shadow：照算照记不注、注一次即清位
 try {
