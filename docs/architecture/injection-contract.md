@@ -54,9 +54,9 @@ x-kb 对接的是 AI coding **宿主事件契约**：会话何时开始、何时
 | `nudge` | flow 实例停滞催办（挂着未推进） | 回合级·停滞才发 | 动态提醒 |
 | flow-gate `deny` | 拦未过闸的标准 flow next | 命中才发 | 硬闸 |
 | `readanchor` | compaction 后重注「已读文件锚点」指针清单（已读未变/已变两组，只注指针不注全文） | **compaction 后一次** | 失忆补偿（pi-only，P1 shadow） |
-| `readGate` | 拦「本会话已读且文件未变」的重复全文 read（mtime 判定；同一 mtime 基准拦一次即放生） | 命中才发 | 软闸（pi-only，P1 shadow） |
+| `readGate` | 去重「本会话已读且文件未变」的重复全文 read（mtime 判定，stub 替换全文，不拒绝调用；同一 mtime 基准去重一次即放生） | 命中才发 | 软闸（pi-only，P1 shadow；2026-09-06 起 block → 软 stub 对齐 CC dedup，2026-09-07 融合 gated/retry-release） |
 
-**已读记忆双格（2026-09-04，pi-only）**：`readanchor`/`readGate` 共享同一份会话级 `readLog`（path → mtime/ts，LRU 50），由确定性机制回答「读过没有、文件变没变」——重读主因是 compaction 失忆（53.6% 重读紧跟 compaction），不靠模型回忆。硬语义：`offset/limit` 抽样豁免（逃生口）、mtime 已变放行（变更复合理性）、fallback=off（投影失效不悄悄开）。判定矩阵、分期与验证点见 [`../design/2026-09-04-read-anchor-gate.md`](../design/2026-09-04-read-anchor-gate.md)；P1 现状 = 双 shadow（照算照记、不注不拦）。
+**已读记忆双格（2026-09-04，pi-only）**：`readanchor`/`readGate` 共享同一份会话级 `readLog`（path → mtime/ts，LRU 50），由确定性机制回答「读过没有、文件变没变」——重读主因是 compaction 失忆（53.6% 重读紧跟 compaction），不靠模型回忆。硬语义：`offset/limit` 抽样豁免（逃生口）、mtime 已变放行（变更复合理性）、fallback=off（投影失效不悄悄开）。判定矩阵、分期与验证点见 [`../design/2026-09-04-read-anchor-gate.md`](../design/2026-09-04-read-anchor-gate.md)；P1 现状 = 双 shadow（照算照记、不注不替换）。
 
 **两条线互不抢活**：`bootstrap`（或失败时的 `menu`）是会话级启动上下文；`staleness`/`nudge` 是「你飘远了 / 链路挂住了」（回合级、动态、按债与停滞判）。**启动上下文不得每回合重注**——那是 staleness 该管的事。
 
@@ -102,7 +102,7 @@ x-kb 对接的是 AI coding **宿主事件契约**：会话何时开始、何时
 | | `turn_start`·`turn_end` | 每 LLM 往返（细粒度） | ✗ | ✗（弃用：太细，每工具轮都触发） |
 | 消息流 | `message_start`·`message_update`·`message_end`* | 助手消息流 | end 带 Result | — |
 | 工具 | `tool_execution_start`·`_update`·`_end` | 工具执行 | ✗ | — |
-| | **`tool_call`***·`tool_result`* | 工具调用/结果 | ✓ 可改；`ToolCallEventResult.block` 可拦 | **flow-gate 硬闸** + **readGate 软闸**（`tool_call`）；`tool_result` — |
+| | **`tool_call`***·`tool_result`* | 工具调用/结果 | ✓ 可改；`ToolCallEventResult.block` 可拦 | **flow-gate 硬闸**（`tool_call`）+ **readGate 软闸**（`tool_result` stub 替换） |
 | 输入 | `model_select`·`thinking_level_select` | 选型 | ✗ | — |
 | | `user_bash`*·`input`* | 用户 bash/输入 | ✓ | — |
 
@@ -195,7 +195,7 @@ flow 状态按会话键存于 `tmpdir/kb-flow/<会话键>/`；`x-kb flow list --
 
 1. **信封**：`<system-reminder><x-kb cmd="<host>" kind="<kind>" v="1">…</x-kb></system-reminder>`。`cmd` = 宿主投递通道；`kind` = kind 全集；`v` = **该 kind 的正文协议版本**——改任一 kind 的正文结构（分组、字段、动作语义）必须递增 v 并回改本节登记，让会话存档可按 `kind@v` 精确归因。
 2. **正文自包含**：注入体必须携带执行所需的全部指令（动作要求 + 替代路径），不假设模型读过任何协议文档——compaction 后模型只剩信封里的内容。
-3. **拦截 reason 的口吻 = 指令/错误**：`tool_call` block 的 reason 会作为 toolResult 直接喂模型（2026-09-04 探针实测：写得像文件内容会被当成读到的内容转述）。统一以「<kind> 拦截：…」开头（readGate 即 `READGATE_BLOCK_REASON` 常量）。
+3. **拦截 reason 的口吻 = 指令/错误**：`tool_call` block 的 reason 会作为 toolResult 直接喂模型（2026-09-04 探针实测：写得像文件内容会被当成读到的内容转述）。统一以「<kind> 拦截：…」开头（flowGate 适用；readGate 2026-09-06 起改走 `tool_result` 软 stub，用信息口吻的 `READGATE_STUB_TEXT`，不再 block）。
 4. **体量**：body ≤ 9,000 字符（不变量 6）；清单类 kind 另加条目 LRU cap（readanchor 默认 20）。
 
 ## kind × adapter 对齐矩阵
@@ -208,7 +208,7 @@ flow 状态按会话键存于 `tmpdir/kb-flow/<会话键>/`；`x-kb flow list --
 | `nudge` | `Stop` ⚙ | `agent_settled` ✅（`sendMessage` deliverAs:`followUp`） | 无 | `Stop` ⚙ |
 | flow-gate | `PreToolUse` ⚙ | `tool_call` ✅（`block`） | `PreToolUse(Bash)` ✅ | `PreToolUse` ⚙ |
 | `readanchor` | —（留口，P4 另案） | `session_compact` 置位 → `context` 注入 ⚙（P1 shadow） | — | — |
-| `readGate` | —（留口，P4 另案） | `tool_call`（`block`）⚙（P1 shadow） | — | — |
+| `readGate` | —（留口，P4 另案） | `tool_result`（stub 替换）⚙（P1 shadow） | — | — |
 
 > **claude 列已整列 ⚙**（2026-07-21，P-CC 迁移轨走完）：五个 kind 全部读 `injection-policy --adapter claude --json` 投影，改 `.kb-topology.yaml` 即改行为、无需动码。pi 是首个整列 ⚙ 的 adapter，claude 是第二个。
 > **codex 列 2026-08-03 单列**：五格 ⚙ 复用 claude 的事件面与 delegate，策略读 `injection-policy --adapter codex --json` 投影（见下 §Codex）。
