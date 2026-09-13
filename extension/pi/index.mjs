@@ -264,36 +264,40 @@ export default function kbRoutingHook(pi) {
     }
   });
 
-  // —— flow 硬闸：tool_call 时拦未过闸的 x-kb flow next；readGate：重复全文 read 拦截 ——
-  pi.on('tool_call', (event) => {
+  // —— readGate：重复全文 read 且文件未变 → tool_result 去重（stub 替换全文，对齐 CC 2.1.86+ dedup 软语义：
+  //    不拒绝调用、只去重内容；同一 mtime 基准去重一次即放生（gated + retry-release）；shadow=照算照记不替换不标记）——
+  pi.on('tool_result', (event) => {
     try {
-      // readGate 分支：重复全文 read 且文件未变 → block（P1 shadow：照算照记不拦）
-      if (event.toolName === 'read') {
-        const mode = newKindMode('readGate');
-        if (mode === 'off') return;
-        const abs = normalizeReadPath(event.input && event.input.path, process.cwd());
-        const decision = decideReadGate((state && state.readLog) || {}, { ...event.input, path: abs }, statMtime);
-        if (decision.update && abs) {
-          state = state || {};
-          if (decision.update.gated) {
-            // 拦一次标记：仅 emit 持久化（shadow 不标记，每次 would-block 都照记，保测量真值）
-            if (mode === 'emit') {
-              state.readLog = markReadGated(state.readLog || {}, abs);
-              persist(pi, state);
-            }
-          } else {                                                  // mtime 已变：更新记录（变更复核后新基准，gated 自动清零）
-            state.readLog = upsertReadLog(state.readLog || {}, abs, decision.update.mtimeMs, Date.now());
+      if (event.toolName !== 'read') return;
+      const mode = newKindMode('readGate');
+      if (mode === 'off') return;
+      const abs = normalizeReadPath(event.input && event.input.path, process.cwd());
+      const decision = decideReadGate((state && state.readLog) || {}, { ...event.input, path: abs }, statMtime);
+      if (decision.update && abs) {
+        state = state || {};
+        if (decision.update.gated) {
+          // 去重一次标记：仅 emit 持久化（shadow 不标记，每次 would-stub 都照记，保测量真值）
+          if (mode === 'emit') {
+            state.readLog = markReadGated(state.readLog || {}, abs);
             persist(pi, state);
           }
+        } else {                                                  // mtime 已变：更新记录（变更复核后新基准，gated 自动清零）
+          state.readLog = upsertReadLog(state.readLog || {}, abs, decision.update.mtimeMs, Date.now());
+          persist(pi, state);
         }
-        if (decision.action === 'block') {
-          writeLog(`${new Date().toISOString()} [pi] readGate ${mode} block path=${abs}`);  // shadow 照记（不受 DEBUG 门控）
-          if (mode === 'emit') return { block: true, reason: decision.reason };
-        } else {
-          dbg(`tool_call readGate allow why=${decision.why} path=${abs}`);
-        }
-        return;
       }
+      if (decision.action === 'stub') {
+        writeLog(`${new Date().toISOString()} [pi] readGate ${mode} stub path=${abs}`);  // shadow 照记（不受 DEBUG 门控）
+        if (mode === 'emit' && !event.isError) return { content: [{ type: 'text', text: decision.stub }] };
+      } else {
+        dbg(`tool_result readGate allow why=${decision.why} path=${abs}`);
+      }
+    } catch (e) { dbg('tool_result ERR ' + (e && e.message)); }
+  });
+
+  // —— flow 硬闸：tool_call 时拦未过闸的 x-kb flow next ——
+  pi.on('tool_call', (event) => {
+    try {
       if (!shouldEmit('flowGate')) return;
       // 只处理 Bash/Shel 工具调用
       if (event.toolName !== 'bash') return;

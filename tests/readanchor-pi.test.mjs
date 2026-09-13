@@ -24,7 +24,7 @@ process.env.KB_MENU_SCENARIOS = '[]';    // 关菜单注入（隔离）
 process.env.KB_CORE_JSON = 'null';       // 关 bootstrap core（隔离）
 
 const { default: kbRoutingHook } = await import('../extension/pi/index.mjs');
-const { READGATE_BLOCK_REASON } = await import('../extension/core/kb-readanchor-core.mjs');
+const { READGATE_STUB_TEXT } = await import('../extension/core/kb-readanchor-core.mjs');
 
 let pass = 0;
 let fail = 0;
@@ -70,7 +70,10 @@ const asstText = (t) => ({ role: 'assistant', content: [{ type: 'text', text: t 
 const asstRead = (path) => ({ role: 'assistant', content: [{ type: 'toolCall', name: 'read', arguments: { path } }] });
 const toolResult = (t) => ({ role: 'toolResult', toolName: 'read', content: [{ type: 'text', text: t }], isError: false });
 const agentEnd = (messages) => ({ type: 'agent_end', messages });
-const readCall = (path, extra = {}) => ({ type: 'tool_call', toolName: 'read', input: { path, ...extra } });
+const readResult = (path, extra = {}) => ({
+  type: 'tool_result', toolName: 'read', input: { path, ...extra },
+  content: [{ type: 'text', text: '# full content\n'.repeat(50) }], isError: false,
+});
 
 /** 走一遍「读文件 → agent_end 登记」的标准前置。 */
 const seedRead = (handlers, ctx, path) => {
@@ -97,7 +100,7 @@ try {
   ok('readLog 采集：agent_end 登记 + 重读累加（staleness off 不阻断采集）');
 } catch (e) { bad('readLog 采集', e); }
 
-// 2. readGate shadow：重复全文读未变文件 → 不拦（返回 undefined）但照记 shadow 日志；shadow 不持久化 gated（每次都照记，保测量真值）
+// 2. readGate shadow：重复全文读未变文件 → 不替换（返回 undefined）但照记 shadow 日志
 try {
   usePolicy('shadow', 'shadow');
   const f = mkfile(2000);
@@ -105,22 +108,17 @@ try {
   const { pi, ctx, handlers } = makePi(entries);
   kbRoutingHook(pi);
   handlers.session_start({ type: 'session_start', reason: 'startup' }, ctx);
-  const first = handlers.tool_call(readCall(f));
+  const first = handlers.tool_result(readResult(f));
   assert.equal(first, undefined, '首读放行（无记录）');
   seedRead(handlers, ctx, f);
   resetLog();
-  const second = handlers.tool_call(readCall(f));
-  assert.equal(second, undefined, 'shadow 期不拦');
-  assert.match(readLogLines(), new RegExp(`readGate shadow block.*${f.replace(/[/.]/g, '\\$&')}`), 'shadow block 照记日志（不受 DEBUG 门控）');
-  assert.equal(lastState(entries).readLog[f].gated, undefined, 'shadow 不持久化 gated 标记');
-  const third = handlers.tool_call(readCall(f));
-  assert.equal(third, undefined, 'shadow 期第三次也不拦');
-  const blocks = readLogLines().split('\n').filter((l) => l.includes('readGate shadow block')).length;
-  assert.equal(blocks, 2, 'shadow 期每次 would-block 都照记（放生语义不进 shadow）');
-  ok('readGate shadow：照算照记不拦 + 不标记 gated');
+  const second = handlers.tool_result(readResult(f));
+  assert.equal(second, undefined, 'shadow 期不替换');
+  assert.match(readLogLines(), new RegExp(`readGate shadow stub.*${f.replace(/[\\/.]/g, '\\$&')}`), 'shadow stub 照记日志（不受 DEBUG 门控）');
+  ok('readGate shadow：照算照记不替换');
 } catch (e) { bad('readGate shadow', e); }
 
-// 3. readGate emit：真 block + reason 为统一常量；拦一次后强行再读 → 放生
+// 3. readGate emit：重复读全文被 stub 替换（软去重，对齐 CC dedup）+ 文案为统一常量
 try {
   usePolicy('shadow', 'emit');
   const f = mkfile(3000);
@@ -129,22 +127,45 @@ try {
   kbRoutingHook(pi);
   handlers.session_start({ type: 'session_start', reason: 'startup' }, ctx);
   seedRead(handlers, ctx, f);
-  const r = handlers.tool_call(readCall(f));
-  assert.ok(r && r.block === true, 'emit 期真拦');
-  assert.equal(r.reason, READGATE_BLOCK_REASON, 'reason = core 统一常量');
-  assert.equal(lastState(entries).readLog[f].gated, true, '拦后持久化 gated 标记');
-  const r2 = handlers.tool_call(readCall(f));
-  assert.equal(r2, undefined, '强行读第二次 → 放生（retry-release）');
-  const r3 = handlers.tool_call(readCall(f));
-  assert.equal(r3, undefined, '同 mtime 基准下持续放生（不纠结）');
-  utimesSync(f, 3500 / 1000, 3500 / 1000);   // 文件变更 → 新基准，gated 清零
-  const r4 = handlers.tool_call(readCall(f));
-  assert.equal(r4, undefined, 'mtime 已变放行');
-  assert.equal(lastState(entries).readLog[f].gated, undefined, '新基准 gated 清零');
-  const r5 = handlers.tool_call(readCall(f));
-  assert.ok(r5 && r5.block === true, '新基准下重读又可拦一次');
-  ok('readGate emit：拦一次 → 放生 → 变更后基准重置可再拦');
+  const r = handlers.tool_result(readResult(f));
+  assert.ok(r && Array.isArray(r.content), 'emit 期返回 content 补丁');
+  assert.equal(r.content[0].text, READGATE_STUB_TEXT, 'stub 文案 = core 统一常量');
+  ok('readGate emit：tool_result stub 替换 + 替代指引文案');
 } catch (e) { bad('readGate emit', e); }
+
+// 3b. 拦一次即放生：emit 首次去重标记 gated；模型强行再读 → retry-release 放行全文（不再 stub）
+try {
+  usePolicy('shadow', 'emit');
+  const f = mkfile(3500);
+  const entries = [];
+  const { pi, ctx, handlers } = makePi(entries);
+  kbRoutingHook(pi);
+  handlers.session_start({ type: 'session_start', reason: 'startup' }, ctx);
+  seedRead(handlers, ctx, f);
+  const first = handlers.tool_result(readResult(f));
+  assert.ok(first && Array.isArray(first.content), '首次重复读 → stub 补丁');
+  assert.equal(lastState(entries).readLog[f].gated, true, 'emit 期标记 gated');
+  const second = handlers.tool_result(readResult(f));
+  assert.equal(second, undefined, '强行再读 → 放生全文（不替换）');
+  ok('readGate emit：同一 mtime 基准去重一次即放生（gated + retry-release）');
+} catch (e) { bad('readGate retry-release', e); }
+
+// 3c. shadow 不标记 gated（每次 would-stub 都照记，保测量真值）
+try {
+  usePolicy('shadow', 'shadow');
+  const f = mkfile(3600);
+  const entries = [];
+  const { pi, ctx, handlers } = makePi(entries);
+  kbRoutingHook(pi);
+  handlers.session_start({ type: 'session_start', reason: 'startup' }, ctx);
+  seedRead(handlers, ctx, f);
+  handlers.tool_result(readResult(f));
+  assert.equal((lastState(entries).readLog[f] || {}).gated, undefined, 'shadow 期不标记 gated');
+  const r = handlers.tool_result(readResult(f));
+  assert.equal(r, undefined, 'shadow 期重复读仍不替换');
+  assert.ok(readLogLines().split('\n').filter((l) => l.includes('readGate shadow stub')).length >= 2, '每次都照记 stub 日志');
+  ok('readGate shadow：不标记 gated，每次 would-stub 照记（保测量真值）');
+} catch (e) { bad('readGate shadow 不标记', e); }
 
 // 4. mtime 已变 → 放行 + 更新记录（变更复合理性，硬语义）
 try {
@@ -156,13 +177,13 @@ try {
   handlers.session_start({ type: 'session_start', reason: 'startup' }, ctx);
   seedRead(handlers, ctx, f);
   utimesSync(f, 5000 / 1000, 5000 / 1000);   // 外部改动
-  const r = handlers.tool_call(readCall(f));
+  const r = handlers.tool_result(readResult(f));
   assert.equal(r, undefined, 'mtime 已变放行（即便 emit）');
   assert.equal(lastState(entries).readLog[f].mtimeMs, 5000, '记录更新到新 mtime');
   ok('readGate：mtime 已变放行 + 更新记录');
 } catch (e) { bad('readGate changed', e); }
 
-// 5. offset/limit 豁免：带参数的抽样读不拦也不记 shadow block
+// 5. offset/limit 豁免：带参数的抽样读不替换也不记 shadow stub
 try {
   usePolicy('shadow', 'shadow');
   const f = mkfile(6000);
@@ -172,9 +193,9 @@ try {
   handlers.session_start({ type: 'session_start', reason: 'startup' }, ctx);
   seedRead(handlers, ctx, f);
   resetLog();
-  const r = handlers.tool_call(readCall(f, { offset: 10, limit: 5 }));
+  const r = handlers.tool_result(readResult(f, { offset: 10, limit: 5 }));
   assert.equal(r, undefined, '抽样读放行');
-  assert.ok(!readLogLines().includes('readGate shadow block'), '抽样豁免不记 block');
+  assert.ok(!readLogLines().includes('readGate shadow stub'), '抽样豁免不记 stub');
   ok('readGate：offset/limit 豁免（逃生口）');
 } catch (e) { bad('readGate sampled', e); }
 
@@ -238,8 +259,8 @@ try {
   handlers.session_compact({ type: 'session_compact', reason: 'threshold' }, ctx);
   assert.equal((lastState(entries) || {}).compactedPending, undefined, 'fallback off：compact 不置位');
   resetLog();
-  const r = handlers.tool_call(readCall(f));
-  assert.equal(r, undefined, 'fallback off：不拦');
+  const r = handlers.tool_result(readResult(f));
+  assert.equal(r, undefined, 'fallback off：不替换');
   assert.ok(!readLogLines().includes('readGate'), 'fallback off：无 readGate 日志');
   ok('fallback=off：投影不可用时新 kind 整段静默');
 } catch (e) { bad('fallback off', e); }

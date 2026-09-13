@@ -4,7 +4,7 @@
  * @module skills-def/kb/tests/readanchor-core.test
  *
  * 设计依据 docs/design/2026-09-04-read-anchor-gate.md（P1：readLog 采集 + 双 shadow）。
- * 覆盖：decideReadGate 判定矩阵全（含 2026-09-07 拦一次放生）、renderReadAnchor 分组/LRU/clip、
+ * 覆盖：decideReadGate 判定矩阵全（含 stub 去重 + 拦一次放生融合语义）、renderReadAnchor 分组/LRU/clip、
  *       upsertReadLog LRU 驱逐与 gated 随基准保留/清零、markReadGated、collectMdReadPaths 提取、normalizeReadPath 规范化。
  * 用法 node tests/readanchor-core.test.mjs （或 pnpm run test:readanchor-core）
  *
@@ -15,6 +15,7 @@
 import assert from 'node:assert/strict';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const {
   normalizeReadPath,
@@ -23,7 +24,7 @@ const {
   markReadGated,
   decideReadGate,
   renderReadAnchor,
-  READGATE_BLOCK_REASON,
+  READGATE_STUB_TEXT,
 } = await import('../extension/core/kb-readanchor-core.mjs');
 
 let pass = 0;
@@ -62,27 +63,27 @@ try {
   ok('decideReadGate: 无记录 → 放行（unread）');
 } catch (e) { bad('matrix unread', e); }
 
-// 4. 有记录且 mtime 未变、未拦过 → block + reason 给替代指引 + 带回 gated 标记供持久化
+// 4. 有记录且 mtime 未变、未去重过 → stub + 文案给替代指引 + 带回 gated 标记供持久化
 try {
   const log = { '/repo/a.md': { mtimeMs: 100, firstTs: 1, lastTs: 1, reads: 1 } };
   const d = decideReadGate(log, { path: '/repo/a.md' }, statOf({ '/repo/a.md': 100 }));
-  assert.equal(d.action, 'block');
+  assert.equal(d.action, 'stub');
   assert.equal(d.why, 'unchanged');
-  assert.ok(d.reason.includes('已读且文件未变'), 'reason 说明已读未变');
-  assert.ok(d.reason.includes('offset'), 'reason 给 offset 逃生口');
-  assert.equal(d.reason, READGATE_BLOCK_REASON, 'reason 用统一常量（措辞防被当文件内容）');
-  assert.deepEqual(d.update, { gated: true }, 'block 带回 gated 标记（拦一次语义）');
-  ok('decideReadGate: mtime 未变首拦 → block（unchanged）+ gated 标记');
-} catch (e) { bad('matrix block', e); }
+  assert.ok(d.stub.includes('已读过该文件且 mtime 未变'), 'stub 说明已读未变');
+  assert.ok(d.stub.includes('offset'), 'stub 给 offset 逃生口');
+  assert.equal(d.stub, READGATE_STUB_TEXT, 'stub 用统一常量（信息口吻，非拒绝语义）');
+  assert.deepEqual(d.update, { gated: true }, 'stub 带回 gated 标记（去重一次语义）');
+  ok('decideReadGate: mtime 未变首次 → stub（unchanged）+ gated 标记');
+} catch (e) { bad('matrix stub', e); }
 
-// 4b. 有记录且 mtime 未变、已拦过（gated）→ 放行（强行读第二次放生，2026-09-07 策略）
+// 4b. 有记录且 mtime 未变、已去重过（gated）→ 放行（强行读第二次放生全文，2026-09-07 策略）
 try {
   const log = { '/repo/a.md': { mtimeMs: 100, firstTs: 1, lastTs: 1, reads: 1, gated: true } };
   const d = decideReadGate(log, { path: '/repo/a.md' }, statOf({ '/repo/a.md': 100 }));
   assert.equal(d.action, 'allow');
   assert.equal(d.why, 'retry-release');
   assert.equal(d.update, undefined, '放生不带 update（不刷记录）');
-  ok('decideReadGate: 已拦过且未变 → 放生（retry-release）');
+  ok('decideReadGate: 已去重过且未变 → 放生（retry-release）');
 } catch (e) { bad('matrix retry-release', e); }
 
 // 5. 有记录且 mtime 已变 → 放行 + 带回新 mtime 供更新（变更复合理性）
@@ -222,7 +223,7 @@ try {
     { role: 'assistant', content: [{ type: 'toolCall', name: 'read', arguments: { path: 'docs/a.md' } }] }, // 重复去重
   ];
   const paths = collectMdReadPaths(msgs, CWD);
-  assert.deepEqual(paths, ['/repo/docs/a.md', '/abs/b.md'], '相对路径 resolve 到 cwd、去重、只收 read *.md');
+  assert.deepEqual(paths, [resolve('/repo/docs/a.md'), resolve('/abs/b.md')], '相对路径 resolve 到 cwd、去重、只收 read *.md');
   ok('collectMdReadPaths: 提取/规范化/去重/过滤');
 } catch (e) { bad('collect basic', e); }
 
@@ -237,7 +238,7 @@ try {
     ] },
     null,
   ];
-  assert.deepEqual(collectMdReadPaths(msgs, CWD), ['/repo/e.md']);
+  assert.deepEqual(collectMdReadPaths(msgs, CWD), [resolve('/repo/e.md')]);
   assert.deepEqual(collectMdReadPaths([], CWD), []);
   assert.deepEqual(collectMdReadPaths(undefined, CWD), []);
   ok('collectMdReadPaths: JSON 字符串参数容错 + 坏形状不炸');
@@ -247,13 +248,16 @@ try {
 
 // 16. 相对/绝对/~/@前缀/file:// 各形态
 try {
-  assert.equal(normalizeReadPath('docs/a.md', CWD), '/repo/docs/a.md', '相对 → resolve(cwd)');
-  assert.equal(normalizeReadPath('/abs/a.md', CWD), '/abs/a.md', '绝对原样');
+  assert.equal(normalizeReadPath('docs/a.md', CWD), resolve('/repo/docs/a.md'), '相对 → resolve(cwd)');
+  assert.equal(normalizeReadPath('/abs/a.md', CWD), resolve('/abs/a.md'), '绝对原样');
   assert.equal(normalizeReadPath('~/x.md', CWD), resolve(homedir(), 'x.md'), '~ 展开');
-  assert.equal(normalizeReadPath('@docs/a.md', CWD), '/repo/docs/a.md', '@ 前缀剥离');
-  assert.equal(normalizeReadPath('./docs/../a.md', CWD), '/repo/a.md', '. .. 归一');
-  assert.equal(normalizeReadPath('file:///abs/f.md', CWD), '/abs/f.md', 'file:// 转路径');
-  assert.equal(normalizeReadPath('a\u202Fb.md', CWD), '/repo/a b.md', 'unicode 窄空格归一');
+  assert.equal(normalizeReadPath('@docs/a.md', CWD), resolve('/repo/docs/a.md'), '@ 前缀剥离');
+  assert.equal(normalizeReadPath('./docs/../a.md', CWD), resolve('/repo/a.md'), '. .. 归一');
+  // file:// 期望值由平台决定（Windows 下无盘符的 file:///abs/… 非法 → null），用同一 API 推导保持确定性
+  let fileUrlExpected = null;
+  try { fileUrlExpected = resolve(fileURLToPath('file:///abs/f.md')); } catch { /* 非法 file URL → null */ }
+  assert.equal(normalizeReadPath('file:///abs/f.md', CWD), fileUrlExpected, 'file:// 转路径');
+  assert.equal(normalizeReadPath('a\u202Fb.md', CWD), resolve('/repo/a b.md'), 'unicode 窄空格归一');
   assert.equal(normalizeReadPath('', CWD), null, '空串 → null');
   assert.equal(normalizeReadPath(undefined, CWD), null, 'undefined → null');
   assert.equal(normalizeReadPath(42, CWD), null, '非字符串 → null');

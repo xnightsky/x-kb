@@ -57,7 +57,7 @@ try {
   assert.equal(INJECTION_CAPABILITY.pi.readanchor.supported, true);   // ⚙ 2026-09-04 P1 接线
   assert.deepEqual(INJECTION_CAPABILITY.pi.readanchor.allowedEvents, { emit: ['context'] });
   assert.equal(INJECTION_CAPABILITY.pi.readGate.supported, true);
-  assert.deepEqual(INJECTION_CAPABILITY.pi.readGate.allowedEvents, { gate: ['tool_call'] });
+  assert.deepEqual(INJECTION_CAPABILITY.pi.readGate.allowedEvents, { modify: ['tool_result'] });
   assert.equal(INJECTION_CAPABILITY.claude.readanchor, undefined, 'readanchor/readGate 仅 pi 接线，其余宿主留口');
   assert.equal(INJECTION_CAPABILITY.kimi.readGate, undefined);
   ok('能力矩阵形状与 v1 已接线真相');

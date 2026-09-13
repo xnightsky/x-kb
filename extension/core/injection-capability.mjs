@@ -48,7 +48,7 @@ export const INJECTION_CAPABILITY = Object.freeze({
     nudge: { supported: true, configDriven: true, allowedEvents: { check: ['agent_settled'] }, allowedScopes: ['session'] },     // ⚙ 已迁配置驱动
     flowGate: { supported: true, configDriven: true, allowedEvents: { gate: ['tool_call'] } },                                       // ⚙ 已迁配置驱动
     readanchor: { supported: true, configDriven: true, allowedEvents: { emit: ['context'] } },      // ⚙ 2026-09-04 P1 接线（read-anchor-gate 设计）
-    readGate: { supported: true, configDriven: true, allowedEvents: { gate: ['tool_call'] } },      // ⚙ 2026-09-04 P1 接线（read-anchor-gate 设计）
+    readGate: { supported: true, configDriven: true, allowedEvents: { modify: ['tool_result'] } },  // ⚙ 2026-09-06 软 stub 化（对齐 CC dedup，落点 tool_call→tool_result）
   },
   kimi: {
     bootstrap: { supported: true, configDriven: true, allowedEvents: { emit: ['UserPromptSubmit'] } },  // ⚙ 本次迁配置驱动
