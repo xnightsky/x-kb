@@ -51,6 +51,7 @@ state.compactedPending = false;  // session_compact 置位，注入即清
 | --- | --- | --- |
 | 带 `offset`/`limit` | 放行 | 抽样定位是鼓励的替代动作；也是去重的逃生口 |
 | 非 `.md` | 放行 | 数据支撑只覆盖 md，不外扩 |
+| 配了 `paths` 且 path 在作用域外 | 放行（out-of-scope） | 作用域收敛（2026-09-07）：出厂 `${REPO_ROOT}`，只 gate 当前 KB 域 |
 | readLog 无记录 | 放行 | 首读合法（登记在 agent_end，tool_call 在读前） |
 | 有记录且 mtime **未变**、本基准未去重过 | stub 替换全文 + 标记 `gated`（shadow 期只记日志、不标记） | 失忆型重读，纯浪费；去重不拒绝，对齐 CC dedup |
 | 有记录且 mtime **未变**、本基准已去重过 | 放行全文（retry-release） | 去重一次已给替代指引；模型强行再读即放生，再 stub 只伤体验（2026-09-07 策略） |
@@ -66,6 +67,8 @@ stub 文案必须给替代指引：「本会话已读过该文件且 mtime 未�
 - 已知风险同构：`#64882` 模型无视 stub 循环重读——软 stub 不能杜绝模型行为问题，但消除了拒绝语义的扰动。
 
 落点迁移：`tool_call`（block）→ `tool_result`（content 替换为 stub；pi extensions.md「tool_result can modify result」）。判定条件不变，动作 `READGATE_BLOCK_REASON` → `READGATE_STUB_TEXT`（信息口吻，成功语义）。2026-09-07 再融合并行设计的频率维度：同一 mtime 基准只去重一次（`gated` 标记），模型强行再读则 retry-release 放生全文——软 stub 解决「拒绝语义噪点」，拦一次放生解决「犟驴死锁」，两者正交。
+
+**作用域收敛（2026-09-07 续）**：软 stub 把「误 gate 域外文件」的代价降到一次软提示，但机制上仍全量——在工作 repo 里依然会 gate 非本 KB 的 md。补 `paths` 白名单 knob 把作用域收窄到配置边界：出厂 `['${REPO_ROOT}']`（topology 内置变量，加载态展开为仓根绝对路径，adapter 零解析负担）；`'*'` 为全量哨兵（override 改回全量用）；裸相对路径兑底按会话 cwd resolve（不推荐）。这是 readGate 唯一 knob，偏离 CC dedup 无作用域的先例——取舍依据：CC 是全量 dedup 且「引用早前结果」恒成立，而 x-kb 跨仓场景里「早前结果」可能属于另一个项目的上下文，域外去重收益不明、噪点可免。
 
 ## readanchor 渲染
 
@@ -124,7 +127,8 @@ hook:
       # maxChars 复用 MAX_INJECT_CHARS 常量，不进配置（YAGNI）
     readGate:
       enabled: false                   # 有状态 kind：false → shadow（判定照算、日志照记、不 block）
-      # 无 knob：判定矩阵是硬语义（offset/limit 豁免、mtime 放行、同一基准去重一次即放生，均不可调）
+      paths: ['${REPO_ROOT}']          # 唯一 knob：去重作用域白名单（topology 内置变量，加载态展开为仓根；'*' = 全量）
+      # 其余无 knob：判定矩阵是硬语义（offset/limit 豁免、mtime 放行、同一基准去重一次即放生，均不可调）
       override:
         - when: { host: pi }           # P2/P3 达标后逐 host 切 emit；本例示 P2
           then: { enabled: true }

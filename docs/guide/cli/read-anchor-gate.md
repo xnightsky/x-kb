@@ -39,6 +39,7 @@ flowchart LR
 | --- | --- | --- |
 | read 带 `offset`/`limit` | 放行 | 抽样定位是鼓励的替代动作；也是去重的逃生口 |
 | 非 `.md` | 放行 | 数据支撑只覆盖 md，不外扩 |
+| 配了 `paths` 且 path 在作用域外 | 放行（out-of-scope） | 出厂作用域 = 当前仓（`${REPO_ROOT}`），仓外 md 不去重 |
 | readLog 无记录 | 放行 | 首读合法 |
 | 有记录且 mtime **未变**、本基准未去重过 | **stub 替换全文** + 标记已去重 | 失忆型重读，纯浪费；调用照常成功，不拒绝（对齐 Claude Code dedup） |
 | 有记录且 mtime **未变**、本基准已去重过 | 放行全文（retry-release） | 去重一次已给指引，强行再读即放生（2026-09-07 策略） |
@@ -74,7 +75,17 @@ cli:
         enabled: true   # → emit：compaction 后真注指针清单
       readGate:
         enabled: true   # → emit：重复全文 read 真去重（stub 替换）
+        # paths: ['${REPO_ROOT}']   # 去重作用域（base 出厂值，仅当前仓）；'*' = 全量；可列多个前缀
 ```
+
+`paths` 语义（readGate 唯一 knob，缺省继承 base 的 `['${REPO_ROOT}']`）：
+
+| 写法 | 含义 |
+| --- | --- |
+| `${REPO_ROOT}` / `${REPO_ROOT}/docs` | 当前宿主仓根 / 仓内子域（topology 内置变量，加载态展开为绝对路径） |
+| `'*'` | 全量（哨兵值，含即不过滤）——想回到「所有 md 都去重」的老行为用它 |
+| 绝对路径 | 原样生效 |
+| 裸相对路径 | 相对会话 cwd 解析（兜底，不推荐——cwd 不一定是仓根） |
 
 改完跑 `x-kb validate` 自检，再用投影命令确认生效档位：
 
@@ -102,6 +113,8 @@ x-kb injection-policy --adapter pi --json   # 看 readanchor/readGate 的 mode �
 残余行为风险（不致命，但开 emit 前要知道）：模型被去重后可能改用 grep 绕道——shadow 期的日志正是用来观察这类行为的；shadow 档不持久化「已去重」标记（每次 would-stub 都照记），保测量真值。
 
 **去重是按会话隔离的。** readLog 落在会话键状态：pi 是 appendEntry 会话状态（session_start 重建）；claude/codex/kimi 各是 `<tmpdir>` 下按 `session_id` 命名的状态文件。推论：新会话 = 空账本 = 首读必放行；同一会话跨 compaction 存活（这正是它存在的意义——compaction 丢的是模型记忆，不丢磁盘账本）；子代理（Agent 工具）的 read 不入账也不被去重（pi 已实证，属设计内行为）。不存在「别的会话读过导致本会话被去重」的串扰。
+
+**去重是按作用域收窄的。** 出厂 `paths: ['${REPO_ROOT}']` = 只 gate 当前仓内的 md；仓外文件（全局 skills、其他项目的文档）重复读永远原样返回，连 stub 都不会收。想跨仓去重就把 `paths` 加成多个前缀，想回到全量就配 `['*']`。
 
 ## 决策清单：什么时候适合开
 

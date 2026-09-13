@@ -54,9 +54,9 @@ x-kb 对接的是 AI coding **宿主事件契约**：会话何时开始、何时
 | `nudge` | flow 实例停滞催办（挂着未推进） | 回合级·停滞才发 | 动态提醒 |
 | flow-gate `deny` | 拦未过闸的标准 flow next | 命中才发 | 硬闸 |
 | `readanchor` | compaction 后重注「已读文件锚点」指针清单（已读未变/已变两组，只注指针不注全文） | **compaction 后一次** | 失忆补偿（pi-only，P1 shadow） |
-| `readGate` | 去重「本会话已读且文件未变」的重复全文 read（mtime 判定，stub 替换全文，不拒绝调用；同一 mtime 基准去重一次即放生） | 命中才发 | 软闸（pi-only，P1 shadow；2026-09-06 起 block → 软 stub 对齐 CC dedup，2026-09-07 融合 gated/retry-release） |
+| `readGate` | 去重「本会话已读且文件未变」的重复全文 read（mtime 判定，stub 替换全文，不拒绝调用；同一 mtime 基准去重一次即放生；`paths` 白名单限定作用域，出厂 `${REPO_ROOT}`） | 命中才发 | 软闸（pi-only，P1 shadow；2026-09-06 起 block → 软 stub 对齐 CC dedup，2026-09-07 融合 gated/retry-release + paths 作用域） |
 
-**已读记忆双格（2026-09-04，pi-only）**：`readanchor`/`readGate` 共享同一份会话级 `readLog`（path → mtime/ts，LRU 50），由确定性机制回答「读过没有、文件变没变」——重读主因是 compaction 失忆（53.6% 重读紧跟 compaction），不靠模型回忆。硬语义：`offset/limit` 抽样豁免（逃生口）、mtime 已变放行（变更复合理性）、fallback=off（投影失效不悄悄开）。判定矩阵、分期与验证点见 [`../design/2026-09-04-read-anchor-gate.md`](../design/2026-09-04-read-anchor-gate.md)；P1 现状 = 双 shadow（照算照记、不注不替换）。
+**已读记忆双格（2026-09-04，pi-only）**：`readanchor`/`readGate` 共享同一份会话级 `readLog`（path → mtime/ts，LRU 50），由确定性机制回答「读过没有、文件变没变」——重读主因是 compaction 失忆（53.6% 重读紧跟 compaction），不靠模型回忆。硬语义：`offset/limit` 抽样豁免（逃生口）、mtime 已变放行（变更复合理性）、fallback=off（投影失效不悄悄开）、`paths` 作用域白名单（出厂 `${REPO_ROOT}` 仅当前仓，`'*'` 全量）。判定矩阵、分期与验证点见 [`../design/2026-09-04-read-anchor-gate.md`](../design/2026-09-04-read-anchor-gate.md)；P1 现状 = 双 shadow（照算照记、不注不替换）。
 
 **两条线互不抢活**：`bootstrap`（或失败时的 `menu`）是会话级启动上下文；`staleness`/`nudge` 是「你飘远了 / 链路挂住了」（回合级、动态、按债与停滞判）。**启动上下文不得每回合重注**——那是 staleness 该管的事。
 
