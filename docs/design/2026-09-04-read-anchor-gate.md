@@ -1,6 +1,6 @@
 ---
-title: read-anchor-gate —— pi 会话级已读记忆：compaction 锚点重注入 + 重复 read 拦截（设计文档）
-status: draft（仅设计 + 分期路线图，实现拆后续 plan；implementation: P1-done（readLog 采集 + 双 shadow，7a20dc1））
+title: read-anchor-gate —— pi 会话级已读记忆：compaction 锚点重注入 + 重复 read 去重（设计文档）
+status: draft（仅设计 + 分期路线图，实现拆后续 plan；implementation: P1-done（readLog 采集 + 双 shadow，7a20dc1）；2026-09-06 P1.1 力度收敛：block → 软 stub，落点 tool_call → tool_result；2026-09-07 融合拦一次即放生：gated + retry-release）
 date: 2026-09-04
 ---
 
@@ -10,7 +10,7 @@ date: 2026-09-04
 
 ## 一句话
 
-给 pi extension 加一层**会话级已读记忆**：`readLog`（path → {mtimeMs, ts}）随现有 `appendEntry` 持久化；compaction 后注入「已读未变 / 读后有变更」指针清单（**readanchor**），重复全文 `read` 且文件未变时拦截（**readGate**）。核心思想：「读过没有、文件变没变」由确定性机制回答，不靠模型回忆——因为重读的主因是失忆（53.6% 重读紧跟 compaction），不是误触发。
+给 pi extension 加一层**会话级已读记忆**：`readLog`（path → {mtimeMs, ts}）随现有 `appendEntry` 持久化；compaction 后注入「已读未变 / 读后有变更」指针清单（**readanchor**），重复全文 `read` 且文件未变时去重（**readGate**：stub 替换全文，不拒绝调用）。核心思想：「读过没有、文件变没变」由确定性机制回答，不靠模型回忆——因为重读的主因是失忆（53.6% 重读紧跟 compaction），不是误触发。
 
 ## 宿主范围决策：先落 pi，其他宿主留口不实现
 
@@ -25,7 +25,7 @@ date: 2026-09-04
 | P0 | 离线 replay（已完成） | 收益上界：block 181 次 / 省 1.67MB / 3.5 周；放行 26 次 |
 | P1 | readLog 采集 + readanchor/readGate 双 shadow（照算照记日志，不注不拦） | shadow 日志出误拦率、清单质量 |
 | P2 | readanchor 切 emit（compaction 后注指针清单） | 前后对比 compaction 后重读率 |
-| P3 | readGate 切 emit（真 block） | shadow 误拦率 <5% 才进 |
+| P3 | readGate 切 emit（真 stub 替换） | shadow 误拦率 <5% 才进 |
 | P4 | CC 移植评估（另案） | pi 数据达标后议 |
 
 ## 状态模型
@@ -43,20 +43,29 @@ state.compactedPending = false;  // session_compact 置位，注入即清
 | `session_compact`（新增订阅） | `compactedPending = true` + persist | extensions.md 官方事件，含 reason: manual/threshold/overflow |
 | `agent_end`（扩 scanResponse） | 遇 `toolCall read *.md`：`statSync` 取 mtimeMs 登记/更新 readLog | 现有体量扫描同位顺手做 |
 | `context`（第三种 kind） | `compactedPending` 时注 readanchor，注一次即清 | 与 ①bootstrap ②staleness 并列同构 |
-| `tool_call`（加 read 分支） | readGate 判定 | flowGate 拦 bash 同机制 |
+| `tool_result`（加 read 分支） | readGate 判定 + stub 替换全文 | `tool_result` 可改 result（extensions.md），与 CC dedup 同构 |
 
 ## readGate 判定矩阵
 
 | 条件 | 动作 | 理由 |
 | --- | --- | --- |
-| 带 `offset`/`limit` | 放行 | 抽样定位是鼓励的替代动作；也是 block 的逃生口 |
+| 带 `offset`/`limit` | 放行 | 抽样定位是鼓励的替代动作；也是去重的逃生口 |
 | 非 `.md` | 放行 | 数据支撑只覆盖 md，不外扩 |
 | readLog 无记录 | 放行 | 首读合法（登记在 agent_end，tool_call 在读前） |
-| 有记录且 mtime **未变**、本基准未拦过 | block + 标记 `gated`（shadow 期只记日志、不标记） | 失忆型重读，纯浪费 |
-| 有记录且 mtime **未变**、本基准已拦过 | 放行（retry-release） | 拦一次已给替代指引；模型强行再读即放生，再拦只伤体验（2026-09-07 策略调整） |
+| 有记录且 mtime **未变**、本基准未去重过 | stub 替换全文 + 标记 `gated`（shadow 期只记日志、不标记） | 失忆型重读，纯浪费；去重不拒绝，对齐 CC dedup |
+| 有记录且 mtime **未变**、本基准已去重过 | 放行全文（retry-release） | 去重一次已给替代指引；模型强行再读即放生，再 stub 只伤体验（2026-09-07 策略） |
 | 有记录且 mtime **已变** | 放行 + 更新记录（`gated` 随新基准清零） | 变更复合理性（replay 实证 26 次） |
 
-block 的 reason 必须给替代指引：「本会话已读且文件未变；需片段用 rg 定位，确需全文带 offset 参数抽样」。
+stub 文案必须给替代指引：「本会话已读过该文件且 mtime 未变，请直接引用早前的读取结果；需片段用 rg 定位，确需全文带 offset 参数抽样」。
+
+## 力度对齐（2026-09-06 收敛：block → 软 stub；2026-09-07 融合拦一次即放生）
+
+初版 readGate 在 `tool_call` 硬 block（拒绝语义）。问题：作用域是全量 `.md`，自然的文档重读也被拦，模型决定权被剥夺，产生噪点。收敛依据 = 业界先例：
+
+- **Claude Code 2.1.86+ 内置同语义 dedup**（官方 changelog：「Read tool … deduplicates unchanged re-reads, reducing token usage」；机制实证 `anthropics/claude-code#88118`）：同 path + 同 offset/limit + mtime 未变 → 返回 `file_unchanged` **成功结果**（"Wasted call — file unchanged since your last Read. Refer to that earlier tool_result instead."）——**不拒绝调用、无 repo 作用域限制、无大小/频率门槛**。作用域全量化因此有 S1 级先例，不是噪点来源；噪点来源是拒绝语义。
+- 已知风险同构：`#64882` 模型无视 stub 循环重读——软 stub 不能杜绝模型行为问题，但消除了拒绝语义的扰动。
+
+落点迁移：`tool_call`（block）→ `tool_result`（content 替换为 stub；pi extensions.md「tool_result can modify result」）。判定条件不变，动作 `READGATE_BLOCK_REASON` → `READGATE_STUB_TEXT`（信息口吻，成功语义）。2026-09-07 再融合并行设计的频率维度：同一 mtime 基准只去重一次（`gated` 标记），模型强行再读则 retry-release 放生全文——软 stub 解决「拒绝语义噪点」，拦一次放生解决「犟驴死锁」，两者正交。
 
 ## readanchor 渲染
 
@@ -70,7 +79,7 @@ flowchart TD
     E1[session_compact<br/>官方事件] 
     E2[agent_end<br/>scanResponse 扩]
     E3[context<br/>注入点]
-    E4[tool_call read 分支<br/>新增]
+    E4[tool_result read 分支<br/>新增]
   end
 
   subgraph 状态（appendEntry 持久化，session_start 重建）
@@ -91,7 +100,7 @@ flowchart TD
   OUT1 -->|清位| S2
   E4 --> C2
   S1 --> C2
-  C2 -->|mtime 未变| OUT2[block + 替代指引]
+  C2 -->|mtime 未变| OUT2[stub 替换 + 替代指引]
   C2 -->|mtime 已变/无记录/带参数| OUT3[放行]
 
   CFG[cli.hook.injection 配置块<br/>shadow/emit/off] -.投影驱动.-> E3
@@ -115,7 +124,7 @@ hook:
       # maxChars 复用 MAX_INJECT_CHARS 常量，不进配置（YAGNI）
     readGate:
       enabled: false                   # 有状态 kind：false → shadow（判定照算、日志照记、不 block）
-      # 无 knob：判定矩阵是硬语义（offset/limit 豁免、mtime 放行、同一基准拦一次即放生，均不可调）
+      # 无 knob：判定矩阵是硬语义（offset/limit 豁免、mtime 放行、同一基准去重一次即放生，均不可调）
       override:
         - when: { host: pi }           # P2/P3 达标后逐 host 切 emit；本例示 P2
           then: { enabled: true }
@@ -141,7 +150,7 @@ hook:
 
 ## 测试（仓规：确定性测试并入聚合 check）
 
-- core：渲染分组/截断/LRU；判定矩阵五行全覆盖。
+- core：渲染分组/截断/LRU；判定矩阵全覆盖（含 gated/retry-release）。
 - adapter：compact 置位 → 注入一次即清；`session_compact` 接线；readGate 分支的 block/放行。
 - 参照 `tests/debt-hook.test.mjs` / `tests/debt-pi.test.mjs` 的 stub seam 模式。
 
@@ -162,7 +171,7 @@ hook:
 
 | 风险 | 缓解 |
 | --- | --- |
-| 误 block（外部改动 replay 不可见） | shadow 期实测误拦率，<5% 才切 emit；offset 豁免作逃生口 |
+| 误 stub（外部改动 replay 不可见） | shadow 期实测误拦率，<5% 才切 emit；offset 豁免作逃生口 |
 | readanchor 注入膨胀 | LRU 20 条 + clip 上限；注入成本实测仅几十 KB/会话级 |
 | 子代理污染 readLog | 验证点 1；未决前 P1 只 shadow |
-| block 后模型改 grep 绕道但拿不到内容 | reason 文案给明确替代路径；shadow 期观察绕道行为；同一基准拦一次即放生（2026-09-07），犟驴重试不会死锁 |
+| stub 后模型改 grep 绕道但拿不到内容 | stub 文案给明确替代路径；shadow 期观察绕道行为；同一基准去重一次即放生（2026-09-07），犟驴重试不会死锁 |
