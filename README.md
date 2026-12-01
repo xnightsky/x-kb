@@ -1,5 +1,40 @@
 # x-kb（`@skill/kb`）— 知识管理 Skill 族 + 拓扑编排 CLI
 
+> [!WARNING]
+> **本项目已于 2026-12-01 归档（只读）**，不再继续维护运行时 CLI、拓扑编排层与多宿主 Hook 扩展。
+
+## 为什么归档
+
+随着大模型能力与主流 AI 编码代理（harness）的演进，`x-kb` 最初试图解决的大多数问题已被原生能力吸收，继续维护整套重型中间层的投入产出比已明显倒挂：
+
+1. **核心管道已被宿主原生能力吞并**
+   - 宿主原生 Skills 渐进式披露（`.agents/skills`）与目录级 `AGENTS.md` 已覆盖 `kb-routing` 的按需分发职责；
+   - 现代宿主正逐步内建 compaction 文件锚点、上下文裁剪、自动记忆与未变更文件重读去重（unchanged read dedup），在外部用 Hook 为单个宿主补齐这些能力属于替宿主补课，长期必然过时。
+2. **脚手架复杂度与收益严重倒挂**
+   - 真正承载知识纪律的 Skill 正文仅约 1.4k 行，但为了约束模型行为，围绕它长出了超过 1 万行的 CLI / Extension / Plugin 运行时代码、1.3 万余行测试与近 3 万行配套文档；
+   - 相当一部分工程投入消耗在修补自造抽象引入的次生问题上（例如按需读 Skill 导致高重读率后再叠 `readanchor`/`readGate`、模型调用私有 CLI 产生猜动词摩擦、跨仓 fallback 与警告降噪等）。
+3. **重型编排层的真实运行收益未达预期**
+   - 仓内自测与实证表明，多跳状态机（`kb-flow`）在真实会话中接近零采纳，场景拓扑库的运行时收益缺乏稳定正向证据；
+   - 路由再同步提醒（`staleness`）等机制主要对弱模型有纠偏作用，在前沿强模型下边际价值持续收窄，反而容易增加上下文噪音。
+4. **多宿主 Hook 适配成本不可持续**
+   - Claude Code、Codex、Pi、Kimi Code 四套宿主的事件契约、输出预算、信任模型与会话结构差异极大且持续变动，持续维持四宿主兼容的维护税远高于实际收益。
+
+### 仍值得参考的部分
+
+虽然整套运行时机制已退场，仓内沉淀的部分轻资产仍可直接复用或参考：
+
+- **纯方法论与文档纪律**：文档可读性契约（`doc-authoring`）、文档状态单源传播纪律（`docs-status-hygiene`）、信源等级校准（S0–S4）、以 `superseded` 留痕替代静默删除，以及 `kb-plan` / `kb-curate` 的模板约定——可直接精简为普通的原生 Markdown Skill 或项目级 `AGENTS.md`，无需依赖本项目的 CLI 与 Hook。
+- **轻量文档体检思路**：[`cli/kb-check-consistency.mjs`](cli/kb-check-consistency.mjs) 与 [`cli/kb-scan-drift.mjs`](cli/kb-scan-drift.mjs) 可作为独立文档一致性 / 死路径 lint 脚本的参考。
+- **调研与实证记录**：[`docs/research/`](docs/research/README.md) 与 [`docs/report/`](docs/report/README.md) 保留了完整的上下文工程调研、评估方法与真实宿主实测数据。
+
+### 替代建议
+
+日常项目建议回归极简组合：**宿主原生 Skills + 精简的分层 `AGENTS.md` + CI 里的轻量文档 lint 脚本**，避免在模型与宿主之间再叠一层私有路由与状态机运行时。
+
+---
+
+> 以下保留归档前的原文档内容，供历史参考。
+
 项目内部知识体系:**默认入口 kb-routing**(可再入调度器) + 成员 **召回(recall)**、**计划落地(plan)**、**外部源(websearch / ext-deepwiki / ext-context7 / ext-notion)**、**文档园丁(curate)**、**诊断(doctor)**。
 成员本身是纯 Markdown 指令 skill,不含运行时代码;路由决策收口在 kb-routing(判断零读取、先宣告后带目录分发、强提示词随任何调用走、AI 可自主直调=留白),成员靠 handoff 互相交接,外部源公共协议在 `docs/external-sources-protocol.md`,路径使用默认约定值(由 `cli/lib/kb-paths.mjs` `DEFAULT_PATHS` 维护),外侧可通过显式上下文/CLI 参数覆盖。
 
