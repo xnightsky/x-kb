@@ -1,39 +1,73 @@
 # x-kb（`@skill/kb`）— 知识管理 Skill 族 + 拓扑编排 CLI
 
 > [!WARNING]
-> **本项目已于 2026-12-01 归档（只读）**，不再继续维护运行时 CLI、拓扑编排层与多宿主 Hook 扩展。
+> **本项目已于 2026-12-01 归档（只读）**，不再继续维护这套“大而全、跨宿主自建中间层”的运行时 CLI、拓扑编排引擎与多宿主 Hook 扩展。
 
 ## 为什么归档
 
-随着大模型能力与主流 AI 编码代理（harness）的演进，`x-kb` 最初试图解决的大多数问题已被原生能力吸收，继续维护整套重型中间层的投入产出比已明显倒挂：
+一句话总结：**`x-kb` 最初只是想给 AI 编码代理沉淀一套轻量知识纪律，但为了对抗模型遗忘与多宿主差异，逐渐膨胀成一个“大而全、自造一层”的重型中间层；而实践证明，宿主原生 Skills 配合按需的轻量技巧与单平台/单场景薄插件，比维护一套通用大底座更有效、也更可持续。**
 
-1. **核心管道已被宿主原生能力吞并**
-   - 宿主原生 Skills 渐进式披露（`.agents/skills`）与目录级 `AGENTS.md` 已覆盖 `kb-routing` 的按需分发职责；
-   - 现代宿主正逐步内建 compaction 文件锚点、上下文裁剪、自动记忆与未变更文件重读去重（unchanged read dedup），在外部用 Hook 为单个宿主补齐这些能力属于替宿主补课，长期必然过时。
-2. **脚手架复杂度与收益严重倒挂**
-   - 真正承载知识纪律的 Skill 正文仅约 1.4k 行，但为了约束模型行为，围绕它长出了超过 1 万行的 CLI / Extension / Plugin 运行时代码、1.3 万余行测试与近 3 万行配套文档；
-   - 相当一部分工程投入消耗在修补自造抽象引入的次生问题上（例如按需读 Skill 导致高重读率后再叠 `readanchor`/`readGate`、模型调用私有 CLI 产生猜动词摩擦、跨仓 fallback 与警告降噪等）。
-3. **重型编排层的真实运行收益未达预期**
-   - 仓内自测与实证表明，多跳状态机（`kb-flow`）在真实会话中接近零采纳，场景拓扑库的运行时收益缺乏稳定正向证据；
-   - 路由再同步提醒（`staleness`）等机制主要对弱模型有纠偏作用，在前沿强模型下边际价值持续收窄，反而容易增加上下文噪音。
-4. **多宿主 Hook 适配成本不可持续**
-   - Claude Code、Codex、Pi、Kimi Code 四套宿主的事件契约、输出预算、信任模型与会话结构差异极大且持续变动，持续维持四宿主兼容的维护税远高于实际收益。
+### 1. 一张图看懂它为什么越来越重（38:1 的脚手架税）
 
-### 仍值得参考的部分
+```text
+  原始诉求：纯 Markdown 知识纪律（skills-def/ + skills-data/ ≈ 1,427 行）
+       │
+       ├── 痛点① 模型长会话飘远 / 忘走流程
+       │     └─► 造 staleness 路由债 + nudge 催办 + 四宿主 Hook（extension/ 3,041 行）
+       │
+       ├── 痛点② 场景/文档/多仓配置容易漂移
+       │     └─► 造 .kb-topology.yaml + extends + 变量 + flow 状态机 + 校验 CLI（cli/ 5,096 行）
+       │     └─► 再长出图谱可视化 / Gist 三方冲突同步等外围插件（plugins/ 2,816 行）
+       │
+       ├── 痛点③ 按需读 Skill 自身引发高重读率（实测 49.4%）
+       │     └─► 再叠 readanchor + readGate 软 stub 给自造机制打补丁
+       │
+       └── 配套守卫：确定性测试 13,852 行 + 架构/设计/调研/实测文档 28,690 行
+```
 
-虽然整套运行时机制已退场，仓内沉淀的部分轻资产仍可直接复用或参考：
+真正承载知识纪律的正文只有约 **1.4k 行**，但为了“让模型稳定照做”和“抹平多宿主差异”，外围长出了 **1.1 万行运行时代码、1.38 万行测试与 2.86 万行配套文档**——大量工程精力消耗在维护自造抽象及其次生问题，而非直接提升业务研发效率。
 
-- **纯方法论与文档纪律**：文档可读性契约（`doc-authoring`）、文档状态单源传播纪律（`docs-status-hygiene`）、信源等级校准（S0–S4）、以 `superseded` 留痕替代静默删除，以及 `kb-plan` / `kb-curate` 的模板约定——可直接精简为普通的原生 Markdown Skill 或项目级 `AGENTS.md`，无需依赖本项目的 CLI 与 Hook。
-- **轻量文档体检思路**：[`cli/kb-check-consistency.mjs`](cli/kb-check-consistency.mjs) 与 [`cli/kb-scan-drift.mjs`](cli/kb-scan-drift.mjs) 可作为独立文档一致性 / 死路径 lint 脚本的参考。
-- **调研与实证记录**：[`docs/research/`](docs/research/README.md) 与 [`docs/report/`](docs/report/README.md) 保留了完整的上下文工程调研、评估方法与真实宿主实测数据。
+### 2. 六层核心机制的实证复盘
 
-### 替代建议
+仓内保留了完整的调研与真实宿主实测记录，逐层复盘后，各机制退场原因如下：
 
-日常项目建议回归极简组合：**宿主原生 Skills + 精简的分层 `AGENTS.md` + CI 里的轻量文档 lint 脚本**，避免在模型与宿主之间再叠一层私有路由与状态机运行时。
+| 机制层 | 原本想解决什么 | 仓内一手实证与现状 | 退场结论 |
+| --- | --- | --- | --- |
+| **路由分发管道**（`kb-routing` / 场景菜单） | 避免把全部规则塞爆系统提示词，按意图懒加载 | 主流宿主原生 Skills 渐进式披露（`.agents/skills`）+ 目录级 `AGENTS.md` 效果已经很好，且无额外中间层摩擦 | **已被原生能力覆盖**，无需在用户态再包一层路由器 |
+| **场景库 + `kb-flow` 状态机**（19 场景 + 12 线性链） | 把多步研发流程固化成确定性状态流转 | [`industry-refresh-2026-07.md`](docs/research/industry-refresh-2026-07.md) 记录 `kb-flow` 近 12 次真实会话仅 1 次自测触发（**接近零采纳**）；[`TODO.md`](TODO.md) 实测中私有 CLI 动词还引入猜动词失误（`!verbFumble` 3/5、整体稳定率 2/5） | **正收益未证，反而增加私有 CLI 动词摩擦** |
+| **`staleness` 路由债 / `nudge` 停滞催办** | 对抗长会话注意力衰减，飘远时注入提醒拉回轨道 | 理论立意最扎实，但看 [`.kb-topology.base.yaml`](.kb-topology.base.yaml)：Claude 轨道长期处于 `enabled: false`（shadow），强模型轨道（如 `gpt-5.6-sol`）阈值一路放宽至 64KB / 192KB + 3 回合冷却以防打扰 | **本质上是弱模型护栏**，在前沿强模型下边际价值快速收窄，上下文噪音却恒定存在 |
+| **`readanchor` / `readGate`**（已读锚点与重读去重） | 抑制长会话反复重读同一 Markdown 文档 | [`2026-09-04-pi-md-reread-profile.md`](docs/report/2026-09-04-pi-md-reread-profile.md) 统计 374 个会话发现：重读率最高的恰是 **`kb-skill` 自身（49.4%，39/79）**，远高于常驻规则（2.4%）和宿主原生 Skill（8.0%），且 53.6% 紧跟 compaction 失忆；而 Claude Code 2.1.86+ 已原生内置 unchanged read dedup | **属于宿主 harness 内核职责**，在下游知识库里复刻属于替宿主补课，长期必然被吞 |
+| **四宿主 Hook 投递层**（Claude / Codex / Pi / Kimi） | 跨宿主统一投递 bootstrap、gate、reminder | [`injection-contract.md`](docs/architecture/injection-contract.md) 记录四家在事件语义（进程外 hook vs 进程内 extension）、上下文注入口、输出截断上限（如 Codex 2,500 token）、`Stop` 阻断语义、transcript 稳定性与信任机制上全部异构 | **跨宿主大一统维护税极高**，大量待办沦为还适配债与跨仓误报降噪债 |
+| **外围拓扑生态插件**（`x-kb-graph` / `x-kb-sync`） | 可视化拓扑图、多机同步 `.kb-topology.yaml` | 依附于重型拓扑层本身 | 当底层拓扑不再作为日常必需品时，外围插件失去存在前提 |
+
+### 3. 架构转向：不再维护“大而全中间层”，改走轻量垂直组合
+
+归档 `x-kb` 并不意味着“不需要提示词注入”或“不需要插件”，而是放弃**试图用一个跨多宿主、包揽路由/状态机/注入/去重的通用大底座解决所有问题**，转而采用边界更清晰的分层组合：
+
+1. **默认优先用宿主原生 Skills + 分层 `AGENTS.md`**
+   - 宿主原生 Skills 的渐进式披露、触发稳定性和上下文占用已经足够好（实测重读率 8.0% vs 自建按需读 kb-skill 49.4%），绝大多数知识与流程直接写成原生 Markdown Skill 即可，零运行时维护成本。
+2. **原生静态 Skill 不够用时，在 Skill 层做轻量演进**
+   - 例如按项目/上下文**动态生成 Skills**，或在 Skill 体系内使用更轻量的 **skill router 技巧**，而不是另起一整套 `.kb-topology.yaml` 继承引擎与私有 CLI 动词表。
+3. **确需强约束或定制能力的特定场景，直接做窄职责的专用插件**
+   - 某个场景确实需要**提示词注入**时，直接针对**特定平台**写薄的 CLI 插件（不强求抽象到四宿主统一契约）；
+   - 某类高频任务需要确定性动作时，直接写面向**特定 CLI 或特定业务场景的业务插件**——接受“单平台、窄边界、易替换、用完可删”，不再维护大而全的中间层。
+4. **把确定性文档体检留在 CI，不塞进对话 Hook**
+   - 死链、frontmatter 状态流转、过期标记这类确定性检查，用几十行无状态脚本放进 CI/pre-commit 即可，比在每轮对话里往上下文注入提醒更稳定、更便宜。
+
+### 4. 仓内仍值得参考或摘取的轻资产
+
+虽然整套运行时机制已退役，本仓沉淀的几类资产仍可直接参考或复用：
+
+- **纯方法论与文档纪律**：文档可读性契约（`doc-authoring`：配图优先 / 讲人话 / 抽象跟具体）、文档状态单源传播纪律（`docs-status-hygiene`）、信源等级校准（S0–S4）、以 `superseded` 留痕替代静默删除，以及 `kb-plan` / `kb-curate` 的结构化模板——可直接抽成独立的原生 Markdown Skill 或写入项目 `AGENTS.md`。
+- **轻量文档体检脚本**：[`cli/kb-check-consistency.mjs`](cli/kb-check-consistency.mjs)（`TODO.md` / `plans/` 状态与 `superseded_by` 一致性检查）与 [`cli/kb-scan-drift.mjs`](cli/kb-scan-drift.mjs)（文档死路径侦察）。
+- **四宿主 Hook 能力矩阵与适配代码**：[`docs/architecture/injection-contract.md`](docs/architecture/injection-contract.md) 与 [`extension/`](extension/README.md)，适合需要编写单平台特定 CLI 注入插件时查表参考。
+- **一手调研与实证报告**：[`docs/research/`](docs/research/README.md) 与 [`docs/report/`](docs/report/README.md) 完整记录了上下文工程对标、recall-eval 评测方法与真实宿主重读/注入数据。
 
 ---
 
-> 以下保留归档前的原文档内容，供历史参考。
+## ================ 原有 README（归档前内容，供历史参考） ================
+
+> 以下保留项目归档前的原始 README 内容，供历史查阅。
 
 项目内部知识体系:**默认入口 kb-routing**(可再入调度器) + 成员 **召回(recall)**、**计划落地(plan)**、**外部源(websearch / ext-deepwiki / ext-context7 / ext-notion)**、**文档园丁(curate)**、**诊断(doctor)**。
 成员本身是纯 Markdown 指令 skill,不含运行时代码;路由决策收口在 kb-routing(判断零读取、先宣告后带目录分发、强提示词随任何调用走、AI 可自主直调=留白),成员靠 handoff 互相交接,外部源公共协议在 `docs/external-sources-protocol.md`,路径使用默认约定值(由 `cli/lib/kb-paths.mjs` `DEFAULT_PATHS` 维护),外侧可通过显式上下文/CLI 参数覆盖。
